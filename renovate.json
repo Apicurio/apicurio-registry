@@ -475,6 +475,21 @@
     },
 
     {
+      "description": "Periodically refresh npm lockfiles so transitive dependencies that already satisfy their parent's semver range (and so are otherwise invisible to Renovate) don't drift behind patched/CVE-fixed versions",
+      "groupName": "Dependencies: NPM Lockfile Maintenance",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchFileNames": [
+        "ui/**",
+        "typescript-sdk/**"
+      ],
+      "lockFileMaintenance": {
+        "enabled": true
+      }
+    },
+
+    {
       "description": "On the 3.4.x and 3.3.x maintenance branches, only allow patch updates",
       "matchBaseBranches": [
         "3.4.x",

@@ -1,7 +1,15 @@
 package io.apicurio.registry.contracts.odcs;
 
 import io.apicurio.registry.model.ArtifactId;
+import io.apicurio.registry.model.BranchId;
+import io.apicurio.registry.model.GA;
+import io.apicurio.registry.model.GAV;
 import io.apicurio.registry.model.GroupId;
+import io.apicurio.registry.model.VersionId;
+import io.apicurio.registry.storage.RegistryStorage;
+import io.apicurio.registry.storage.RegistryStorage.RetrievalBehavior;
+import io.apicurio.registry.storage.error.NotFoundException;
+import io.apicurio.registry.storage.error.VersionNotFoundException;
 
 /**
  * Parses ODCS {@code schemas[].location} values.
@@ -58,5 +66,53 @@ public final class OdcsSchemaLocations {
     public static boolean isValid(String[] parsed) {
         return parsed != null && parsed.length == 2 && GroupId.isValid(parsed[0])
                 && ArtifactId.isValid(parsed[1]);
+    }
+
+    /**
+     * Resolves the version {@code location} names in the given artifact: a version, a branch
+     * ({@code branch=name}, or a name that is not a version), or the latest version when the location
+     * names none.
+     *
+     * @return the resolved version
+     * @throws NotFoundException if the artifact, version or branch does not exist
+     */
+    public static String resolveVersion(RegistryStorage storage, String location, String groupId,
+            String artifactId) {
+        String versionExpression = versionExpressionOf(location);
+        GA ga = new GA(groupId, artifactId);
+
+        if (versionExpression != null) {
+            if (versionExpression.contains("=")) {
+                String branchName = versionExpression.split("=", 2)[1];
+                GAV gav = storage.getBranchTip(ga, new BranchId(branchName),
+                        RetrievalBehavior.SKIP_DISABLED_LATEST);
+                return gav.getRawVersionId();
+            }
+            if (VersionId.isValid(versionExpression)) {
+                try {
+                    storage.getArtifactVersionMetaData(groupId, artifactId, versionExpression);
+                    return versionExpression;
+                } catch (VersionNotFoundException e) {
+                    // Not a version: try it as a branch name
+                }
+            }
+            GAV gav = storage.getBranchTip(ga, new BranchId(versionExpression),
+                    RetrievalBehavior.SKIP_DISABLED_LATEST);
+            return gav.getRawVersionId();
+        }
+
+        // No version given: the latest version (the order of getArtifactVersions is not defined)
+        return storage.getBranchTip(ga, BranchId.LATEST, RetrievalBehavior.SKIP_DISABLED_LATEST)
+                .getRawVersionId();
+    }
+
+    private static String versionExpressionOf(String location) {
+        if (location != null && location.contains(":")) {
+            String afterColon = location.substring(location.indexOf(':') + 1);
+            if (!afterColon.isBlank()) {
+                return afterColon;
+            }
+        }
+        return null;
     }
 }

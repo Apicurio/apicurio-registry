@@ -1,18 +1,26 @@
 package io.apicurio.registry.noprofile.rest.v3;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import io.apicurio.registry.AbstractResourceTestBase;
 import io.apicurio.registry.types.ArtifactType;
 import io.apicurio.registry.types.ContentTypes;
 import io.quarkus.test.junit.QuarkusTest;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @QuarkusTest
 public class OdcsContractResourceTest extends AbstractResourceTestBase {
@@ -368,5 +376,137 @@ public class OdcsContractResourceTest extends AbstractResourceTestBase {
                 .get("/registry/v3/groups/{groupId}/artifacts/{artifactId}/contract/ruleset")
                 .then().statusCode(200)
                 .body("domainRules.findAll { it.name == 'manual-rule' }", hasSize(1));
+    }
+
+    // -- #10767 References of contracts written through /groups/{groupId}/contracts --
+
+    private static final String VERSION_PATH =
+            "/registry/v3/groups/{groupId}/artifacts/{artifactId}/versions/{version}";
+
+    private static final String SIMPLE_AVRO =
+            "{\"type\":\"record\",\"name\":\"T\",\"fields\":[{\"name\":\"x\",\"type\":\"int\"}]}";
+
+    private static String referencingContract(String contractId, String version, String... locations) {
+        StringBuilder yaml = new StringBuilder("apiVersion: v3.1.0\nkind: DataContract\nid: " + contractId + "\n"
+                + "info:\n  title: Test\n  version: " + version + "\n  status: active\nschemas:\n");
+        for (int i = 0; i < locations.length; i++) {
+            yaml.append("  - name: S").append(i).append("\n    type: avro\n    location: ")
+                    .append(locations[i]).append("\n");
+        }
+        return yaml.toString();
+    }
+
+    private static JsonNode contractContent(String contractId, String version, String references)
+            throws Exception {
+        String content = given().when()
+                .pathParam("groupId", GROUP).pathParam("artifactId", contractId).pathParam("version", version)
+                .queryParam("references", references)
+                .get(VERSION_PATH + "/content")
+                .then().statusCode(200)
+                .extract().asString();
+        return new ObjectMapper(new YAMLFactory()).readTree(content);
+    }
+
+    @Test
+    public void testSubmitContract_PersistsSchemaReferences() throws Exception {
+        String artifactId = "testSubmitRefs-" + UUID.randomUUID();
+        createArtifact(GROUP, artifactId, ArtifactType.AVRO, SIMPLE_AVRO, ContentTypes.APPLICATION_JSON);
+        String contractId = "submit-refs-" + UUID.randomUUID();
+        String location = GROUP + "/" + artifactId + ":latest";
+
+        given().when().contentType("application/x-yaml")
+                .pathParam("groupId", GROUP)
+                .body(referencingContract(contractId, "1.0.0", location).getBytes(StandardCharsets.UTF_8))
+                .post("/registry/v3/groups/{groupId}/contracts")
+                .then().statusCode(200);
+
+        given().when()
+                .pathParam("groupId", GROUP).pathParam("artifactId", contractId).pathParam("version", "1.0.0")
+                .get(VERSION_PATH + "/references")
+                .then().statusCode(200)
+                .body("$", hasSize(1))
+                .body("[0].name", equalTo(location))
+                .body("[0].groupId", equalTo(GROUP))
+                .body("[0].artifactId", equalTo(artifactId))
+                .body("[0].version", equalTo("1"));
+
+        JsonNode dereferenced = contractContent(contractId, "1.0.0", "DEREFERENCE");
+        assertEquals(location, dereferenced.at("/schemas/0/location").asText());
+        assertEquals("T", dereferenced.at("/schemas/0/x-apicurio-schemaDefinition/name").asText());
+
+        JsonNode rewritten = contractContent(contractId, "1.0.0", "REWRITE");
+        assertThat(rewritten.at("/schemas/0/location").asText(),
+                endsWith("/groups/" + GROUP + "/artifacts/" + artifactId + "/versions/1/content?references=REWRITE"));
+    }
+
+    @Test
+    public void testUpdateContract_PersistsReferencesOfTheNewVersion() throws Exception {
+        String firstArtifactId = "testUpdateRefsA-" + UUID.randomUUID();
+        String secondArtifactId = "testUpdateRefsB-" + UUID.randomUUID();
+        createArtifact(GROUP, firstArtifactId, ArtifactType.AVRO, SIMPLE_AVRO, ContentTypes.APPLICATION_JSON);
+        createArtifact(GROUP, secondArtifactId, ArtifactType.AVRO, SIMPLE_AVRO, ContentTypes.APPLICATION_JSON);
+        String contractId = "update-refs-" + UUID.randomUUID();
+        String firstLocation = GROUP + "/" + firstArtifactId + ":latest";
+        // No group: the contract's group is used
+        String secondLocation = secondArtifactId + ":1";
+
+        given().when().contentType("application/x-yaml")
+                .pathParam("groupId", GROUP)
+                .body(referencingContract(contractId, "1.0.0", firstLocation).getBytes(StandardCharsets.UTF_8))
+                .post("/registry/v3/groups/{groupId}/contracts")
+                .then().statusCode(200);
+
+        given().when().contentType("application/x-yaml")
+                .pathParam("groupId", GROUP).pathParam("contractId", contractId)
+                .body(referencingContract(contractId, "2.0.0", secondLocation).getBytes(StandardCharsets.UTF_8))
+                .put("/registry/v3/groups/{groupId}/contracts/{contractId}")
+                .then().statusCode(200);
+
+        given().when()
+                .pathParam("groupId", GROUP).pathParam("artifactId", contractId).pathParam("version", "2.0.0")
+                .get(VERSION_PATH + "/references")
+                .then().statusCode(200)
+                .body("$", hasSize(1))
+                .body("[0].name", equalTo(secondLocation))
+                .body("[0].groupId", equalTo(GROUP))
+                .body("[0].artifactId", equalTo(secondArtifactId))
+                .body("[0].version", equalTo("1"));
+
+        // The earlier version keeps its own references
+        given().when()
+                .pathParam("groupId", GROUP).pathParam("artifactId", contractId).pathParam("version", "1.0.0")
+                .get(VERSION_PATH + "/references")
+                .then().statusCode(200)
+                .body("$", hasSize(1))
+                .body("[0].artifactId", equalTo(firstArtifactId));
+
+        JsonNode dereferenced = contractContent(contractId, "2.0.0", "DEREFERENCE");
+        assertEquals("T", dereferenced.at("/schemas/0/x-apicurio-schemaDefinition/name").asText());
+    }
+
+    @Test
+    public void testSubmitContract_SkipsUnresolvableLocations() throws Exception {
+        String artifactId = "testUnresolvableRefs-" + UUID.randomUUID();
+        createArtifact(GROUP, artifactId, ArtifactType.AVRO, SIMPLE_AVRO, ContentTypes.APPLICATION_JSON);
+        String contractId = "unresolvable-refs-" + UUID.randomUUID();
+        String missingArtifact = GROUP + "/missing-" + UUID.randomUUID() + ":latest";
+        String missingVersion = GROUP + "/" + artifactId + ":99";
+
+        given().when().contentType("application/x-yaml")
+                .pathParam("groupId", GROUP)
+                .body(referencingContract(contractId, "1.0.0", missingArtifact, missingVersion)
+                        .getBytes(StandardCharsets.UTF_8))
+                .post("/registry/v3/groups/{groupId}/contracts")
+                .then().statusCode(200);
+
+        given().when()
+                .pathParam("groupId", GROUP).pathParam("artifactId", contractId).pathParam("version", "1.0.0")
+                .get(VERSION_PATH + "/references")
+                .then().statusCode(200)
+                .body("$", hasSize(0));
+
+        JsonNode dereferenced = contractContent(contractId, "1.0.0", "DEREFERENCE");
+        assertEquals(missingArtifact, dereferenced.at("/schemas/0/location").asText());
+        assertTrue(dereferenced.at("/schemas/0/x-apicurio-schemaDefinition").isMissingNode());
     }
 }

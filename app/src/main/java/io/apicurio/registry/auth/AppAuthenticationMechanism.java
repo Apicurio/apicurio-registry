@@ -23,6 +23,8 @@ import io.vertx.core.json.JsonObject;
 import io.vertx.ext.web.client.WebClient;
 import io.quarkus.arc.Unremovable;
 import io.quarkus.oidc.runtime.OidcAuthenticationMechanism;
+import io.quarkus.security.ForbiddenException;
+import io.quarkus.security.UnauthorizedException;
 import io.quarkus.security.identity.IdentityProviderManager;
 import io.quarkus.security.identity.SecurityIdentity;
 import io.quarkus.security.identity.request.AuthenticationRequest;
@@ -53,6 +55,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -267,8 +272,11 @@ public class AppAuthenticationMechanism implements HttpAuthenticationMechanism {
      * @param oidcTokenUrl the token endpoint URL (computed by the OIDC strategy at init)
      * @return the fetched token wrapped with its computed expiration
      */
-    @Retry(retryOn = OidcAuthException.class, maxRetries = 4, delay = 1,
-            delayUnit = ChronoUnit.SECONDS)
+    private static final int TOKEN_FETCH_MAX_RETRIES = 4;
+    private static final long TOKEN_FETCH_RETRY_DELAY_SECONDS = 1L;
+
+    @Retry(retryOn = OidcAuthException.class, maxRetries = TOKEN_FETCH_MAX_RETRIES,
+            delay = TOKEN_FETCH_RETRY_DELAY_SECONDS, delayUnit = ChronoUnit.SECONDS)
     public WrappedValue<String> getAccessToken(Pair<String, String> clientCredentials,
             String oidcTokenUrl) {
         String clientId = clientCredentials.getLeft();
@@ -284,20 +292,22 @@ public class AppAuthenticationMechanism implements HttpAuthenticationMechanism {
             form.add("scope", scopeForClient);
         }
 
+        long attemptTimeoutMs = authConfig.getTokenFetchAttemptTimeoutMillis(
+                TOKEN_FETCH_MAX_RETRIES, TOKEN_FETCH_RETRY_DELAY_SECONDS * 1_000L);
+
         try {
             var response = webClient.postAbs(oidcTokenUrl)
+                    .timeout(attemptTimeoutMs)
                     .sendForm(form)
                     .toCompletionStage()
                     .toCompletableFuture()
-                    .join();
+                    .get(attemptTimeoutMs, TimeUnit.MILLISECONDS);
 
             int statusCode = response.statusCode();
             if (statusCode == 401) {
-                throw new io.quarkus.security.UnauthorizedException(
-                        "OIDC token request returned 401");
+                throw new UnauthorizedException("OIDC token request returned 401");
             } else if (statusCode == 403) {
-                throw new io.quarkus.security.ForbiddenException(
-                        "OIDC token request returned 403");
+                throw new ForbiddenException("OIDC token request returned 403");
             } else if (statusCode < 200 || statusCode >= 300) {
                 throw new OidcAuthException(
                         "OIDC token request failed with status " + statusCode);
@@ -309,8 +319,22 @@ public class AppAuthenticationMechanism implements HttpAuthenticationMechanism {
                     OidcAuthenticationStrategy.getAccessTokenExpiration(jwtToken,
                             authConfig, jwtParser, log),
                     Instant.now(), jwtToken);
-        } catch (io.quarkus.security.UnauthorizedException
-                | io.quarkus.security.ForbiddenException ex) {
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new OidcAuthException("OIDC token request interrupted", e);
+        } catch (TimeoutException e) {
+            throw new OidcAuthException(
+                    "OIDC token request timed out after " + attemptTimeoutMs + " ms", e);
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof UnauthorizedException ue) {
+                throw ue;
+            }
+            if (cause instanceof ForbiddenException fe) {
+                throw fe;
+            }
+            throw new OidcAuthException("Failed to obtain access token", cause);
+        } catch (UnauthorizedException | ForbiddenException ex) {
             throw ex;
         } catch (RuntimeException e) {
             throw new OidcAuthException("Failed to obtain access token", e);

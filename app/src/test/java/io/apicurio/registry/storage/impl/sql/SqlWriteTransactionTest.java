@@ -1,14 +1,19 @@
 package io.apicurio.registry.storage.impl.sql;
 
+import io.apicurio.common.apps.config.DynamicConfigPropertyDto;
 import io.apicurio.registry.cdi.Current;
 import io.apicurio.registry.content.ContentHandle;
 import io.apicurio.registry.content.TypedContent;
 import io.apicurio.registry.storage.RegistryStorage;
+import io.apicurio.registry.storage.decorator.ReadOnlyRegistryStorageDecorator;
 import io.apicurio.registry.storage.dto.ArtifactMetaDataDto;
 import io.apicurio.registry.storage.dto.ArtifactVersionMetaDataDto;
 import io.apicurio.registry.storage.dto.ContentWrapperDto;
 import io.apicurio.registry.storage.dto.GroupMetaDataDto;
+import io.apicurio.registry.storage.error.ArtifactAlreadyExistsException;
+import io.apicurio.registry.storage.error.ArtifactNotFoundException;
 import io.apicurio.registry.storage.error.GroupAlreadyExistsException;
+import io.apicurio.registry.storage.error.ReadOnlyStorageException;
 import io.apicurio.registry.types.ArtifactType;
 import io.apicurio.registry.types.ContentTypes;
 import io.quarkus.arc.Arc;
@@ -19,12 +24,16 @@ import jakarta.validation.ValidationException;
 import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -33,12 +42,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Transaction behaviour of SQL storage writes (#11412): savepoints and single-transaction creates.
- * Concurrent creates are covered by {@link SqlConcurrentCreateTest}. Runs on H2 here and on the other
- * databases through the dialect subclasses.
+ * Transaction behaviour of SQL storage writes (#11412): savepoints, single-transaction creates and
+ * units of work. Concurrent creates outside units of work are covered by {@link SqlConcurrentCreateTest}.
+ * Runs on H2 here and on the other databases through the dialect subclasses.
  */
 @QuarkusTest
 public class SqlWriteTransactionTest {
+
+    protected static final int THREADS = 8;
 
     @Inject
     @Current
@@ -189,6 +200,162 @@ public class SqlWriteTransactionTest {
         assertEquals(1L, storage.countArtifactVersions(groupId, artifactId));
     }
 
+    @Test
+    void unitOfWorkCommitsAllWritesTogether() throws Exception {
+        String groupId = uniqueId("uow-commit");
+
+        boolean visibleInsideUnit = storage.inUnitOfWork(() -> {
+            create(groupId, "a1", avro(groupId + "a1"), false);
+            create(groupId, "a2", avro(groupId + "a2"), false);
+            // Another connection must not see the writes before the unit commits.
+            return onOtherThread(() -> storage.isArtifactExists(groupId, "a1"));
+        });
+
+        assertFalse(visibleInsideUnit);
+        assertTrue(onOtherThread(() -> storage.isArtifactExists(groupId, "a1")));
+        assertTrue(onOtherThread(() -> storage.isArtifactExists(groupId, "a2")));
+    }
+
+    @Test
+    void exceptionEscapingUnitOfWorkRollsBackEverything() throws Exception {
+        String groupId = uniqueId("uow-rollback");
+
+        IllegalStateException failure = assertThrows(IllegalStateException.class,
+                () -> storage.inUnitOfWork(() -> {
+                    create(groupId, "a1", avro(groupId), false);
+                    storage.createGroup(group(groupId + "-other"));
+                    throw new IllegalStateException("abort the unit");
+                }));
+
+        assertEquals("abort the unit", failure.getMessage());
+        assertFalse(onOtherThread(() -> storage.isGroupExists(groupId)));
+        assertFalse(onOtherThread(() -> storage.isGroupExists(groupId + "-other")));
+        assertFalse(onOtherThread(() -> storage.isArtifactExists(groupId, "a1")));
+    }
+
+    @Test
+    void caughtNestedExceptionsDoNotDoomTheUnitOfWork() throws Exception {
+        String groupId = uniqueId("uow-caught");
+
+        storage.inUnitOfWork(() -> {
+            create(groupId, "a1", avro(groupId + "a1"), false);
+            assertThrows(ArtifactNotFoundException.class,
+                    () -> storage.getArtifactMetaData(groupId, "missing"));
+            // Fails on the artifact insert, after the group and content steps: on PostgreSQL a failed
+            // statement aborts the transaction unless it is rolled back to a savepoint.
+            assertThrows(ArtifactAlreadyExistsException.class,
+                    () -> create(groupId, "a1", avro(groupId + "other"), false));
+            create(groupId, "a2", avro(groupId + "a2"), false);
+            return null;
+        });
+
+        assertTrue(onOtherThread(() -> storage.isArtifactExists(groupId, "a1")));
+        assertTrue(onOtherThread(() -> storage.isArtifactExists(groupId, "a2")));
+        assertEquals(1L, (long) onOtherThread(() -> storage.countArtifactVersions(groupId, "a1")));
+    }
+
+    @Test
+    void nestedUnitOfWorkFailureUndoesOnlyTheNestedUnit() throws Exception {
+        String groupId = uniqueId("uow-nested");
+
+        storage.inUnitOfWork(() -> {
+            create(groupId, "outer1", avro(groupId + "1"), false);
+            storage.inUnitOfWork(() -> create(groupId, "kept", avro(groupId + "2"), false));
+            assertThrows(IllegalStateException.class, () -> storage.inUnitOfWork(() -> {
+                create(groupId, "undone", avro(groupId + "3"), false);
+                throw new IllegalStateException("abort the nested unit");
+            }));
+            create(groupId, "outer2", avro(groupId + "4"), false);
+            return null;
+        });
+
+        assertTrue(onOtherThread(() -> storage.isArtifactExists(groupId, "outer1")));
+        assertTrue(onOtherThread(() -> storage.isArtifactExists(groupId, "kept")));
+        assertFalse(onOtherThread(() -> storage.isArtifactExists(groupId, "undone")));
+        assertTrue(onOtherThread(() -> storage.isArtifactExists(groupId, "outer2")));
+    }
+
+    @Test
+    void dryRunInsideUnitOfWorkUndoesOnlyTheDryRun() throws Exception {
+        String groupId = uniqueId("uow-dry-run");
+
+        storage.inUnitOfWork(() -> {
+            create(groupId, "dry", avro(groupId + "dry"), true);
+            create(groupId, "real", avro(groupId + "real"), false);
+            return null;
+        });
+
+        assertFalse(onOtherThread(() -> storage.isArtifactExists(groupId, "dry")));
+        assertTrue(onOtherThread(() -> storage.isArtifactExists(groupId, "real")));
+    }
+
+    @Test
+    void failureMidCreateInsideUnitOfWorkLeavesNothingHalfCreated() {
+        // failureMidCreateLeavesNothingHalfCreated covers the same failure outside a unit.
+        String groupId = uniqueId("uow-mid-create");
+        ContentWrapperDto content = avro(groupId);
+        List<String> invalidBranches = List.of("not a valid branch");
+
+        assertThrows(ValidationException.class, () -> storage.inUnitOfWork(() -> storage.createArtifact(
+                groupId, "a1", ArtifactType.AVRO, null, null, content, null, invalidBranches, false,
+                false, "owner")));
+
+        assertFalse(onOtherThread(() -> storage.isGroupExists(groupId)));
+        assertFalse(onOtherThread(() -> storage.isArtifactExists(groupId, "a1")));
+        assertEquals(0L, (long) onOtherThread(() -> countContentRows(content)));
+    }
+
+    @Test
+    void readOnlyModeRejectsWritesInsideUnitOfWork() throws Exception {
+        String groupId = uniqueId("uow-read-only");
+        storage.setConfigProperty(readOnlyMode("true"));
+        try {
+            boolean exists = storage.inUnitOfWork(() -> {
+                assertThrows(ReadOnlyStorageException.class,
+                        () -> create(groupId, "a1", avro(groupId), false));
+                return storage.isArtifactExists(groupId, "a1");
+            });
+            assertFalse(exists);
+        } finally {
+            storage.setConfigProperty(readOnlyMode("false"));
+        }
+        assertFalse(onOtherThread(() -> storage.isArtifactExists(groupId, "a1")));
+    }
+
+    @Test
+    void concurrentCreatesOfTheSameArtifactInUnitsOfWorkKeepTheLosersUsable() throws Exception {
+        // Two or more clients create the same artifact at the same moment, each inside a unit. Each
+        // loser handles the conflict as FIND_OR_CREATE does (reads the winner's artifact) and then
+        // keeps writing in the same unit.
+        String groupId = uniqueId("uow-race");
+        String artifactId = "shared";
+        ContentWrapperDto content = avro(groupId);
+
+        List<Throwable> outcomes = runConcurrently(THREADS, i -> storage.inUnitOfWork(() -> {
+            try {
+                create(groupId, artifactId, content, false);
+            } catch (ArtifactAlreadyExistsException e) {
+                assertEquals(artifactId, storage.getArtifactMetaData(groupId, artifactId).getArtifactId());
+            }
+            create(groupId, "own" + i, avro(groupId + i), false);
+            return null;
+        }));
+
+        assertEquals(Collections.nCopies(THREADS, null), outcomes);
+        assertEquals(1L, (long) onOtherThread(() -> storage.countArtifactVersions(groupId, artifactId)));
+        for (int i = 0; i < THREADS; i++) {
+            int index = i;
+            assertTrue(onOtherThread(() -> storage.isArtifactExists(groupId, "own" + index)));
+        }
+    }
+
+    private static DynamicConfigPropertyDto readOnlyMode(String value) {
+        DynamicConfigPropertyDto dto = new DynamicConfigPropertyDto();
+        dto.setName(ReadOnlyRegistryStorageDecorator.READ_ONLY_MODE_ENABLED_PROPERTY_NAME);
+        dto.setValue(value);
+        return dto;
+    }
+
     /**
      * Runs the call on another thread, which uses its own connection, in a request context.
      */
@@ -206,6 +373,54 @@ public class SqlWriteTransactionTest {
             }).get(60, TimeUnit.SECONDS);
         } catch (Exception e) {
             throw new IllegalStateException("The call on the other thread failed", e);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @FunctionalInterface
+    protected interface IndexedTask {
+        Void run(int index) throws Exception;
+    }
+
+    /**
+     * Runs the task on that many threads, released together, and returns each thread's failure (null on
+     * success), in thread order.
+     */
+    protected static List<Throwable> runConcurrently(int threads, IndexedTask task) throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        try {
+            CountDownLatch ready = new CountDownLatch(threads);
+            CountDownLatch go = new CountDownLatch(1);
+            List<Future<Void>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                int index = i;
+                Callable<Void> callable = () -> {
+                    // Storage writes read the caller's identity, which is request scoped.
+                    ManagedContext requestContext = Arc.container().requestContext();
+                    requestContext.activate();
+                    try {
+                        ready.countDown();
+                        go.await();
+                        return task.run(index);
+                    } finally {
+                        requestContext.terminate();
+                    }
+                };
+                futures.add(executor.submit(callable));
+            }
+            assertTrue(ready.await(30, TimeUnit.SECONDS));
+            go.countDown();
+            List<Throwable> outcomes = new ArrayList<>();
+            for (Future<Void> future : futures) {
+                try {
+                    future.get(60, TimeUnit.SECONDS);
+                    outcomes.add(null);
+                } catch (ExecutionException e) {
+                    outcomes.add(e.getCause());
+                }
+            }
+            return outcomes;
         } finally {
             executor.shutdownNow();
         }

@@ -48,12 +48,14 @@ public class SqlContractAuditRepository {
             int offset, int limit) throws RegistryStorageException {
         log.debug("Getting contract audit log for: {} {} (offset={}, limit={})",
                 groupId, artifactId, offset, limit);
+        // SQL Server pages with OFFSET ... FETCH NEXT, which takes the offset before the limit
+        boolean offsetFirst = "mssql".equals(sqlStatements.dbType());
         return handles.withHandle(handle -> handle
                 .createQuery(sqlStatements.selectContractAuditLog())
                 .bind(0, normalizeGroupId(groupId))
                 .bind(1, artifactId)
-                .bind(2, limit)
-                .bind(3, offset)
+                .bind(2, offsetFirst ? offset : limit)
+                .bind(3, offsetFirst ? limit : offset)
                 .map(rs -> ContractAuditEntryDto.builder()
                         .auditId(rs.getLong("auditId"))
                         .groupId(rs.getString("groupId"))

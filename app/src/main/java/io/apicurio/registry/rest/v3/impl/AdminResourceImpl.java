@@ -513,7 +513,9 @@ public class AdminResourceImpl implements AdminResource {
             limit = BigInteger.valueOf(20);
         }
 
-        RoleMappingSearchResultsDto dto = storage.searchRoleMappings(offset.intValue(), limit.intValue());
+        RoleMappingSearchResultsDto dto = storage.searchRoleMappings(
+                ParameterValidationUtils.normalizeOffset(offset),
+                ParameterValidationUtils.normalizeLimitUnbounded(limit));
         return V3ApiUtil.dtoToRoleMappingSearchResults(dto);
     }
 

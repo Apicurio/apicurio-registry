@@ -11,7 +11,9 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Tests the Avro content validator.
@@ -195,6 +197,38 @@ public class AvroContentValidatorTest extends ArtifactUtilProviderTestBase {
         references.add(ArtifactReference.builder().groupId("com.example.data").artifactId("Entry")
                 .version("1.0").name("com.example.data.Entry").build());
         validator.validateReferences(content, references);
+    }
+
+    /**
+     * Two references declaring {@code com.example.Address} differently used to pass validation, with one
+     * definition silently ignored (#10766). The conflict must now fail the VALIDITY rule and name the
+     * reference and the type.
+     */
+    @Test
+    public void testConflictingReferencedTypeDefinitionsAreAViolation() {
+        String address = """
+                {"type": "record", "namespace": "com.example", "name": "Address",
+                 "fields": [{"name": "street", "type": "string"}]}""";
+        String addressDifferentShape = """
+                {"type": "record", "namespace": "com.example", "name": "Address",
+                 "fields": [{"name": "zipCode", "type": "string"}]}""";
+        String person = """
+                {"type": "record", "namespace": "com.example", "name": "Person",
+                 "fields": [{"name": "address", "type": "com.example.Address"}]}""";
+        Map<String, TypedContent> resolvedReferences = new LinkedHashMap<>();
+        resolvedReferences.put("a.avsc", TypedContent.create(ContentHandle.create(address),
+                ContentTypes.APPLICATION_JSON));
+        resolvedReferences.put("b.avsc", TypedContent.create(ContentHandle.create(addressDifferentShape),
+                ContentTypes.APPLICATION_JSON));
+        TypedContent content = TypedContent.create(ContentHandle.create(person),
+                ContentTypes.APPLICATION_JSON);
+        AvroContentValidator validator = new AvroContentValidator();
+
+        RuleViolationException exception = Assertions.assertThrows(RuleViolationException.class,
+                () -> validator.validate(ValidityLevel.SYNTAX_ONLY, content, resolvedReferences));
+
+        Assertions.assertEquals("Referenced schema 'b.avsc' cannot be combined with the other referenced "
+                + "schemas: Can't redefine: com.example.Address", exception.getCause().getMessage());
     }
 
 }

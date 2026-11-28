@@ -1725,7 +1725,7 @@ public abstract class CommonSqlStatements implements SqlStatements {
 
     @Override
     public String selectContractAuditLog() {
-        return "SELECT * FROM contract_audit_log WHERE groupId = ? AND artifactId = ? ORDER BY createdOn DESC LIMIT ? OFFSET ?";
+        return "SELECT * FROM contract_audit_log WHERE groupId = ? AND artifactId = ? ORDER BY createdOn DESC, auditId DESC LIMIT ? OFFSET ?";
     }
 
     @Override

@@ -31,6 +31,7 @@ import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -1243,6 +1244,30 @@ public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBa
             // testSearchGroups counts every group in the database, so leave none behind
             groupIds.forEach(groupId -> storage().deleteGroup(groupId));
         }
+    }
+
+    /**
+     * Nine contract audit entries written with the same timestamp, read two at a time. Every page
+     * query has to order the ties the same way, newest entry first, so each one shows up exactly once.
+     */
+    @Test
+    public void testContractAuditLogPagesThroughTiesWithoutRepeatsOrGaps() throws Exception {
+        String artifactId = "testAuditTies-" + UUID.randomUUID();
+        Date createdOn = new Date(1_700_000_000_000L);
+        List<String> expected = new ArrayList<>();
+        for (int idx = 0; idx < 9; idx++) {
+            storage().insertContractAuditEntry(ContractAuditEntryDto.builder().groupId(GROUP_ID)
+                    .artifactId(artifactId).action("UPDATE").details("entry-" + idx).createdOn(createdOn)
+                    .build());
+            expected.add(0, "entry-" + idx);
+        }
+
+        List<String> paged = new ArrayList<>();
+        for (int offset = 0; offset < 9; offset += 2) {
+            storage().getContractAuditLog(GROUP_ID, artifactId, offset, 2)
+                    .forEach(entry -> paged.add(entry.getDetails()));
+        }
+        Assertions.assertEquals(expected, paged);
     }
 
     @Test

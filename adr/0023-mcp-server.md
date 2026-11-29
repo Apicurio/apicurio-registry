@@ -205,6 +205,10 @@ Properties come from [`McpConfig`](../mcp/src/main/java/io/apicurio/registry/mcp
    [#9461](https://github.com/Apicurio/apicurio-registry/issues/9461)) and is separate from the REST
    path's rendering ([#9483](https://github.com/Apicurio/apicurio-registry/issues/9483)).
 6. Token expiry is checked only for JWTs; in stdio mode every caller shares one service account.
+7. A `pageToken` encodes an offset, so it is not stable while the registry changes: an item created
+   between two calls shifts the window and the next page repeats an item (most visible on
+   `search_mcp_tools`, which lists newest first), and a deletion skips one. Keyset tokens
+   ([#11105](https://github.com/Apicurio/apicurio-registry/issues/11105)) would remove this.
 
 ## Alternatives
 

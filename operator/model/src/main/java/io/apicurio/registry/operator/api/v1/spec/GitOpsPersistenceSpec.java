@@ -1,0 +1,60 @@
+package io.apicurio.registry.operator.api.v1.spec;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonPropertyDescription;
+import com.fasterxml.jackson.annotation.JsonPropertyOrder;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.databind.JsonDeserializer.None;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import lombok.AllArgsConstructor;
+import lombok.EqualsAndHashCode;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+import lombok.ToString;
+import lombok.experimental.SuperBuilder;
+
+import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL;
+import static com.fasterxml.jackson.annotation.Nulls.SKIP;
+import static lombok.AccessLevel.PRIVATE;
+
+@JsonDeserialize(using = None.class)
+@JsonInclude(NON_NULL)
+@JsonPropertyOrder({ "existingClaim", "size", "storageClassName" })
+@NoArgsConstructor
+@AllArgsConstructor(access = PRIVATE)
+@SuperBuilder(toBuilder = true)
+@Getter
+@Setter
+@EqualsAndHashCode
+@ToString
+public class GitOpsPersistenceSpec {
+
+    @JsonProperty("existingClaim")
+    @JsonPropertyDescription("""
+            Name of an existing PersistentVolumeClaim to use for the GitOps repository volume, \
+            instead of the default emptyDir. Takes precedence over `size`/`storageClassName`: \
+            when set, the operator does not create a PersistentVolumeClaim itself. \
+            Required for push mode to keep its data when the pod is replaced (a rollout, a node \
+            drain, or an eviction all delete an emptyDir). Only valid with a single replica and \
+            without autoscaling.""")
+    @JsonSetter(nulls = SKIP)
+    private String existingClaim;
+
+    @JsonProperty("size")
+    @JsonPropertyDescription("""
+            Size of the PersistentVolumeClaim the operator creates for the GitOps repository \
+            volume, for example `10Gi`. Ignored when `existingClaim` is set. Only valid with a \
+            single replica and without autoscaling.""")
+    @JsonSetter(nulls = SKIP)
+    private String size;
+
+    @JsonProperty("storageClassName")
+    @JsonPropertyDescription("""
+            Storage class for the PersistentVolumeClaim the operator creates for the GitOps \
+            repository volume. Ignored when `existingClaim` is set. If unset, the cluster's \
+            default storage class is used.""")
+    @JsonSetter(nulls = SKIP)
+    private String storageClassName;
+}

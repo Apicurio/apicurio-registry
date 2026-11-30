@@ -95,13 +95,15 @@ public class GitOps {
 
                     var repos = ofNullable(gitOps.getRepos()).orElse(List.of());
                     var mode = ofNullable(gitOps.getMode()).orElse(GitOpsMode.PULL);
+                    var persistenceEnabled = isPersistenceEnabled(gitOps);
 
-                    if (mode == GitOpsMode.PUSH) {
-                        enforcePushModeSingleReplica(primary, deployment);
+                    if (mode == GitOpsMode.PUSH || persistenceEnabled) {
+                        enforceSingleReplica(primary, deployment, mode == GitOpsMode.PUSH,
+                                persistenceEnabled);
                     }
 
                     configureRegistryRepoEnvVars(repos, env);
-                    configureVolume(deployment);
+                    configureVolume(primary, gitOps, deployment);
                     configureSidecar(gitOps, repos, mode, deployment);
 
                     if (mode == GitOpsMode.PUSH && repos.isEmpty()) {
@@ -129,7 +131,7 @@ public class GitOps {
         }
     }
 
-    private static void configureVolume(Deployment deployment) {
+    private static void configureVolume(ApicurioRegistry3 primary, GitOpsSpec gitOps, Deployment deployment) {
         var podSpec = deployment.getSpec().getTemplate().getSpec();
 
         if (podSpec.getVolumes() == null) {
@@ -139,10 +141,17 @@ public class GitOps {
         boolean volumeExists = podSpec.getVolumes().stream()
                 .anyMatch(v -> VOLUME_NAME.equals(v.getName()));
         if (!volumeExists) {
-            podSpec.getVolumes().add(new VolumeBuilder()
-                    .withName(VOLUME_NAME)
-                    .withEmptyDir(new EmptyDirVolumeSource())
-                    .build());
+            var claimName = getEffectivePersistentVolumeClaimName(primary, gitOps);
+            var volume = claimName != null
+                    ? new VolumeBuilder()
+                            .withName(VOLUME_NAME)
+                            .withNewPersistentVolumeClaim(claimName, false)
+                            .build()
+                    : new VolumeBuilder()
+                            .withName(VOLUME_NAME)
+                            .withEmptyDir(new EmptyDirVolumeSource())
+                            .build();
+            podSpec.getVolumes().add(volume);
         }
 
         podSpec.getContainers().stream()
@@ -349,8 +358,18 @@ public class GitOps {
                     + "and does not create a HorizontalPodAutoscaler. "
                     + "Disable spec.app.autoscaling, or switch to pull mode.";
 
-    private static void enforcePushModeSingleReplica(ApicurioRegistry3 primary,
-            Deployment deployment) {
+    public static final String ERROR_PERSISTENCE_MULTI_REPLICA =
+            "GitOps persistence (spec.app.storage.gitops.persistence) supports a single replica, "
+                    + "so the operator runs one replica and ignores spec.app.replicas. "
+                    + "Set spec.app.replicas to 1, or remove persistence.";
+
+    public static final String ERROR_PERSISTENCE_AUTOSCALING =
+            "GitOps persistence (spec.app.storage.gitops.persistence) supports a single replica, "
+                    + "so the operator runs one replica and does not create a HorizontalPodAutoscaler. "
+                    + "Disable spec.app.autoscaling, or remove persistence.";
+
+    private static void enforceSingleReplica(ApicurioRegistry3 primary, Deployment deployment,
+            boolean pushMode, boolean persistenceEnabled) {
         final int replicas = ofNullable(primary.getSpec())
                 .map(ApicurioRegistry3Spec::getApp)
                 .map(ComponentSpec::getReplicas)
@@ -366,16 +385,18 @@ public class GitOps {
                 .getConditionManager(ValidationErrorConditionManager.class);
 
         if (replicas > 1) {
-            validationManager.recordError(ERROR_PUSH_MODE_MULTI_REPLICA);
-            if (!validationManager.hadPreviousError(ERROR_PUSH_MODE_MULTI_REPLICA)) {
-                log.error(ERROR_PUSH_MODE_MULTI_REPLICA);
+            var error = pushMode ? ERROR_PUSH_MODE_MULTI_REPLICA : ERROR_PERSISTENCE_MULTI_REPLICA;
+            validationManager.recordError(error);
+            if (!validationManager.hadPreviousError(error)) {
+                log.error(error);
             }
         }
 
         if (autoscalingEnabled) {
-            validationManager.recordError(ERROR_PUSH_MODE_AUTOSCALING);
-            if (!validationManager.hadPreviousError(ERROR_PUSH_MODE_AUTOSCALING)) {
-                log.error(ERROR_PUSH_MODE_AUTOSCALING);
+            var error = pushMode ? ERROR_PUSH_MODE_AUTOSCALING : ERROR_PERSISTENCE_AUTOSCALING;
+            validationManager.recordError(error);
+            if (!validationManager.hadPreviousError(error)) {
+                log.error(error);
             }
         }
 
@@ -402,6 +423,38 @@ public class GitOps {
                 .map(GitOpsSpec::getMode)
                 .map(mode -> mode == GitOpsMode.PUSH)
                 .orElse(false);
+    }
+
+    private static boolean isPersistenceEnabled(GitOpsSpec gitOps) {
+        return gitOps.getPersistence() != null;
+    }
+
+    public static boolean isOperatorManagedPersistentVolumeClaim(ApicurioRegistry3 primary) {
+        return isEnabled(primary) && ofNullable(primary.getSpec())
+                .map(ApicurioRegistry3Spec::getApp)
+                .map(AppSpec::getStorage)
+                .map(StorageSpec::getGitops)
+                .map(GitOpsSpec::getPersistence)
+                .filter(persistence -> isBlank(persistence.getExistingClaim()))
+                .isPresent();
+    }
+
+    /**
+     * The volume's PersistentVolumeClaim name: the user's {@code existingClaim} if set, otherwise the
+     * operator-managed claim's deterministic name, or {@code null} if persistence isn't configured at
+     * all (the volume stays an emptyDir).
+     */
+    private static String getEffectivePersistentVolumeClaimName(ApicurioRegistry3 primary, GitOpsSpec gitOps) {
+        var persistence = gitOps.getPersistence();
+        if (persistence == null) {
+            return null;
+        }
+        return !isBlank(persistence.getExistingClaim()) ? persistence.getExistingClaim()
+                : getPersistentVolumeClaimName(primary);
+    }
+
+    public static String getPersistentVolumeClaimName(ApicurioRegistry3 primary) {
+        return primary.getMetadata().getName() + "-gitops-repos";
     }
 
     public static String getSshServiceName(ApicurioRegistry3 primary) {

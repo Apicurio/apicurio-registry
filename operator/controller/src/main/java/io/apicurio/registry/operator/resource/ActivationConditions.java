@@ -19,6 +19,7 @@ import io.apicurio.registry.operator.resource.app.AppHorizontalPodAutoscalerReso
 import io.apicurio.registry.operator.resource.app.AppIngressResource;
 import io.apicurio.registry.operator.resource.app.GitOpsSshServiceResource;
 import io.apicurio.registry.operator.resource.app.GitOpsValidateHmacSecretResource;
+import io.apicurio.registry.operator.resource.app.GitOpsPersistentVolumeClaimResource;
 import io.apicurio.registry.operator.resource.app.AppNetworkPolicyResource;
 import io.apicurio.registry.operator.resource.app.AppPodDisruptionBudgetResource;
 import io.apicurio.registry.operator.resource.app.AppRoleBindingResource;
@@ -32,6 +33,7 @@ import io.apicurio.registry.operator.resource.ui.UIPodDisruptionBudgetResource;
 import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.api.model.ServiceAccount;
 import io.fabric8.kubernetes.api.model.Secret;
+import io.fabric8.kubernetes.api.model.PersistentVolumeClaim;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.autoscaling.v2.HorizontalPodAutoscaler;
 import io.fabric8.kubernetes.api.model.networking.v1.Ingress;
@@ -204,6 +206,19 @@ public class ActivationConditions {
             boolean isManaged = GitOps.isEnabled(primary);
             if (!isManaged) {
                 ((GitOpsValidateHmacSecretResource) resource).delete(primary, context);
+            }
+            return isManaged;
+        }
+    }
+
+    public static class GitOpsPersistentVolumeClaimActivationCondition
+            implements Condition<PersistentVolumeClaim, ApicurioRegistry3> {
+        @Override
+        public boolean isMet(DependentResource<PersistentVolumeClaim, ApicurioRegistry3> resource,
+                             ApicurioRegistry3 primary, Context<ApicurioRegistry3> context) {
+            boolean isManaged = GitOps.isOperatorManagedPersistentVolumeClaim(primary);
+            if (!isManaged) {
+                ((GitOpsPersistentVolumeClaimResource) resource).delete(primary, context);
             }
             return isManaged;
         }

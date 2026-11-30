@@ -277,3 +277,77 @@ Before 3.4, the request succeeded, and `+GET /system/uiConfig+` reported the sto
 From 3.4, a value stored this way before the upgrade is also ignored while the gate is off: a deployment that turned a feature on through this API, without setting the gate, stops showing it after the upgrade.
 Set `apicurio.features.experimental.enabled=true` to keep it enabled.
 Today the only property this affects is `apicurio.ui.features.agents.enabled`, which controls whether the UI shows the Agents tab.
+
+
+// ref-upgrading-to-3-4-gitops
+[id="upgrading-to-3-4-gitops_{context}"]
+== Changes to GitOps storage in {registry} 3.4
+
+:_mod-docs-content-type: REFERENCE
+
+[role="_abstract"]
+GitOps storage ships as a supported feature from {registry} 3.4, with the following changes. KubernetesOps remains experimental; none of these changes apply to it, except where a change is explicitly shared.
+
+The experimental gate is no longer needed::
+`apicurio.features.experimental.enabled=true` is no longer required for `apicurio.storage.kind=gitops`, and every `apicurio.gitops.*` and `apicurio.polling-storage.*` property.
+Leaving the gate set does no harm.
+If you deploy with the {operator}, it no longer sets `APICURIO_FEATURES_EXPERIMENTAL_ENABLED=true` on GitOps deployments; remove it from `podTemplateSpec` if you added it yourself.
+The gate is still required for `apicurio.storage.kind=kubernetesops`, which remains experimental.
+
+Six properties removed in 3.2/3.3 now fail startup instead of being silently ignored::
++
+--
+3.3.0 removed six GitOps and KubernetesOps properties without a deprecation period, because both features were experimental at the time.
+A 3.2 configuration that still set one of them kept starting, with the old name quietly ignored: with `apicurio.gitops.id` ignored, for example, the registry ID fell back to `main`, and with `require-registry-config=true` (the default), the load was then rejected with no indication why.
+
+From 3.4, {registry} fails startup instead, naming the replacement:
+
+[%header,cols="2,3"]
+|===
+|Removed property
+|Replacement
+
+|`apicurio.gitops.id`
+|`apicurio.polling-storage.id`
+
+|`apicurio.kubernetesops.id`
+|`apicurio.polling-storage.id`
+
+|`apicurio.gitops.repo.origin.branch`
+|`apicurio.gitops.repo.branch`
+
+|`apicurio.gitops.refresh.every`
+|`apicurio.polling-storage.poll-period` (an ISO-8601 duration, for example `PT30S`)
+
+|`apicurio.gitops.repo.origin.uri`
+|None. {registry} no longer clones the repository itself; set the sync container's `APICURIO_GITOPS_REPO_URL` instead.
+
+|`apicurio.gitops.workdir`
+|None. `apicurio.gitops.workspace` is now the directory the sync container writes to.
+|===
+
+If your configuration still sets any of these, remove it and set the replacement before you upgrade.
+--
+
+GitOps data format `v1`, with `v0` deprecated::
++
+--
+The GitOps repository file format moves from `v0` to `v1`: `registry-v1`, `group-v1`, `artifact-v1`, and `content-v1` replace the `-v0` type names in `*.registry.yaml` files. The field layout is unchanged; this is a rename.
+
+{registry} 3.4 still reads `v0` files, so an existing repository keeps working unchanged. Reading one logs a deprecation warning once per load, with an example file path, not once per file or per poll. A repository can mix `v0` and `v1` files, so you can convert it gradually.
+
+*Rollback*: a 3.3 registry does not recognize `v1` types, and skips those files with a warning. With `require-registry-config=true` (the default), the load is then rejected, because no recognized registry file remains. Convert a repository to `v1` only once every replica runs 3.4, and revert to `v0` to roll back to 3.3.
+
+The export endpoint's GitOps format value also changes, from `gitops-v0` to `gitops-v1` (`+GET /admin/export?format=gitops-v1+`). Update any automation or documentation that names the old value.
+--
+
+Multi-replica validation needs a shared HMAC key::
+Self-describing validation task IDs (added in 3.3) are now HMAC-signed with `apicurio.gitops.validate.hmac-key`. If it isn't set, each replica generates its own random key at startup, so a task created on one replica can't be verified by another on a later poll -- the same cross-replica problem the self-describing ID was meant to solve. Set the same key on every replica for a multi-replica deployment. With the {operator}, this is managed automatically: it creates a Secret holding a generated key and injects it into every replica. Because the key also changes on every plain restart if it isn't set explicitly, a task ID from before the upgrade returns 404 after it, the same as it would after any restart without a shared key; this is expected, not a regression, and only matters for a task still in flight across the restart.
+
+Metadata files that fail to parse now fail the load::
+A `*.registry.yaml`, group, or registry metadata file with a syntax error used to be skipped, with its parse error dropped and only a "not processed" warning logged; the load succeeded without it, silently dropping the artifact, group, or (with a broken registry file and `require-registry-config=false`) all data. From 3.4, a file that fails to parse fails the load instead, with an error naming the file. This is stricter: a repository that loaded successfully before the upgrade, despite a broken file, stops loading after it. Fix the file's syntax, or remove it, before you upgrade.
+
+[role="_additional-resources"]
+.Additional resources
+* xref:getting-started/assembly-configuring-gitops-storage.adoc[]
+

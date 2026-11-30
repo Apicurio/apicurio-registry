@@ -255,7 +255,7 @@
     <commons-codec.version>1.22.1</commons-codec.version>
     <netty.version>4.1.139.Final</netty.version>
     <kafka-clients.version>3.9.2</kafka-clients.version>
-    <kafka-oauth-client.version>0.18.1</kafka-oauth-client.version>
+    <kafka-oauth-client.version>0.18.2</kafka-oauth-client.version>
     <debezium.version>3.7.1.Final</debezium.version>
     <pulsar-clients.version>4.2.5</pulsar-clients.version>
     <commons-beanutils.version>1.11.0</commons-beanutils.version>
@@ -322,7 +322,7 @@
     <kiota.base.url>https://github.com/microsoft/kiota/releases/download</kiota.base.url>
 
     <!-- Groovy scripting -->
-    <groovy.version>5.1.3</groovy.version>
+    <groovy.version>5.1.4</groovy.version>
 
     <!-- Test containers version, should be aligned with version used in Quarkus -->
     <pulsar.testcontainers.version>2.0.5</pulsar.testcontainers.version>

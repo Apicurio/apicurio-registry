@@ -160,24 +160,31 @@ jobs:
               - '.github/scripts/run-example-shard.sh'
             example-suites:
               # The per-example CI suite jobs (verify-examples.yaml's "suite"): on a pull request
-              # they run only when the change touches what a suite exercises, and a push to main
-              # always runs them (run-example-suites below). This list is the one place that knows
-              # which paths select a suite. App paths: the OTel usage counter and the usage
-              # telemetry config and buffer it reads (see examples/usage-telemetry-otel).
+              # they run only when the change touches what a suite exercises, and any push (main
+              # or a release branch) always runs them (run-example-suites below). This list is the
+              # one place that knows which paths select a suite, and every discovered CI_SUITE
+              # example must carry its examples/<name>/** entry here (the wiring test asserts it).
+              # App paths are the usage counter's call graph: everything that references
+              # recordSchemaFetch or the metric name; the wiring test re-derives that part from the
+              # source, so it cannot drift. UsageTelemetryConfig is on that path too: the filter
+              # reads its enabled flag before the metrics gate, even with the SQL-side usage off
+              # (UsageTelemetryBuffer, which only the SQL path touches, is not).
+              # OTelMetricsProvider and MetricsConstants are shared metric hubs: an unrelated
+              # metric edit runs the suite jobs, an accepted trade-off.
               - 'examples/usage-telemetry-otel/**'
               - 'distro/metrics/usage/**'
+              - 'app/src/main/java/io/apicurio/registry/rest/UsageTelemetryFilter.java'
+              - 'app/src/main/java/io/apicurio/registry/storage/UsageTelemetryConfig.java'
               - 'app/src/main/java/io/apicurio/registry/metrics/UsageMetricsConfig.java'
               - 'app/src/main/java/io/apicurio/registry/metrics/UsageMetricsCustomizer.java'
               - 'app/src/main/java/io/apicurio/registry/metrics/OTelMetricsProvider.java'
               - 'app/src/main/java/io/apicurio/registry/metrics/MetricsConstants.java'
-              - 'app/src/main/java/io/apicurio/registry/storage/UsageTelemetryConfig.java'
-              - 'app/src/main/java/io/apicurio/registry/rest/UsageTelemetryBuffer.java'
-              - '.github/scripts/discover-examples*'
-              - '.github/scripts/shard-examples*'
+              - '.github/scripts/discover-examples.sh'
+              - '.github/scripts/shard-examples.sh'
               - '.github/scripts/run-example-shard.sh'
-              - '.github/scripts/test_example_suite_wiring.py'
               - '.github/workflows/verify-examples.yaml'
               - '.github/workflows/verify-decide.yaml'
+              - '.github/workflows/verify.yaml'
             ci:
               - '.github/workflows/**'
             ci-operator:
@@ -297,9 +304,9 @@ jobs:
           # Every runnable example against this commit's images (verify-examples.yaml): a
           # server or UI change can break an example as surely as editing the example can.
           decide run-examples    "$run_tests" "$IS_PUSH" "$JAVA" "$UI" "$EXAMPLES" "$CI"
-          # The per-example CI suite jobs (verify-examples.yaml's "suite"): always on a push to
-          # main, on a pull request only when the change touches what a suite exercises (the
-          # example-suites filter above).
+          # The per-example CI suite jobs (verify-examples.yaml's "suite"): always on a push (main
+          # or a release branch), on a pull request only when the change touches what a suite
+          # exercises (the example-suites filter above).
           decide run-example-suites "$run_tests" "$IS_PUSH" "$EXAMPLE_SUITES"
           decide run-sdk         "$run_tests" "$IS_PUSH" "$SDK" "$JAVA" "$CI"
           decide run-cli         "$run_tests" "$CLI"

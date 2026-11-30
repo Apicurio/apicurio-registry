@@ -257,39 +257,44 @@ main() {
   # The image name is not printed: a registry address can carry credentials, and the job console is not covered by the allowlist
   printf 'example CI suite: artifacts below %s\n' "$artifact_dir"
 
-  # Each deadline stays well above the phase's measured or implied duration, so only a hung or
-  # pathologically slow phase hits it, and that phase fails with its own log instead of hanging on:
-  # the unit phase keeps its measured 13 minutes plus headroom, the stack-free browser phases about
-  # twice their measured total, and the container phases a multiple of what the hosted runs left
-  # them. The deadlines add up to more than the job budget (about 45 of 40 minutes), and that is
-  # fine: the sum matters only when several phases stall together, which is a failing job either
-  # way, and the job timeout is the net that ends it with its best-effort collection.
-  run_phase unit 900 ./tests/unit-test.sh
-  run_phase dashboard-unit 45 ./tests/dashboard-unit-test.sh
-  run_phase dashboard-promql 120 ./tests/dashboard-promql-test.sh
-  run_phase suite-selftest 45 ./tests/ci-suite-test.sh
+  # Every deadline is derived from the hosted run 45723068489 (tests/phase-baseline.tsv holds its
+  # per-phase seconds, and ci-suite-test.sh fails any deadline below twice that): at least 2.5x the
+  # phase's measured duration with a 60-second floor, and never below a phase's own designed bound
+  # (scenarios waits bounded well beyond 6 minutes, its teardown purges a stack, lifecycle starts
+  # several stacks and pulls images). Every outer deadline exceeds every inner timeout its phase
+  # passes or defaults to: the run-ui.sh phases pass UI_INSTALL_TIMEOUT or UI_TEST_TIMEOUT
+  # explicitly, each below its outer deadline, because the defaults (900 and 600) would never fire
+  # under a tighter outer one, and run-ui.sh's own readiness probes are bounded at 120 seconds,
+  # which is why no test-ui.sh phase sits under 150. The deadlines sum to about 77 minutes against
+  # a 45-minute job budget on purpose: the sum binds only when several phases stall together,
+  # which is a failing job either way, and the job timeout is the net that ends it with its
+  # best-effort collection. CI_TIMEOUT_MINUTES in ci.env carries the derivation of that budget.
+  run_phase unit 640 ./tests/unit-test.sh
+  run_phase dashboard-unit 60 ./tests/dashboard-unit-test.sh
+  run_phase dashboard-promql 240 ./tests/dashboard-promql-test.sh
+  run_phase suite-selftest 65 ./tests/ci-suite-test.sh
 
-  run_phase browser-setup 300 ./test-ui.sh --setup-only
+  run_phase browser-setup 420 env UI_INSTALL_TIMEOUT=360 ./test-ui.sh --setup-only
   if phase_passed browser-setup; then
-    run_phase ui-tooling 30 ui_tooling_checks
-    run_phase ui-selftest 45 ./test-ui.sh --no-install --self-test
-    run_phase ui-runner 60 bash tests/ui/test/runner-test.sh --bash "$(command -v bash)"
-    run_phase ui-clone 15 bash tests/ui/test/clone-dir-test.sh
-    run_phase ui-real-tooling 180 bash tests/ui/test/real-tooling-test.sh --bash "$(command -v bash)" --with-npm
-    run_phase dashboard-test 45 ./tests/dashboard-test.sh
-    run_phase ui-seeded 45 ./test-ui.sh --no-install
-    run_phase ui-screenshots 30 ./screenshots.sh --no-install
+    run_phase ui-tooling 60 ui_tooling_checks
+    run_phase ui-selftest 150 env UI_TEST_TIMEOUT=140 ./test-ui.sh --no-install --self-test
+    run_phase ui-runner 150 env UI_TEST_TIMEOUT=140 bash tests/ui/test/runner-test.sh --bash "$(command -v bash)"
+    run_phase ui-clone 60 bash tests/ui/test/clone-dir-test.sh
+    run_phase ui-real-tooling 110 bash tests/ui/test/real-tooling-test.sh --bash "$(command -v bash)" --with-npm
+    run_phase dashboard-test 60 ./tests/dashboard-test.sh
+    run_phase ui-seeded 440 env UI_TEST_TIMEOUT=400 ./test-ui.sh --no-install
+    run_phase ui-screenshots 110 env UI_TEST_TIMEOUT=100 ./screenshots.sh --no-install
   else
     for failed in ui-tooling ui-selftest ui-runner ui-clone ui-real-tooling dashboard-test ui-seeded ui-screenshots; do skip_phase "$failed" "browser-setup did not pass"; done
   fi
 
-  run_phase lifecycle 240 ./tests/lifecycle-test.sh
+  run_phase lifecycle 720 ./tests/lifecycle-test.sh
 
   SCN_PENDING=true
-  run_phase scenarios 240 ./tests/dashboard-scenarios.sh --keep --project "$SCN_PROJECT" --grafana-port "$SCN_GRAFANA_PORT"
+  run_phase scenarios 900 ./tests/dashboard-scenarios.sh --keep --project "$SCN_PROJECT" --grafana-port "$SCN_GRAFANA_PORT"
   locate_scenario_stack || true
   if phase_passed scenarios && phase_passed browser-setup && [ -n "$SCN_FILE" ]; then
-    run_phase ui-scenario 45 ./test-ui.sh --no-install --scenario "$SCN_FILE" --grafana-url "http://127.0.0.1:$SCN_GRAFANA_PORT"
+    run_phase ui-scenario 150 env UI_TEST_TIMEOUT=140 ./test-ui.sh --no-install --scenario "$SCN_FILE" --grafana-url "http://127.0.0.1:$SCN_GRAFANA_PORT"
   else
     skip_phase ui-scenario "the scenario stack or the browser tooling is not usable"
   fi

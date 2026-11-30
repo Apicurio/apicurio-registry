@@ -15,8 +15,8 @@ name: Examples
 # adds, after both demo.sh runs and with the stack still up, the example's own suite, and uploads
 # that suite's artifacts as example-ci-<name> instead of raw Compose logs (see examples/TEMPLATE.md).
 # On a pull request the suite job runs only when Decide sets run-example-suites (a change to what a
-# suite exercises: the example, its dashboard, the usage metrics code, or the wiring itself); a push
-# to main always runs it. A skipped suite job does not fail the workflow; a failed one does.
+# suite exercises); a push to main or a release branch always runs it. A skipped suite job does not
+# fail the workflow; a failed one does.
 # Compose files select the images under test through REGISTRY_IMAGE, REGISTRY_UI_IMAGE and
 # MCP_SERVER_IMAGE (UI_IMAGE is also set for older examples), defaulting to latest-snapshot for
 # local runs. Every Apicurio Registry image an example runs must be one built for this commit: the
@@ -38,8 +38,8 @@ on:
         description: 'Docker image tag to test (commit SHA)'
       example-suites:
         type: boolean
-        default: false
-        description: 'Whether the suite job runs (Decide run-example-suites: always on main, on a pull request only for changes a suite exercises)'
+        required: true
+        description: 'Whether the suite job runs (Decide run-example-suites: always on a push, on a pull request only for changes a suite exercises)'
 
 permissions:
   contents: read
@@ -184,9 +184,11 @@ jobs:
       MCP_SERVER_IMAGE: apicurio/apicurio-registry-mcp-server:${{ inputs.image-tag }}
       # The re-augmentable ("-mutable") registry image, for examples that add Java providers to it
       REGISTRY_MUTABLE_IMAGE: apicurio/apicurio-registry:${{ inputs.image-tag }}-mutable
-      # The per-command bound of build.sh and each demo.sh pass, as the shard runner bounds them
-      # (run_with_timeout); the job timeout above stays the budget of the whole example, suite included
-      TIMEOUT_MINUTES: ${{ matrix.example.timeout }}
+      # The per-command bound of build.sh and each demo.sh pass. It must stay well below the job
+      # timeout above, which is the budget of the whole example (setup, both demo runs and the
+      # suite): a command bound equal to it could never fire before the job itself timed out. An
+      # example raises it with CI_COMMAND_TIMEOUT_MINUTES in ci.env when one command needs more.
+      COMMAND_TIMEOUT_MINUTES: ${{ matrix.example.commandTimeout }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -276,7 +278,7 @@ jobs:
         env:
           # Maven 3.9+ reads MAVEN_ARGS: the CI mirrors and quieter output
           MAVEN_ARGS: -s ${{ github.workspace }}/.github/ci-settings.xml --no-transfer-progress
-        run: timeout "${TIMEOUT_MINUTES}m" ./build.sh
+        run: timeout "${COMMAND_TIMEOUT_MINUTES}m" ./build.sh
 
       - name: Install the browser's system packages
         # Before the stack starts: the suite needs the browser only later, but a failure here should
@@ -343,10 +345,10 @@ jobs:
           exit 1
 
       - name: Run demo.sh
-        run: timeout "${TIMEOUT_MINUTES}m" ./demo.sh
+        run: timeout "${COMMAND_TIMEOUT_MINUTES}m" ./demo.sh
 
       - name: Run demo.sh again (must be safe to repeat)
-        run: timeout "${TIMEOUT_MINUTES}m" ./demo.sh
+        run: timeout "${COMMAND_TIMEOUT_MINUTES}m" ./demo.sh
 
       # An example's own checks beyond its demo (CI_SUITE in ci.env, see examples/TEMPLATE.md): its unit, lifecycle, scenario and browser
       # suites, run against this commit's images with the example's stack still up. One explicit step per job, after both demo runs.

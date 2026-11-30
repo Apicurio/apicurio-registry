@@ -55,7 +55,7 @@ non-obvious line.
 Every directory under `examples/` with an executable `demo.sh` and a Compose file runs in CI
 ([`verify-examples.yaml`](../.github/workflows/verify-examples.yaml)), packed into balanced shards
 by `.github/scripts/shard-examples.sh`, on every pull request that changes an example, the server
-or the UI, and on every push to `main`:
+or the UI, and on every push (to `main` or a release branch):
 
 1. `docker compose up -d`, with `REGISTRY_IMAGE`, `REGISTRY_UI_IMAGE` and `MCP_SERVER_IMAGE` set to
    the images built for the pull request. The example fails first if the stack would run any other
@@ -64,9 +64,10 @@ or the UI, and on every push to `main`:
    the example's `CI_TIMEOUT_MINUTES`, like every command of a shard.
 3. Optional, with `CI_SUITE`: the example's own suite, once, after both runs and with the stack still up (see below).
    An example with `CI_SUITE` runs in its own job rather than in a shard. On a pull request that
-   job runs only when the change touches what a suite exercises (Decide's `run-example-suites`:
-   the example, its dashboard, the usage metrics code or the suite wiring); a push to `main`
-   always runs it. A skipped suite job does not block the merge; a failed one does.
+   job runs only when the change touches the paths the `example-suites` filter in
+   `.github/workflows/verify-decide.yaml` selects, which must include `examples/<name>/**`; a
+   push to `main` or a release branch always runs it. A skipped suite job does not block the
+   merge; a failed one does.
 4. `docker compose down -v --remove-orphans`. When a sharded example fails, the Compose logs are
    uploaded as an artifact and each example's status is listed in the shard's job summary. An
    example with `CI_SUITE` publishes only its suite's artifacts, never the raw Compose logs.
@@ -78,7 +79,8 @@ saying why:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `CI_TIMEOUT_MINUTES` | `20` | For a sharded example: the shard job's budget and the bound of each of its commands (`build.sh`, each `demo.sh` pass). For a `CI_SUITE` example: the whole suite job's budget, setup, both demo runs and suite together, and the same per-command bound |
+| `CI_TIMEOUT_MINUTES` | `20` | For a sharded example: the shard job's budget and the bound of each of its commands (`build.sh`, each `demo.sh` pass). For a `CI_SUITE` example: the whole suite job's budget (setup, both demo runs and suite together); its commands are bounded separately by `CI_COMMAND_TIMEOUT_MINUTES`, which must stay below the budget |
+| `CI_COMMAND_TIMEOUT_MINUTES` | `10` | `CI_SUITE` examples: the bound of one command in the suite job (`build.sh`, each `demo.sh` pass); must stay below `CI_TIMEOUT_MINUTES`, which budgets the whole job |
 | `CI_ENABLED` | `true` | `false` skips the example in CI; say why, and prefer fixing it |
 | `CI_NEEDS_BUILD` | `false` | `true` sets up a JDK and the Maven cache, then runs the example's `build.sh` before `demo.sh` |
 | `CI_MATRIX` | none | Space-separated values: one job per value, for an example too long for one job. Each job sets `CI_VARIANT` and `COMPOSE_PROFILES` to its value, so put each variant's services in a Compose profile of that name |
@@ -86,7 +88,7 @@ saying why:
 | `CI_RELEASED_IMAGES` | none | Space-separated `image:tag` values: released Apicurio Registry images the example runs on purpose besides this commit's (for example, the source of a migration). They are exempt from the check that every Apicurio Registry image is this commit's |
 | `CI_SELF_MANAGED` | `false` | `true`: `demo.sh` starts and stops its own containers, for an example that must prepare something first; the runner skips its start step. A self-managed example may have no Compose file at all (for example one that creates a kind cluster): the runner then skips every Compose step, and `demo.sh` must deploy `REGISTRY_IMAGE` and `REGISTRY_UI_IMAGE` |
 | `CI_TOOLCHAINS` | none | Space-separated values of `go`, `node` and `python`: sets up those toolchains before `build.sh`, for an example with clients in other languages. See [`registry-clients`](registry-clients/) |
-| `CI_SUITE` | none | A relative path to an executable regular file of the example (no `..`, no link): its own checks beyond the demo (unit, lifecycle, browser suites). The workflow runs the example in its own job instead of a shard, and runs the script there ONCE, as its own step after both `demo.sh` runs, with the stack still up, `REGISTRY_IMAGE` and the other image variables set to this commit's images and `CI_ARTIFACT_DIR` set to a new directory; the script's exit status is the step's, and nothing it writes can make a later run skip anything. Everything below `$CI_ARTIFACT_DIR/publish` is uploaded as `example-ci-<name>` (also on failure), so the script must put there only what is safe to publish. Not combinable with `CI_MATRIX`. On a pull request the job runs only when the change touches what a suite exercises (Decide's `run-example-suites`, see the pipeline steps above); a push to `main` always runs it. See [`usage-telemetry-otel`](usage-telemetry-otel/) |
+| `CI_SUITE` | none | A relative path to an executable regular file of the example (no `..`, no link): its own checks beyond the demo (unit, lifecycle, browser suites). The workflow runs the example in its own job instead of a shard, and runs the script there ONCE, as its own step after both `demo.sh` runs, with the stack still up, `REGISTRY_IMAGE` and the other image variables set to this commit's images and `CI_ARTIFACT_DIR` set to a new directory; the script's exit status is the step's, and nothing it writes can make a later run skip anything. Everything below `$CI_ARTIFACT_DIR/publish` is uploaded as `example-ci-<name>` (also on failure), so the script must put there only what is safe to publish. Not combinable with `CI_MATRIX`. On a pull request the job runs only when the change touches the paths the `example-suites` filter in `.github/workflows/verify-decide.yaml` selects; registering the example as a suite example therefore means adding `examples/<name>/**` to that filter (the wiring test fails while it is missing). A push to `main` or a release branch always runs it. See [`usage-telemetry-otel`](usage-telemetry-otel/) |
 | `CI_PLAYWRIGHT_DIR` | none | A relative directory of the example with a locked Playwright package (`package.json` and `package-lock.json`); needs `CI_TOOLCHAINS` to include `node`. The workflow runs `npm ci` there and installs the operating system packages Chromium needs (`playwright install-deps chromium`, with the runner's `sudo`). The convention is that privileged installation lives in the workflow only: a test (`.github/scripts/test_example_suite_wiring.py`) fails when any file of the example runs `sudo` or `install-deps` (it scans every text file, docs included, with an allowlist for prose that only describes the rule), which keeps the browser download unprivileged; it is a convention, not an isolation boundary |
 | any other key | | Exported to `docker compose` and `demo.sh`, for example `SKIP_LLM=1` |
 

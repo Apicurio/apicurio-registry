@@ -2,7 +2,7 @@
 # Lists the examples that verify-examples.yaml runs, as a JSON matrix on stdout:
 #   [{"name": "per-resource-authorization", "timeout": 20, "build": false, "variant": "",
 #     "selfManaged": false, "releasedImages": "", "mutableImage": false, "compose": true,
-#     "toolchains": "", "suite": "", "playwrightDir": ""}, ...]
+#     "toolchains": "", "suite": "", "playwrightDir": "", "commandTimeout": 10}, ...]
 #
 # An example without a Compose file is run only when it is CI_SELF_MANAGED: demo.sh then brings its
 # own platform (for example a kind cluster), and the Compose steps are skipped.
@@ -29,8 +29,11 @@
 #                          the example's own checks beyond the demo (its unit, lifecycle, scenario
 #                          and browser suites). The script's exit status is the step's. On a pull
 #                          request the job runs only when Decide selects it (run-example-suites);
-#                          a push to main always runs it. Not combinable with CI_MATRIX (the
+#                          a push to main or a release branch always runs it. Not combinable with CI_MATRIX (the
 #                          suite would run once per variant)
+#   CI_COMMAND_TIMEOUT_MINUTES=N  the bound of one command (build.sh, one demo.sh run) in the suite
+#                          job of a CI_SUITE example, default 10; keep it well below
+#                          CI_TIMEOUT_MINUTES, which budgets the whole suite job
 #   CI_PLAYWRIGHT_DIR=dir  a directory of the example (relative, no ..) with a locked Playwright
 #                          package (package.json and package-lock.json). The runner installs its
 #                          locked packages with `npm ci` and the operating system packages its
@@ -83,6 +86,7 @@ for demo in "$dir"/*/demo.sh; do
   mutable=false
   toolchains=""
   suite=""
+  command_timeout=10
   playwright_dir=""
   if [ -f "$example/ci.env" ]; then
     value() { sed -n "s/^$1=//p" "$example/ci.env" | tail -1; }
@@ -95,6 +99,7 @@ for demo in "$dir"/*/demo.sh; do
     mutable=$(value CI_NEEDS_MUTABLE_IMAGE); mutable=${mutable:-false}
     toolchains=$(value CI_TOOLCHAINS)
     suite=$(value CI_SUITE)
+    command_timeout=$(value CI_COMMAND_TIMEOUT_MINUTES); command_timeout=${command_timeout:-10}
     playwright_dir=$(value CI_PLAYWRIGHT_DIR)
     # A line that is neither a comment, a CI_ setting nor KEY=value would silently vanish from the
     # environment of one consumer of ci.env and break the other; fail the discovery instead
@@ -167,6 +172,16 @@ for demo in "$dir"/*/demo.sh; do
     echo "::error::$name: CI_TIMEOUT_MINUTES must be a positive number of minutes, got '$timeout'" >&2
     exit 1
   fi
+  if ! [[ "$command_timeout" =~ ^[1-9][0-9]*$ ]]; then
+    echo "::error::$name: CI_COMMAND_TIMEOUT_MINUTES must be a positive number of minutes, got '$command_timeout'" >&2
+    exit 1
+  fi
+  # Only the suite job shares one budget between its commands and everything else, so only there
+  # must the command bound stay below it; a sharded example bounds each command at the whole budget
+  if [ -n "$suite" ] && [ "$command_timeout" -ge "$timeout" ]; then
+    echo "::error::$name: CI_COMMAND_TIMEOUT_MINUTES must stay below CI_TIMEOUT_MINUTES ($command_timeout vs $timeout)" >&2
+    exit 1
+  fi
   if [ "$enabled" = false ]; then
     echo "$name: CI_ENABLED=false; skipped" >&2
     continue
@@ -180,8 +195,8 @@ for demo in "$dir"/*/demo.sh; do
     [ "$variant" = "<none>" ] && variant=""
     entries+=("$(jq -cn --arg n "$name" --argjson t "$timeout" --argjson b "$build" --arg v "$variant" \
       --argjson m "$managed" --arg r "$released" --argjson mi "$mutable" --argjson c "$has_compose" \
-      --arg tc "$toolchains" --arg su "$suite" --arg pw "$playwright_dir" \
-      '{name: $n, timeout: $t, build: $b, variant: $v, selfManaged: $m, releasedImages: $r, mutableImage: $mi, compose: $c, toolchains: $tc, suite: $su, playwrightDir: $pw}')")
+      --arg tc "$toolchains" --arg su "$suite" --arg pw "$playwright_dir" --argjson ct "$command_timeout" \
+      '{name: $n, timeout: $t, build: $b, variant: $v, selfManaged: $m, releasedImages: $r, mutableImage: $mi, compose: $c, toolchains: $tc, suite: $su, playwrightDir: $pw, commandTimeout: $ct}')")
   done
 done
 

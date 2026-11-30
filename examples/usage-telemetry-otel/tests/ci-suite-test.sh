@@ -781,6 +781,27 @@ check "  with one signal the hook collected again: publish/ has its manifest and
   "$([ -f "$TMP/stub-hang-once/artifacts/publish/MANIFEST.json" ] && echo yes || echo no) $(grep -q '^suite	interrupted' "$TMP/stub-hang-once/artifacts/publish/summary.tsv" && echo yes || echo no)"
 check "  with a second signal during that collection the hook ended at once: publish/ does not exist at all" "no" "$([ -e "$TMP/stub-two-signal/artifacts/publish" ] && echo yes || echo no)"
 
+part "production deadlines against the measured baseline (tests/phase-baseline.tsv, hosted run 45723068489)"
+sed -E '/^[[:space:]]*(#|$)/d' "$EXAMPLE/tests/phase-baseline.tsv" > "$TMP/baseline.tsv"
+grep -oE "run_phase [a-z0-9_-]+ [0-9]+" "$EXAMPLE/tests/ci-suite.sh" > "$TMP/phases.txt"
+fail_deadlines=0
+while IFS= read -r row; do
+  name=${row%%[[:space:]]*}
+  measured=${row##*[[:space:]]}
+  deadline=$(awk -v n="$name" '$2 == n {print $3}' "$TMP/phases.txt")
+  if [ -z "$deadline" ]; then
+    printf '  FAIL  %s: a baseline row with no run_phase in ci-suite.sh\n' "$name"
+    fail_deadlines=$((fail_deadlines + 1))
+  elif [ "$deadline" -lt $((2 * measured)) ]; then
+    printf '  FAIL  %s: deadline %ss is below twice the measured %ss\n' "$name" "$deadline" "$measured"
+    fail_deadlines=$((fail_deadlines + 1))
+  fi
+done < "$TMP/baseline.tsv"
+check "every baseline phase keeps a deadline of at least twice its measured duration" "0" "$fail_deadlines"
+sed -E 's/[[:space:]][0-9]+$//' "$TMP/baseline.tsv" | sort > "$TMP/baseline-names.txt"
+awk '{print $2}' "$TMP/phases.txt" | sort > "$TMP/phase-names.txt"
+check "every run_phase of ci-suite.sh has a baseline row (none unmeasured)" "" "$(comm -13 "$TMP/baseline-names.txt" "$TMP/phase-names.txt" | tr '\n' ' ')"
+
 printf '\n%s passed, %s failed\n' "$passed" "$failures"
 if [ "$failures" -gt 0 ]; then
   printf '%s check(s) failed.\n' "$failures"

@@ -150,8 +150,8 @@ for demo in "$dir"/*/demo.sh; do
     echo "::error::$name: CI_NEEDS_BUILD=true needs an executable build.sh" >&2
     exit 1
   fi
-  if ! [[ "$timeout" =~ ^[0-9]+$ ]]; then
-    echo "::error::$name: CI_TIMEOUT_MINUTES must be a number, got '$timeout'" >&2
+  if ! [[ "$timeout" =~ ^[1-9][0-9]*$ ]]; then
+    echo "::error::$name: CI_TIMEOUT_MINUTES must be a positive number of minutes, got '$timeout'" >&2
     exit 1
   fi
   if [ "$enabled" = false ]; then

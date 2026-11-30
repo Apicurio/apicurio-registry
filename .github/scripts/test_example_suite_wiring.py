@@ -173,7 +173,7 @@ class ExampleSuiteWiringTest(unittest.TestCase):
             if path.suffix not in (".sh", ".py", ".mjs", ".ts") or "node_modules" in path.parts or path.name == "ci-suite-test.sh":
                 continue
             for number, line in enumerate(path.read_text().splitlines(), 1):
-                if re.search(r"\bsudo\b|install-deps|--with-deps", line) and not line.lstrip().startswith(("#", "//")) and "playwright install" not in line.split("#")[0].replace("install-deps", ""):
+                if re.search(r"\bsudo\b|install-deps|--with-deps", line) and not line.lstrip().startswith(("#", "//")):
                     offenders.append("%s:%d: %s" % (path.relative_to(ROOT), number, line.strip()))
         self.assertEqual([], offenders, "no script of the example installs system packages or uses sudo")
 

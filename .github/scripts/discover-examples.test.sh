@@ -135,15 +135,14 @@ assert "CI_SUITE and CI_PLAYWRIGHT_DIR reach the matrix" '[{"name":"checked","ti
   "$(bash "$script" "$d" 2>/dev/null)"
 printf 'CI_SUITE=tests/ci-suite.sh\n' > "$d/checked/ci.env"
 assert "CI_SUITE alone is enough (no browser needed)" 'tests/ci-suite.sh' "$(bash "$script" "$d" 2>/dev/null | jq -r '.[0].suite')"
+printf 'CI_SUITE=\n' > "$d/checked/ci.env"
+bash "$script" "$d" > /dev/null 2>&1
+assert "an empty CI_SUITE means no suite" 0 "$?"
 # shellcheck disable=SC2016  # the $(id) is a literal on purpose: a value that would run a command must be refused
-for bad in '/etc/passwd' '../outside.sh' 'tests/../../outside.sh' 'tests/./ci-suite.sh' 'tests/ci-suite.sh/' 'tests/$(id).sh' 'tests/ci suite.sh' ''; do
+for bad in '/etc/passwd' '../outside.sh' 'tests/../../outside.sh' 'tests/./ci-suite.sh' 'tests/ci-suite.sh/' 'tests/$(id).sh' 'tests/ci suite.sh'; do
   printf 'CI_SUITE=%s\n' "$bad" > "$d/checked/ci.env"
-  bash "$script" "$d" > /dev/null 2>&1; rc=$?
-  if [ -z "$bad" ]; then
-    assert "an empty CI_SUITE means no suite" 0 "$rc"
-  else
-    assert "CI_SUITE '$bad' exits 1" "1" "$rc"
-  fi
+  bash "$script" "$d" > /dev/null 2>&1
+  assert "CI_SUITE '$bad' exits 1" "1" "$?"
 done
 printf 'CI_SUITE=tests/missing.sh\n' > "$d/checked/ci.env"
 bash "$script" "$d" > /dev/null 2>&1
@@ -222,6 +221,9 @@ example "$d" bad docker-compose.yml
 echo 'CI_TIMEOUT_MINUTES=soon' > "$d/bad/ci.env"
 bash "$script" "$d" > /dev/null 2>&1
 assert "non-numeric timeout exits 1" 1 "$?"
+echo 'CI_TIMEOUT_MINUTES=0' > "$d/bad/ci.env"
+bash "$script" "$d" > /dev/null 2>&1
+assert "zero timeout exits 1" 1 "$?"
 
 d="$work/notexec"
 example "$d" plain docker-compose.yml 644

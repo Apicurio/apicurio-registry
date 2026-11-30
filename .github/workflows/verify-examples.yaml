@@ -239,19 +239,20 @@ jobs:
         with:
           python-version: '3.15.2'
 
+      - name: Apply ci.env
+        # Before build.sh, as the shard runner does, so the build sees the example's settings
+        run: |
+          # Every line except comments and the CI_* runner settings becomes job environment.
+          if [ -f ci.env ]; then
+            sed -E '/^[[:space:]]*(#|$)/d; /^CI_/d' ci.env | tee -a "$GITHUB_ENV"
+          fi
+
       - name: Build the example's Java parts (build.sh)
         if: matrix.example.build
         env:
           # Maven 3.9+ reads MAVEN_ARGS: the CI mirrors and quieter output
           MAVEN_ARGS: -s ${{ github.workspace }}/.github/ci-settings.xml --no-transfer-progress
         run: ./build.sh
-
-      - name: Apply ci.env
-        run: |
-          # Every line except comments and the CI_* runner settings becomes job environment.
-          if [ -f ci.env ]; then
-            sed -E '/^[[:space:]]*(#|$)/d; /^CI_/d' ci.env | tee -a "$GITHUB_ENV"
-          fi
 
       - name: Check that the stack runs this commit's images
         # Without a Compose file, demo.sh deploys REGISTRY_IMAGE and REGISTRY_UI_IMAGE itself
@@ -338,7 +339,7 @@ jobs:
       # patterns checked, tails only), and nothing in this job replays them unchecked to the console or uploads them.
       - name: Stop the stack
         if: always() && matrix.example.compose
-        run: docker compose down -v
+        run: docker compose down -v --remove-orphans
 
   compile-java:
     name: Compile Java Examples

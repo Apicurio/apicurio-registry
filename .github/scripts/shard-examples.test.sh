@@ -92,8 +92,7 @@ assert "every real example without a CI_SUITE appears exactly once across shards
   "$(jq -c 'map(select(.suite == "")) | map("\(.name):\(.variant)") | sort' <<< "$discovered")" \
   "$(jq -c '[.[].examples[] | "\(.name):\(.variant)"] | sort' <<< "$sharded")"
 assert "no real example with a CI_SUITE is in a shard" '[]' \
-  "$(jq -c --argjson suited "$(jq -c 'map(select(.suite != "") | .name)' <<< "$discovered")" \
-    '[.[].examples[].name | select(IN($suited[]))]' <<< "$sharded")"
+  "$(jq -c '[.[].examples[] | select(.suite != "")]' <<< "$sharded")"
 assert "the real examples include at least one with a CI_SUITE" 'true' \
   "$(jq -c 'any(.suite != "")' <<< "$discovered")"
 

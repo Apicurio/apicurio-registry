@@ -17,7 +17,7 @@
 # The phases never overlap: the lifecycle and scenario runs compare the containers they did not start, so nothing else may start or
 # stop containers while they run. The example's own stack is only read.
 #
-# Environment: REGISTRY_IMAGE (required: the image built from this checkout), CONTAINER_RUNTIME (CI sets docker), CI_ARTIFACT_DIR
+# Environment: REGISTRY_IMAGE (required: the image built from this checkout), CONTAINER_RUNTIME (ci.env sets docker), CI_ARTIFACT_DIR
 # (absolute, new or empty; default a new temporary directory), CI_CLEANUP_SECONDS (default 5) and CI_COLLECT_SECONDS (default 300).
 # A cancelled job gets SIGINT, about 7.5 seconds later SIGTERM and 2.5 seconds after that it is killed (GitHub's documentation on
 # cancelling a workflow), so the cleanup after a signal is BEST EFFORT: it collects the evidence first (without container logs, whose
@@ -171,7 +171,7 @@ teardown_scenario_stack() {
     return 0
   fi
   save_container_logs "$SCN_PROJECT"
-  run_phase scenarios-teardown 900 env "COMPOSE_PROJECT_NAME=$SCN_PROJECT" "LOCAL_DIR=$SCN_LOCAL" ./teardown.sh --purge
+  run_phase scenarios-teardown 300 env "COMPOSE_PROJECT_NAME=$SCN_PROJECT" "LOCAL_DIR=$SCN_LOCAL" ./teardown.sh --purge
   if phase_passed scenarios-teardown; then SCN_PENDING=false; fi
 }
 
@@ -257,32 +257,39 @@ main() {
   # The image name is not printed: a registry address can carry credentials, and the job console is not covered by the allowlist
   printf 'example CI suite: artifacts below %s\n' "$artifact_dir"
 
-  run_phase unit 1500 ./tests/unit-test.sh
-  run_phase dashboard-unit 900 ./tests/dashboard-unit-test.sh
-  run_phase dashboard-promql 900 ./tests/dashboard-promql-test.sh
-  run_phase suite-selftest 600 ./tests/ci-suite-test.sh
+  # Each deadline stays well above the phase's measured or implied duration, so only a hung or
+  # pathologically slow phase hits it, and that phase fails with its own log instead of hanging on:
+  # the unit phase keeps its measured 13 minutes plus headroom, the stack-free browser phases about
+  # twice their measured total, and the container phases a multiple of what the hosted runs left
+  # them. The deadlines add up to more than the job budget (about 45 of 40 minutes), and that is
+  # fine: the sum matters only when several phases stall together, which is a failing job either
+  # way, and the job timeout is the net that ends it with its best-effort collection.
+  run_phase unit 900 ./tests/unit-test.sh
+  run_phase dashboard-unit 45 ./tests/dashboard-unit-test.sh
+  run_phase dashboard-promql 120 ./tests/dashboard-promql-test.sh
+  run_phase suite-selftest 45 ./tests/ci-suite-test.sh
 
-  run_phase browser-setup 1200 ./test-ui.sh --setup-only
+  run_phase browser-setup 300 ./test-ui.sh --setup-only
   if phase_passed browser-setup; then
-    run_phase ui-tooling 600 ui_tooling_checks
-    run_phase ui-selftest 900 ./test-ui.sh --no-install --self-test
-    run_phase ui-runner 1500 bash tests/ui/test/runner-test.sh --bash "$(command -v bash)"
-    run_phase ui-clone 300 bash tests/ui/test/clone-dir-test.sh
-    run_phase ui-real-tooling 2400 bash tests/ui/test/real-tooling-test.sh --bash "$(command -v bash)" --with-npm
-    run_phase dashboard-test 900 ./tests/dashboard-test.sh
-    run_phase ui-seeded 1200 ./test-ui.sh --no-install
-    run_phase ui-screenshots 900 ./screenshots.sh --no-install
+    run_phase ui-tooling 30 ui_tooling_checks
+    run_phase ui-selftest 45 ./test-ui.sh --no-install --self-test
+    run_phase ui-runner 60 bash tests/ui/test/runner-test.sh --bash "$(command -v bash)"
+    run_phase ui-clone 15 bash tests/ui/test/clone-dir-test.sh
+    run_phase ui-real-tooling 180 bash tests/ui/test/real-tooling-test.sh --bash "$(command -v bash)" --with-npm
+    run_phase dashboard-test 45 ./tests/dashboard-test.sh
+    run_phase ui-seeded 45 ./test-ui.sh --no-install
+    run_phase ui-screenshots 30 ./screenshots.sh --no-install
   else
     for failed in ui-tooling ui-selftest ui-runner ui-clone ui-real-tooling dashboard-test ui-seeded ui-screenshots; do skip_phase "$failed" "browser-setup did not pass"; done
   fi
 
-  run_phase lifecycle 2700 ./tests/lifecycle-test.sh
+  run_phase lifecycle 240 ./tests/lifecycle-test.sh
 
   SCN_PENDING=true
-  run_phase scenarios 2400 ./tests/dashboard-scenarios.sh --keep --project "$SCN_PROJECT" --grafana-port "$SCN_GRAFANA_PORT"
+  run_phase scenarios 240 ./tests/dashboard-scenarios.sh --keep --project "$SCN_PROJECT" --grafana-port "$SCN_GRAFANA_PORT"
   locate_scenario_stack || true
   if phase_passed scenarios && phase_passed browser-setup && [ -n "$SCN_FILE" ]; then
-    run_phase ui-scenario 900 ./test-ui.sh --no-install --scenario "$SCN_FILE" --grafana-url "http://127.0.0.1:$SCN_GRAFANA_PORT"
+    run_phase ui-scenario 45 ./test-ui.sh --no-install --scenario "$SCN_FILE" --grafana-url "http://127.0.0.1:$SCN_GRAFANA_PORT"
   else
     skip_phase ui-scenario "the scenario stack or the browser tooling is not usable"
   fi

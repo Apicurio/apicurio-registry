@@ -520,6 +520,7 @@ jobs:
     uses: ./.github/workflows/verify-examples.yaml
     with:
       image-tag: ${{ github.sha }}
+      example-suites: ${{ needs.decide.outputs.run-example-suites == 'true' }}
 
   operator:
     name: Operator Tests

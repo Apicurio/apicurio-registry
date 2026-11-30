@@ -23,14 +23,20 @@
 #                          this commit's (a migration from an older release); exempt from the image check
 #   CI_TOOLCHAINS=go node python  set up these toolchains besides the JDK (for an example with clients
 #                          in other languages); each value is one of go, node, python
-#   CI_SUITE=path          an executable script of the example (relative, no ..) that verify-examples.yaml runs ONCE, in the example's own job (never a shard), after both
-#                          demo.sh runs, with the example's stack still up, as the example's own checks beyond the demo (its unit,
-#                          lifecycle, scenario and browser suites). The script's exit status is the step's.
-#                          Not combinable with CI_MATRIX (the suite would run once per variant)
-#   CI_PLAYWRIGHT_DIR=dir  a directory of the example (relative, no ..) with a locked Playwright package (package.json and
-#                          package-lock.json). The runner installs its locked packages with `npm ci` and the operating system packages
-#                          its Chromium needs (`playwright install-deps chromium`, with sudo, in the workflow and never in the
-#                          example's scripts). Needs CI_TOOLCHAINS to include node
+#   CI_SUITE=path          an executable script of the example (relative, no ..) that
+#                          verify-examples.yaml runs ONCE, in the example's own job (never a
+#                          shard), after both demo.sh runs, with the example's stack still up, as
+#                          the example's own checks beyond the demo (its unit, lifecycle, scenario
+#                          and browser suites). The script's exit status is the step's. On a pull
+#                          request the job runs only when Decide selects it (run-example-suites);
+#                          a push to main always runs it. Not combinable with CI_MATRIX (the
+#                          suite would run once per variant)
+#   CI_PLAYWRIGHT_DIR=dir  a directory of the example (relative, no ..) with a locked Playwright
+#                          package (package.json and package-lock.json). The runner installs its
+#                          locked packages with `npm ci` and the operating system packages its
+#                          Chromium needs (`playwright install-deps chromium`, with sudo, in the
+#                          workflow and never in the example's scripts). Needs CI_TOOLCHAINS to
+#                          include node
 # Every other line is exported to `docker compose` and demo.sh (see verify-examples.yaml).
 #
 # Usage: .github/scripts/discover-examples.sh [examples-dir]
@@ -90,6 +96,13 @@ for demo in "$dir"/*/demo.sh; do
     toolchains=$(value CI_TOOLCHAINS)
     suite=$(value CI_SUITE)
     playwright_dir=$(value CI_PLAYWRIGHT_DIR)
+    # A line that is neither a comment, a CI_ setting nor KEY=value would silently vanish from the
+    # environment of one consumer of ci.env and break the other; fail the discovery instead
+    bad=$(grep -vE '^[[:space:]]*(#|$)|^CI_' "$example/ci.env" | grep -vE '^[A-Za-z_][A-Za-z0-9_]*=' || true)
+    if [ -n "$bad" ]; then
+      echo "::error::$name: every ci.env line must be KEY=value, a comment or a CI_ setting; see examples/TEMPLATE.md" >&2
+      exit 1
+    fi
   fi
   if [ "$managed" != true ] && [ "$managed" != false ]; then
     echo "::error::$name: CI_SELF_MANAGED must be true or false, got '$managed'" >&2

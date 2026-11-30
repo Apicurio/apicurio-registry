@@ -1,9 +1,10 @@
 """Wiring checks of the example CI suite in the required Verify pipeline; no network, container daemon or browser required.
 
 They read the real workflow files and scripts and check what the acceptance of the pipeline stands on: that an example with a CI suite
-runs in its own job and never in a shard, that the example's own suite is one explicit step after both unchanged demo runs, that nothing in it can mask a failure, that a failure reaches the Verify gate, that a change
-of the canonical dashboard selects the Examples job (the image it needs and the job itself), that artifacts leave the runner only through
-the suite's collector, and that privileged installation stays in the workflow and out of the example's scripts.
+runs in its own job and never in a shard, that the suite jobs run when Decide selects them (always on a push to main, on a pull request
+only for changes a suite exercises), that the example's own suite is one explicit step after both bounded demo runs, that nothing in it can mask a failure, that a failure reaches the Verify gate, that a change
+of what a suite exercises selects the suite jobs, that artifacts leave the runner only through
+the suite's collector, and that privileged installation stays in the workflow, a convention this file's scan enforces, not an isolation boundary.
 """
 import json
 import os
@@ -53,6 +54,17 @@ def index(steps, name):
     return [step_name for step_name, _ in steps].index(name)
 
 
+def gate_block():
+    """The gate job of verify.yaml, from its key to the next top-level section marker."""
+    verify = (WORKFLOWS / "verify.yaml").read_text()
+    return re.search(r"\n  gate:\n(.*?)\n  # =+\n  # PUBLISH", verify, re.S).group(1)
+
+
+def job_block(workflow_text, job):
+    """The body of one top-level job, from its key to the next one."""
+    return re.search(r"\n  %s:\n(.*?)(?=\n  [A-Za-z][A-Za-z0-9_-]*:\n)" % job, workflow_text, re.S).group(1)
+
+
 class ExampleSuiteWiringTest(unittest.TestCase):
     # Short failure messages: the texts under test are whole files, which a default message would print
     def assertIn(self, needle, haystack, msg=None):
@@ -75,6 +87,7 @@ class ExampleSuiteWiringTest(unittest.TestCase):
     def setUp(self):
         self.examples = job_steps(WORKFLOWS / "verify-examples.yaml", "suite")
         self.shards = job_steps(WORKFLOWS / "verify-examples.yaml", "run")
+        self.suite_steps_text = "\n".join(text for _, text in self.examples)
 
     # --- the split between the shards and the suite job -------------------------------------------------------------------------
     def test_discovery_puts_a_suite_example_in_its_own_job_and_every_other_example_in_a_shard(self):
@@ -108,19 +121,22 @@ class ExampleSuiteWiringTest(unittest.TestCase):
         self.assertIn("example: ${{ fromJSON(needs.discover.outputs.suite-examples) }}", suite)
 
     # --- the steps of the suite job ---------------------------------------------------------------------------------------------
-    def test_the_suite_is_one_explicit_step_after_both_unchanged_demo_runs(self):
+    def test_the_suite_is_one_explicit_step_after_both_bounded_demo_runs(self):
         names = [name for name, _ in self.examples]
         demo, again, install = "Run demo.sh", "Run demo.sh again (must be safe to repeat)", "Install the browser's system packages"
         suite, upload = "Run the example's CI suite", "Upload the example's CI artifacts"
         self.assertEqual(1, names.count(suite), "the suite is one step, not one per phase or per demo run")
+        # The browser packages install before the stack starts, so their failure costs no stack start
+        self.assertLess(index(self.examples, install), index(self.examples, demo))
         self.assertLess(index(self.examples, demo), index(self.examples, again))
-        self.assertLess(index(self.examples, again), index(self.examples, install))
-        self.assertLess(index(self.examples, install), index(self.examples, suite))
+        self.assertLess(index(self.examples, again), index(self.examples, suite))
         self.assertLess(index(self.examples, suite), index(self.examples, upload))
         self.assertLess(index(self.examples, upload), index(self.examples, "Stop the stack"))
         for name in (demo, again):
-            self.assertRegex(step(self.examples, name), r"run: \./demo\.sh\s*$", "the demo invocations are the existing, unchanged ones")
+            self.assertRegex(step(self.examples, name), r'run: timeout "\$\{TIMEOUT_MINUTES\}m" \./demo\.sh\s*$', "each demo pass is bounded like every command of a shard")
             self.assertNotIn("if:", step(self.examples, name), "the demos are not conditional")
+        self.assertIn("TIMEOUT_MINUTES: ${{ matrix.example.timeout }}", "\n".join(code_lines(WORKFLOWS / "verify-examples.yaml")), "the bound is the example's own timeout")
+        self.assertRegex(step(self.examples, "Build the example's Java parts (build.sh)"), r'run: timeout "\$\{TIMEOUT_MINUTES\}m" \./build\.sh\s*$', "the build is bounded the same way")
 
     def test_nothing_masks_a_failure_of_the_suite(self):
         text = step(self.examples, "Run the example's CI suite")
@@ -128,19 +144,27 @@ class ExampleSuiteWiringTest(unittest.TestCase):
         self.assertNotIn("continue-on-error", text)
         self.assertNotRegex(text, r"\|\|\s*(true|:|exit 0)", "no unconditional success after the suite")
         self.assertRegex(text, r'run: \./"\$CI_SUITE_SCRIPT"\s*$', "the suite's exit status is the step's")
-        self.assertNotIn("continue-on-error", "\n".join(code_lines(WORKFLOWS / "verify-examples.yaml")), "the Examples workflow")
-        verify = "\n".join(code_lines(WORKFLOWS / "verify.yaml"))
-        self.assertNotIn("continue-on-error", verify, "the Verify workflow, which holds the Examples job and the gate")
+        # Scoped to the places that hold the gate: the suite job's steps and the shard job here,
+        # the Examples job and the gate of the Verify workflow. A continue-on-error elsewhere is
+        # that job's own business.
+        self.assertNotIn("continue-on-error", self.suite_steps_text, "the suite job")
+        workflow = (WORKFLOWS / "verify-examples.yaml").read_text()
+        self.assertNotIn("continue-on-error", job_block(workflow, "run"), "the shard job, the other place example failures reach the gate")
+        verify = (WORKFLOWS / "verify.yaml").read_text()
+        self.assertNotIn("continue-on-error", job_block(verify, "examples"), "the Examples job of the Verify workflow")
+        self.assertNotIn("continue-on-error", gate_block(), "the gate of the Verify workflow")
 
-    def test_the_suite_gets_this_commits_image_and_a_fresh_artifact_directory_and_docker(self):
+    def test_the_suite_gets_this_commits_image_and_a_fresh_artifact_directory(self):
         text = step(self.examples, "Run the example's CI suite")
         self.assertIn("CI_ARTIFACT_DIR: ${{ runner.temp }}/example-ci-${{ matrix.example.name }}", text)
-        self.assertIn("CONTAINER_RUNTIME: docker", text, "the example prefers podman, which is also on the runner but does not hold this commit's image")
+        self.assertIn("-mutable.tar", self.suite_steps_text, "this commit's mutable image is loaded by the suite job's own steps")
+        self.assertNotIn("CONTAINER_RUNTIME", self.suite_steps_text, "the runtime is the example's own setting (ci.env), not a pin of the shared workflow")
         jobenv = "\n".join(code_lines(WORKFLOWS / "verify-examples.yaml"))
         self.assertIn("REGISTRY_IMAGE: apicurio/apicurio-registry:${{ inputs.image-tag }}", jobenv)
-        self.assertIn("-mutable.tar", jobenv)
-        suite = (EXAMPLE / "tests" / "ci-suite.sh").read_text()
-        self.assertIn('[ -n "${REGISTRY_IMAGE:-}" ] || die', suite, "the suite refuses to run without the image of this commit")
+        suite_script = (EXAMPLE / "tests" / "ci-suite.sh").read_text()
+        self.assertIn('[ -n "${REGISTRY_IMAGE:-}" ] || die', suite_script, "the suite refuses to run without the image of this commit")
+        ci_env = (EXAMPLE / "ci.env").read_text()
+        self.assertIn("CONTAINER_RUNTIME=docker", ci_env, "the example's scripts pick Podman when it is there; the workflow loads the images into Docker")
 
     def test_only_the_collectors_publish_directory_leaves_the_runner(self):
         text = step(self.examples, "Upload the example's CI artifacts")
@@ -158,9 +182,8 @@ class ExampleSuiteWiringTest(unittest.TestCase):
         names = [name for name, _ in self.examples]
         self.assertNotIn("Stack logs", names)
         self.assertNotIn("Upload stack logs", names)
-        suite = "\n".join(text for _, text in self.examples)
-        self.assertNotIn("docker compose logs", suite, "nothing in the suite job replays the raw Compose logs")
-        self.assertNotIn("example-logs", suite, "nor uploads them")
+        self.assertNotIn("docker compose logs", self.suite_steps_text, "nothing in the suite job replays the raw Compose logs")
+        self.assertNotIn("example-logs", self.suite_steps_text, "nor uploads them")
         self.assertIn("Upload stack logs", [name for name, _ in self.shards], "the shards keep their failure logs")
 
     def test_the_privileged_installation_is_in_the_workflow_and_not_in_the_examples_scripts(self):
@@ -168,14 +191,38 @@ class ExampleSuiteWiringTest(unittest.TestCase):
         self.assertIn("if: matrix.example.playwrightDir != ''", text)
         self.assertIn('npm ci --prefix "$PLAYWRIGHT_DIR"', text)
         self.assertRegex(text, r'sudo env "PATH=\$PATH" "\$PLAYWRIGHT_DIR/node_modules/\.bin/playwright" install-deps chromium')
+        self.assertRegex(text, r"for attempt in 1 2 3", "the installation retries, like the stack start")
+        self.assertRegex(text, r"did not install", "the retries end in an explicit failure")
+        # A convention enforced here for every example, not an isolation boundary: every text file
+        # is scanned (any suffix, package.json included), and only specific documented lines are
+        # allowed, per example, each named with the path it sits in.
+        allowed_by_example = {
+            "usage-telemetry-otel": [
+                ("GUIDE.md", "It never runs `playwright install-deps` and never needs administrator rights"),
+                ("GUIDE.md", "`playwright install-deps chromium`; no script of the example does that"),
+            ],
+        }
         offenders = []
-        for path in sorted(EXAMPLE.rglob("*")):
-            if path.suffix not in (".sh", ".py", ".mjs", ".ts") or "node_modules" in path.parts or path.name == "ci-suite-test.sh":
+        for example_dir in sorted((ROOT / "examples").iterdir()):
+            if not example_dir.is_dir():
                 continue
-            for number, line in enumerate(path.read_text().splitlines(), 1):
-                if re.search(r"\bsudo\b|install-deps|--with-deps", line) and not line.lstrip().startswith(("#", "//")):
-                    offenders.append("%s:%d: %s" % (path.relative_to(ROOT), number, line.strip()))
-        self.assertEqual([], offenders, "no script of the example installs system packages or uses sudo")
+            allowed = allowed_by_example.get(example_dir.name, [])
+            for root, dirs, files in os.walk(example_dir):
+                dirs[:] = [d for d in dirs if d not in ("node_modules", ".browsers")]
+                for name in files:
+                    path = Path(root) / name
+                    try:
+                        lines = path.read_text().splitlines()
+                    except (UnicodeDecodeError, OSError):
+                        continue
+                    for number, line in enumerate(lines, 1):
+                        if not re.search(r"\bsudo\b|install-deps|--with-deps", line) or line.lstrip().startswith(("#", "//")):
+                            continue
+                        rel = str(path.relative_to(example_dir))
+                        if any(rel == allowed_path and snippet in line for allowed_path, snippet in allowed):
+                            continue
+                        offenders.append("%s:%d: %s" % (path.relative_to(ROOT), number, line.strip()[:120]))
+        self.assertEqual([], offenders, "no file of any example installs system packages or uses sudo")
 
     # --- discovery and the example's settings -----------------------------------------------------------------------------------
     def test_discovery_hands_the_example_its_suite_and_the_workflow_reads_only_discovered_values(self):
@@ -185,7 +232,7 @@ class ExampleSuiteWiringTest(unittest.TestCase):
         self.assertEqual("tests/ci-suite.sh", entry["suite"])
         self.assertEqual("tests/ui", entry["playwrightDir"])
         self.assertIn("node", entry["toolchains"].split())
-        self.assertGreaterEqual(entry["timeout"], 60)
+        self.assertGreaterEqual(entry["timeout"], 40, "the budget covers the measured 22-24 minutes with headroom")
         self.assertTrue(os.access(EXAMPLE / entry["suite"], os.X_OK))
         yaml = "\n".join(code_lines(WORKFLOWS / "verify-examples.yaml"))
         self.assertNotIn("run: ./tests/", yaml, "no suite command is spelled in the shared workflow")
@@ -203,21 +250,25 @@ class ExampleSuiteWiringTest(unittest.TestCase):
         self.assertIn("clone-dir-test.sh", text)
         self.assertIn("--no-install", text, "the browser phases never download")
 
-    def test_the_template_documents_the_two_new_settings_and_the_artifacts(self):
+    def test_the_template_documents_the_settings_and_when_the_suite_runs(self):
         template = (ROOT / "examples" / "TEMPLATE.md").read_text()
         for key in ("CI_SUITE", "CI_PLAYWRIGHT_DIR"):
             self.assertIn("`%s`" % key, template)
+        self.assertIn("run-example-suites", template, "the template says when a suite job runs on a pull request")
+        self.assertIn("down -v --remove-orphans", template, "the template's teardown matches the workflow's")
+        self.assertIn("per-command", template, "the template says what the timeout bounds in each kind of job")
+        self.assertIn("convention, not an isolation boundary", template, "the privileged-install rule is stated as a tested convention")
         guide = (EXAMPLE / "GUIDE.md").read_text() + (EXAMPLE / "README.md").read_text()
         self.assertIn("example-ci-usage-telemetry-otel", guide, "the artifact name is documented")
 
     # --- the Verify pipeline ----------------------------------------------------------------------------------------------------
     def test_the_examples_job_is_part_of_the_required_gate_and_a_failure_fails_it(self):
         verify = (WORKFLOWS / "verify.yaml").read_text()
-        examples = re.search(r"\n  examples:\n(.*?)\n  operator:", verify, re.S).group(1)
+        examples = job_block(verify, "examples")
         self.assertIn("if: needs.decide.outputs.run-examples == 'true'", examples)
         self.assertIn("uses: ./.github/workflows/verify-examples.yaml", examples)
         self.assertNotIn("continue-on-error", examples)
-        gate = re.search(r"\n  gate:\n(.*?)\n  # =+\n  # PUBLISH", verify, re.S).group(1)
+        gate = gate_block()
         needs = re.search(r"needs: \[(.*?)\]", gate, re.S).group(1)
         self.assertIn("examples", [item.strip() for item in needs.split(",")], "the Verify result waits for the Examples job")
         command = re.search(r"FAILED=\$\((.*)\)\n", gate).group(0).strip()
@@ -231,10 +282,8 @@ class ExampleSuiteWiringTest(unittest.TestCase):
         self.assertEqual(1, failed(["success", "failure", "skipped"]), "a failed Examples job fails the gate")
         self.assertEqual(1, failed(["success", "cancelled"]), "a cancelled one (a timeout) fails it too")
 
-    def test_a_change_of_the_canonical_dashboard_selects_the_image_and_the_examples(self):
+    def test_decide_selects_the_examples_and_the_suites(self):
         self.assertTrue((ROOT / DASHBOARD).is_file(), "the canonical dashboard is where the example mounts it from")
-        compose = (EXAMPLE / "docker-compose.yml").read_text()
-        self.assertIn("distro/metrics/usage/grafana", compose, "this example mounts the canonical dashboard")
         decide = (WORKFLOWS / "verify-decide.yaml").read_text()
         block = re.search(r"filters: \|\n(.*?)\n\n      - name:", decide, re.S).group(1)
         filters = {}
@@ -247,38 +296,55 @@ class ExampleSuiteWiringTest(unittest.TestCase):
             elif pattern and current is not None:
                 current.append(pattern.group(1))
 
-        def matches(pattern, path):
-            return re.fullmatch(re.escape(pattern).replace(r"\*\*", ".*").replace(r"\*", "[^/]*"), path) is not None
+        # Narrow checks of the selection, not a second implementation of the filter engine: the
+        # entries this pipeline stands on are present, they select their own paths and nothing else.
+        self.assertIn("distro/**", filters["java"], "a distro change is a Java-side change, so the image is built and the examples can run")
+        examples_line = re.search(r"^ {10}(decide run-examples .*)$", decide, re.M).group(1)
+        self.assertEqual('decide run-examples    "$run_tests" "$IS_PUSH" "$JAVA" "$UI" "$EXAMPLES" "$CI"', examples_line, "run-examples consumes exactly the flags of what an example needs")
+        group = filters["example-suites"]
 
-        def flags(path):
-            return {name: any(matches(pattern, path) for pattern in patterns) for name, patterns in filters.items()}
+        def group_matches(pattern, path):
+            # The only three forms the group uses, each enforced below: a literal path, a dir/**
+            # prefix, or a name* prefix within one directory
+            if pattern.endswith("/**"):
+                return path.startswith(pattern[:-3] + "/")
+            if pattern.endswith("*"):
+                prefix = pattern[:-1]
+                return path.startswith(prefix) and "/" not in path[len(prefix):]
+            return path == pattern
 
-        self.assertTrue(flags(DASHBOARD)["java"], "the dashboard is under distro/**, which the Java filter covers")
-        self.assertTrue(flags("examples/usage-telemetry-otel/tests/ci-suite.sh")["examples"])
-        self.assertTrue(flags(".github/scripts/discover-examples.sh")["examples"])
-        self.assertTrue(flags(".github/workflows/verify-examples.yaml")["ci"])
-        self.assertFalse(any(flags("docs/modules/ROOT/pages/index.adoc")[name] for name in ("java", "examples", "ci")), "control: a page of the documentation selects none")
+        self.assertEqual([], [p for p in group if "*" in p.rstrip("*")], "the group holds only literal paths, dir/** prefixes and name* prefixes")
+        for pattern in group:
+            if pattern.endswith("/**"):
+                self.assertTrue((ROOT / pattern[:-3]).is_dir(), "the path the filter names exists: %s" % pattern)
+            elif pattern.endswith("*"):
+                self.assertTrue(list((ROOT / pattern).parent.glob(pattern[(pattern.rfind("/") + 1):])), "the path the filter names matches a real file: %s" % pattern)
+            else:
+                self.assertTrue((ROOT / pattern).is_file(), "the path the filter names exists: %s" % pattern)
+        for path in ("examples/usage-telemetry-otel/tests/ci-suite.sh", ".github/scripts/discover-examples.sh",
+                     ".github/scripts/shard-examples.sh", ".github/scripts/run-example-shard.sh",
+                     ".github/scripts/test_example_suite_wiring.py", ".github/workflows/verify-examples.yaml",
+                     ".github/workflows/verify-decide.yaml", DASHBOARD,
+                     "app/src/main/java/io/apicurio/registry/metrics/UsageMetricsConfig.java",
+                     "app/src/main/java/io/apicurio/registry/metrics/UsageMetricsCustomizer.java",
+                     "app/src/main/java/io/apicurio/registry/metrics/OTelMetricsProvider.java",
+                     "app/src/main/java/io/apicurio/registry/metrics/MetricsConstants.java",
+                     "app/src/main/java/io/apicurio/registry/storage/UsageTelemetryConfig.java",
+                     "app/src/main/java/io/apicurio/registry/rest/UsageTelemetryBuffer.java"):
+            self.assertTrue(any(group_matches(p, path) for p in group), "%s selects the suite jobs when the Examples workflow runs (Decide turns them on for these paths)" % path)
+        self.assertFalse(any(group_matches(p, "app/src/main/java/io/apicurio/registry/rest/ApiDtoUtils.java") for p in group), "a plain Java change does not select the suite jobs")
 
-        function = re.search(r"\n( {10})decide\(\) \{\n(.*?)\n\1\}\n", decide, re.S)
-        build = re.search(r"^ {10}(decide run-build .*)$", decide, re.M).group(1)
-        examples = re.search(r"^ {10}(decide run-examples .*)$", decide, re.M).group(1)
-        for line in (build, examples):
-            self.assertIn('"$JAVA"', line, "a Java-side change (the dashboard's distro/**) is a reason for this decision")
-
-        def decided(path, scope="true", push="false"):
-            variables = {name.upper().replace("-", "_"): str(value).lower() for name, value in flags(path).items()}
-            with tempfile.TemporaryDirectory() as work:
-                output = Path(work) / "out"
-                script = "decide() {\n%s\n}\nIS_PUSH=%s\nrun_tests=%s\n%s\n%s\n%s\n" % (
-                    function.group(2), push, scope,
-                    "\n".join("%s=%s" % item for item in variables.items()), build, examples)
-                run = subprocess.run(["bash", "-c", script], env=dict(os.environ, GITHUB_OUTPUT=str(output), CI=variables.get("CI", "false")), capture_output=True, text=True, timeout=30)
-                self.assertEqual(0, run.returncode, run.stderr)
-                return dict(line.split("=", 1) for line in output.read_text().splitlines())
-
-        self.assertEqual({"run-build": "true", "run-examples": "true"}, decided(DASHBOARD), "only the dashboard changed: the image is built and the examples run")
-        self.assertEqual({"run-build": "false", "run-examples": "false"}, decided("docs/modules/ROOT/pages/index.adoc"), "control: documentation alone runs neither")
-        self.assertEqual({"run-build": "false", "run-examples": "false"}, decided(DASHBOARD, scope="false"), "control: outside the lifecycle scope nothing runs")
+        # The Decide wiring: one output, always true on a push (IS_PUSH), on a pull request true
+        # only for the filtered paths; drafts skip it with the rest; verify.yaml hands it on.
+        suites_line = re.search(r"^ {10}(decide run-example-suites .*)$", decide, re.M).group(1)
+        self.assertEqual('decide run-example-suites "$run_tests" "$IS_PUSH" "$EXAMPLE_SUITES"', suites_line, "scope-gated, always true on a push (IS_PUSH), path-scoped on a pull request")
+        self.assertIn("run-example-suites", re.search(r"for out in ([^\n]*); do", decide).group(1), "a draft turns the suite jobs off with the rest")
+        self.assertIn("run-example-suites:\n        value: ${{ jobs.decide.outputs.run-example-suites }}", decide, "the Decide output is exposed")
+        verify = (WORKFLOWS / "verify.yaml").read_text()
+        self.assertRegex(verify, r"example-suites: \$\{\{ needs\.decide\.outputs\.run-example-suites == 'true' \}\}", "the Verify workflow hands the decision to the Examples call")
+        workflow = (WORKFLOWS / "verify-examples.yaml").read_text()
+        self.assertIn("example-suites:\n        type: boolean", workflow, "the Examples workflow declares the input")
+        self.assertIn("if: needs.discover.outputs.suite-examples != '[]' && inputs.example-suites", workflow, "the suite job is gated on the input, so removing the gate fails this test")
 
 
 if __name__ == "__main__":

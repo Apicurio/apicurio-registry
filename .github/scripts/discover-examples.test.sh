@@ -144,6 +144,9 @@ for bad in '/etc/passwd' '../outside.sh' 'tests/../../outside.sh' 'tests/./ci-su
   bash "$script" "$d" > /dev/null 2>&1
   assert "CI_SUITE '$bad' exits 1" "1" "$?"
 done
+printf 'CI_SUITE=tests/ci-suite.sh\nthis line is not a setting\n' > "$d/checked/ci.env"
+bash "$script" "$d" > /dev/null 2>&1
+assert "a ci.env line that is not KEY=value, a comment or a CI_ setting exits 1" 1 "$?"
 printf 'CI_SUITE=tests/missing.sh\n' > "$d/checked/ci.env"
 bash "$script" "$d" > /dev/null 2>&1
 assert "CI_SUITE that is not an executable file exits 1" 1 "$?"

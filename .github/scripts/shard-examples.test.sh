@@ -82,6 +82,17 @@ assert "a CI_SUITE example is left out of every shard" \
   "$(echo "$with_suite" | bash "$shard" 3 3 | jq -c 'map({name, timeout, toolchains, examples: (.examples | map(.name))})')"
 assert "only CI_SUITE examples -> no shards" '[]' \
   "$(jq -c 'map(select(.suite != ""))' <<< "$with_suite" | bash "$shard" 3 3)"
+assert "--suites lists exactly the CI_SUITE examples" \
+  '[{"name":"suited","timeout":60,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"node","suite":"tests/ci-suite.sh","playwrightDir":"tests/ui"}]' \
+  "$(bash "$shard" --suites <<< "$with_suite")"
+no_suite_field='[
+  {"name":"null-suite","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":null},
+  {"name":"no-field","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":""}
+]'
+assert "--suites treats a null or missing suite as no suite" '[]' \
+  "$(bash "$shard" --suites <<< "$no_suite_field")"
+assert "examples without a suite value still shard" '["no-field","null-suite"]' \
+  "$(bash "$shard" 3 3 <<< "$no_suite_field" | jq -c '[.[].examples[].name] | sort')"
 
 # --- end-to-end against the real examples/ directory: every discovered example without a CI_SUITE appears
 # exactly once across shards, and no example with one appears in any
@@ -93,8 +104,6 @@ assert "every real example without a CI_SUITE appears exactly once across shards
   "$(jq -c '[.[].examples[] | "\(.name):\(.variant)"] | sort' <<< "$sharded")"
 assert "no real example with a CI_SUITE is in a shard" '[]' \
   "$(jq -c '[.[].examples[] | select(.suite != "")]' <<< "$sharded")"
-assert "the real examples include at least one with a CI_SUITE" 'true' \
-  "$(jq -c 'any(.suite != "")' <<< "$discovered")"
 
 assert "real examples pack into at most 8 shards" \
   'true' \

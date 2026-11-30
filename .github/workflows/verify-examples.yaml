@@ -10,10 +10,13 @@ name: Examples
 #   docker compose up -d   (images missing locally are pulled, with retries)
 #   ./demo.sh              must exit 0
 #   ./demo.sh              again: an example must be safe to run twice
-#   docker compose down -v
+#   docker compose down -v --remove-orphans
 # An example with a CI_SUITE (ci.env) is not sharded: it runs in its own job ("suite" below), which
 # adds, after both demo.sh runs and with the stack still up, the example's own suite, and uploads
 # that suite's artifacts as example-ci-<name> instead of raw Compose logs (see examples/TEMPLATE.md).
+# On a pull request the suite job runs only when Decide sets run-example-suites (a change to what a
+# suite exercises: the example, its dashboard, the usage metrics code, or the wiring itself); a push
+# to main always runs it. A skipped suite job does not fail the workflow; a failed one does.
 # Compose files select the images under test through REGISTRY_IMAGE, REGISTRY_UI_IMAGE and
 # MCP_SERVER_IMAGE (UI_IMAGE is also set for older examples), defaulting to latest-snapshot for
 # local runs. Every Apicurio Registry image an example runs must be one built for this commit: the
@@ -33,6 +36,10 @@ on:
         type: string
         required: true
         description: 'Docker image tag to test (commit SHA)'
+      example-suites:
+        type: boolean
+        default: false
+        description: 'Whether the suite job runs (Decide run-example-suites: always on main, on a pull request only for changes a suite exercises)'
 
 permissions:
   contents: read
@@ -53,11 +60,12 @@ jobs:
         id: discover
         run: |
           examples=$(.github/scripts/discover-examples.sh)
-          # shard-examples.sh leaves out the examples with a CI_SUITE; each of them gets its own job
+          # One rule owns the split: shard-examples.sh leaves the examples with a CI_SUITE out of
+          # the shards (each of them gets its own job) and --suites lists exactly those.
           shards=$(echo "$examples" | .github/scripts/shard-examples.sh 3 3)
-          suite_examples=$(echo "$examples" | jq -c 'map(select(.suite != ""))')
+          suite_examples=$(echo "$examples" | .github/scripts/shard-examples.sh --suites)
           echo "$shards" | jq -r '.[] | "\(.name) (timeout=\(.timeout)m, build=\(.build), mutable=\(.mutableImage), tc=\"\(.toolchains)\"): \([.examples[] | .name + (if .variant != "" then "(" + .variant + ")" else "" end)] | join(", "))"'
-          echo "Examples with a CI suite, each in its own job: $(jq -r 'map(.name) | join(", ")' <<< "$suite_examples")"
+          echo "$suite_examples" | jq -r 'select(length > 0) | "Examples with a CI suite, each in its own job: \(map(.name) | join(", "))"'
           echo "shards=$shards" >> "$GITHUB_OUTPUT"
           echo "suite-examples=$suite_examples" >> "$GITHUB_OUTPUT"
 
@@ -153,11 +161,12 @@ jobs:
           if-no-files-found: ignore
 
   suite:
-    name: Example ${{ matrix.example.name }} (CI suite)
+    name: Examples (suite-${{ matrix.example.name }})
     needs: discover
     # One job per example with a CI_SUITE (see the header): its own runner, so the privileged browser install and the suite's
-    # artifacts stay with that example
-    if: needs.discover.outputs.suite-examples != '[]'
+    # artifacts stay with that example. On a pull request it runs only when Decide selected the
+    # suites (inputs.example-suites); a skipped suite job does not fail the workflow.
+    if: needs.discover.outputs.suite-examples != '[]' && inputs.example-suites
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.example.timeout }}
     strategy:
@@ -175,6 +184,9 @@ jobs:
       MCP_SERVER_IMAGE: apicurio/apicurio-registry-mcp-server:${{ inputs.image-tag }}
       # The re-augmentable ("-mutable") registry image, for examples that add Java providers to it
       REGISTRY_MUTABLE_IMAGE: apicurio/apicurio-registry:${{ inputs.image-tag }}-mutable
+      # The per-command bound of build.sh and each demo.sh pass, as the shard runner bounds them
+      # (run_with_timeout); the job timeout above stays the budget of the whole example, suite included
+      TIMEOUT_MINUTES: ${{ matrix.example.timeout }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -242,17 +254,55 @@ jobs:
       - name: Apply ci.env
         # Before build.sh, as the shard runner does, so the build sees the example's settings
         run: |
-          # Every line except comments and the CI_* runner settings becomes job environment.
-          if [ -f ci.env ]; then
-            sed -E '/^[[:space:]]*(#|$)/d; /^CI_/d' ci.env | tee -a "$GITHUB_ENV"
-          fi
+          # Every line except comments and the CI_* runner settings becomes job environment: the
+          # KEY=value rule of examples/TEMPLATE.md, which discovery validates for both consumers.
+          # The log records key names only, never values (ci.env can carry settings nobody wants echoed).
+          if [ ! -f ci.env ]; then exit 0; fi
+          n=0
+          while IFS= read -r line || [ -n "$line" ]; do
+            n=$((n + 1))
+            [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+            [[ "$line" == CI_* ]] && continue
+            if ! [[ "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+              echo "::error::ci.env line $n is not KEY=value, a comment or a CI_* setting (see examples/TEMPLATE.md)"
+              exit 1
+            fi
+            echo "ci.env: ${line%%=*}"
+            echo "$line" >> "$GITHUB_ENV"
+          done < ci.env
 
       - name: Build the example's Java parts (build.sh)
         if: matrix.example.build
         env:
           # Maven 3.9+ reads MAVEN_ARGS: the CI mirrors and quieter output
           MAVEN_ARGS: -s ${{ github.workspace }}/.github/ci-settings.xml --no-transfer-progress
-        run: ./build.sh
+        run: timeout "${TIMEOUT_MINUTES}m" ./build.sh
+
+      - name: Install the browser's system packages
+        # Before the stack starts: the suite needs the browser only later, but a failure here should
+        # not waste a stack start, and the installation should not overlap a running stack
+        if: matrix.example.playwrightDir != ''
+        timeout-minutes: 15
+        env:
+          PLAYWRIGHT_DIR: ${{ matrix.example.playwrightDir }}
+        run: |
+          # The example's locked packages, then the operating system packages its Chromium needs, from the same pinned Playwright. This is
+          # the only privileged installation, and it is here: the example's own scripts never install system packages. sudo resets PATH,
+          # so the Node.js of the toolchain step is passed through. The runner's registries can rate-limit or fail transiently; retry.
+          npm_ok=false
+          deps_ok=false
+          for attempt in 1 2 3; do
+            # The two installs retry on their own: a failed system-packages side must not throw away a completed npm side
+            if ! $npm_ok && npm ci --prefix "$PLAYWRIGHT_DIR"; then npm_ok=true; fi
+            if ! $deps_ok && sudo env "PATH=$PATH" "$PLAYWRIGHT_DIR/node_modules/.bin/playwright" install-deps chromium; then deps_ok=true; fi
+            if $npm_ok && $deps_ok; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "::warning::the browser packages did not install (attempt $attempt of 3); retrying in 20s"
+              sleep 20
+            fi
+          done
+          echo "::error::the browser packages did not install"
+          exit 1
 
       - name: Check that the stack runs this commit's images
         # Without a Compose file, demo.sh deploys REGISTRY_IMAGE and REGISTRY_UI_IMAGE itself
@@ -293,33 +343,19 @@ jobs:
           exit 1
 
       - name: Run demo.sh
-        run: ./demo.sh
+        run: timeout "${TIMEOUT_MINUTES}m" ./demo.sh
 
       - name: Run demo.sh again (must be safe to repeat)
-        run: ./demo.sh
+        run: timeout "${TIMEOUT_MINUTES}m" ./demo.sh
 
       # An example's own checks beyond its demo (CI_SUITE in ci.env, see examples/TEMPLATE.md): its unit, lifecycle, scenario and browser
       # suites, run against this commit's images with the example's stack still up. One explicit step per job, after both demo runs.
       # Its exit status is the step's: no continue-on-error.
-      - name: Install the browser's system packages
-        if: matrix.example.playwrightDir != ''
-        timeout-minutes: 15
-        env:
-          PLAYWRIGHT_DIR: ${{ matrix.example.playwrightDir }}
-        run: |
-          # The example's locked packages, then the operating system packages its Chromium needs, from the same pinned Playwright. This is
-          # the only privileged installation, and it is here: the example's own scripts never install system packages. sudo resets PATH,
-          # so the Node.js of the toolchain step is passed through.
-          npm ci --prefix "$PLAYWRIGHT_DIR"
-          sudo env "PATH=$PATH" "$PLAYWRIGHT_DIR/node_modules/.bin/playwright" install-deps chromium
-
       - name: Run the example's CI suite
         env:
           CI_SUITE_SCRIPT: ${{ matrix.example.suite }}
           # A new directory per job: the suite refuses a used one, so no result of an earlier run can be mixed in
           CI_ARTIFACT_DIR: ${{ runner.temp }}/example-ci-${{ matrix.example.name }}
-          # Podman is also installed on the runner and preferred by the example's scripts; the images of this commit are loaded into Docker
-          CONTAINER_RUNTIME: docker
         run: ./"$CI_SUITE_SCRIPT"
 
       # Also on failure and cancellation: that is when the evidence is needed. Only publish/ leaves the runner: the suite's collector copies

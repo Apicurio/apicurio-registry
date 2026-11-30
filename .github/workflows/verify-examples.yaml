@@ -4,19 +4,22 @@ name: Examples
 # examples. Called from verify.yaml when Decide sets run-examples.
 #
 # A runnable example is examples/<name>/ with an executable demo.sh and a Compose file
-# (.github/scripts/discover-examples.sh lists them). For each one, in its own job:
+# (.github/scripts/discover-examples.sh lists them, and .github/scripts/shard-examples.sh packs
+# them into balanced shards so CI runs ~7 example runners instead of one per example). For each
+# example in a shard (.github/scripts/run-example-shard.sh), in an isolated subshell:
 #   docker compose up -d   (images missing locally are pulled, with retries)
 #   ./demo.sh              must exit 0
 #   ./demo.sh              again: an example must be safe to run twice
-#   CI_SUITE script        optional (ci.env): the example's own suite, once, after both runs, with the stack still up;
-#                          its artifacts are uploaded as example-ci-<name> (see examples/TEMPLATE.md)
 #   docker compose down -v
+# An example with a CI_SUITE (ci.env) is not sharded: it runs in its own job ("suite" below), which
+# adds, after both demo.sh runs and with the stack still up, the example's own suite, and uploads
+# that suite's artifacts as example-ci-<name> instead of raw Compose logs (see examples/TEMPLATE.md).
 # Compose files select the images under test through REGISTRY_IMAGE, REGISTRY_UI_IMAGE and
 # MCP_SERVER_IMAGE (UI_IMAGE is also set for older examples), defaulting to latest-snapshot for
 # local runs. Every Apicurio Registry image an example runs must be one built for this commit: the
-# job fails if the stack would use any other (for example a published snapshot).
+# shard fails if any stack would use any other (for example a published snapshot).
 # Optional per-example settings live in examples/<name>/ci.env; see examples/TEMPLATE.md. With
-# CI_NEEDS_BUILD=true the job also sets up a JDK and the Maven cache and runs the example's
+# CI_NEEDS_BUILD=true the shard sets up a JDK and the Maven cache once, then runs each example's
 # build.sh, so demo.sh can run Java clients built from this commit (snapshots are not published).
 # CI_TOOLCHAINS also sets up Go, Node.js or Python, for an example with clients in those languages.
 
@@ -40,28 +43,127 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      examples: ${{ steps.discover.outputs.examples }}
+      shards: ${{ steps.discover.outputs.shards }}
+      suite-examples: ${{ steps.discover.outputs.suite-examples }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: List runnable examples
+      - name: List and shard runnable examples
         id: discover
         run: |
           examples=$(.github/scripts/discover-examples.sh)
-          echo "Examples: $examples"
-          echo "examples=$examples" >> "$GITHUB_OUTPUT"
+          # shard-examples.sh leaves out the examples with a CI_SUITE; each of them gets its own job
+          shards=$(echo "$examples" | .github/scripts/shard-examples.sh 3 3)
+          suite_examples=$(echo "$examples" | jq -c 'map(select(.suite != ""))')
+          echo "$shards" | jq -r '.[] | "\(.name) (timeout=\(.timeout)m, build=\(.build), mutable=\(.mutableImage), tc=\"\(.toolchains)\"): \([.examples[] | .name + (if .variant != "" then "(" + .variant + ")" else "" end)] | join(", "))"'
+          echo "Examples with a CI suite, each in its own job: $(jq -r 'map(.name) | join(", ")' <<< "$suite_examples")"
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+          echo "suite-examples=$suite_examples" >> "$GITHUB_OUTPUT"
 
   run:
-    name: Example ${{ matrix.example.name }}${{ matrix.example.variant && format(' ({0})', matrix.example.variant) || '' }}
+    name: Examples (${{ matrix.shard.name }})
     needs: discover
-    if: needs.discover.outputs.examples != '[]'
+    if: needs.discover.outputs.shards != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.shard.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.discover.outputs.shards) }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        with:
+          artifact-name: apicurio-registry-${{ inputs.image-tag }}.tar
+          image-file: /tmp/apicurio-registry-${{ inputs.image-tag }}.tar
+          image-name: apicurio/apicurio-registry
+          tag: ${{ inputs.image-tag }}
+
+      - uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        with:
+          artifact-name: apicurio-registry-ui-${{ inputs.image-tag }}.tar
+          image-file: /tmp/apicurio-registry-ui-${{ inputs.image-tag }}.tar
+          image-name: apicurio/apicurio-registry-ui
+          tag: ${{ inputs.image-tag }}
+
+      - uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        with:
+          artifact-name: apicurio-registry-mcp-server-${{ inputs.image-tag }}.tar
+          image-file: /tmp/apicurio-registry-mcp-server-${{ inputs.image-tag }}.tar
+          image-name: apicurio/apicurio-registry-mcp-server
+          tag: ${{ inputs.image-tag }}
+
+      - uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        if: matrix.shard.mutableImage
+        with:
+          artifact-name: apicurio-registry-${{ inputs.image-tag }}-mutable.tar
+          image-file: /tmp/apicurio-registry-${{ inputs.image-tag }}-mutable.tar
+          image-name: apicurio/apicurio-registry
+          tag: ${{ inputs.image-tag }}-mutable
+
+      - name: Set up JDK ${{ inputs.java-version }}
+        if: matrix.shard.build
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          java-version: ${{ inputs.java-version }}
+          distribution: 'temurin'
+
+      - name: Restore Maven cache
+        if: matrix.shard.build
+        uses: ./.github/actions/setup-maven-cache
+
+      # CI_TOOLCHAINS: clients in other languages (versions as in verify-sdk.yaml)
+      - name: Set up Go
+        if: contains(matrix.shard.toolchains, 'go')
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+
+      - name: Set up Node
+        if: contains(matrix.shard.toolchains, 'node')
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24.22.3'
+
+      - name: Set up Python
+        if: contains(matrix.shard.toolchains, 'python')
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.15.2'
+
+      - name: Run example shard
+        env:
+          SHARD_NAME: ${{ matrix.shard.name }}
+          SHARD_EXAMPLES: ${{ toJSON(matrix.shard.examples) }}
+          IMAGE_TAG: ${{ inputs.image-tag }}
+        run: .github/scripts/run-example-shard.sh
+
+      # Also on cancelled(): a job that reaches its timeout is cancelled, not failed, and a hang is
+      # exactly when the logs are needed.
+      - name: Upload stack logs
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: example-logs-${{ matrix.shard.name }}
+          path: ${{ runner.temp }}/example-logs/
+          if-no-files-found: ignore
+
+  suite:
+    name: Example ${{ matrix.example.name }} (CI suite)
+    needs: discover
+    # One job per example with a CI_SUITE (see the header): its own runner, so the privileged browser install and the suite's
+    # artifacts stay with that example
+    if: needs.discover.outputs.suite-examples != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.example.timeout }}
     strategy:
       fail-fast: false
       matrix:
-        example: ${{ fromJSON(needs.discover.outputs.examples) }}
+        example: ${{ fromJSON(needs.discover.outputs.suite-examples) }}
     defaults:
       run:
         working-directory: examples/${{ matrix.example.name }}
@@ -69,11 +171,7 @@ jobs:
       REGISTRY_IMAGE: apicurio/apicurio-registry:${{ inputs.image-tag }}
       REGISTRY_UI_IMAGE: apicurio/apicurio-registry-ui:${{ inputs.image-tag }}
       UI_IMAGE: apicurio/apicurio-registry-ui:${{ inputs.image-tag }}
-      # The CI_MATRIX value this job runs, if the example has one (see examples/TEMPLATE.md). It is
-      # also the Compose profile: the image check, start, logs and stop steps then cover the
-      # variant's services (an example with a matrix puts each variant in a profile of that name).
-      CI_VARIANT: ${{ matrix.example.variant }}
-      COMPOSE_PROFILES: ${{ matrix.example.variant }}
+      # No CI_VARIANT or COMPOSE_PROFILES: discovery refuses CI_SUITE together with CI_MATRIX
       MCP_SERVER_IMAGE: apicurio/apicurio-registry-mcp-server:${{ inputs.image-tag }}
       # The re-augmentable ("-mutable") registry image, for examples that add Java providers to it
       REGISTRY_MUTABLE_IMAGE: apicurio/apicurio-registry:${{ inputs.image-tag }}-mutable
@@ -170,6 +268,7 @@ jobs:
           images=$( (docker compose config --images; docker compose config --format json \
             | jq -r '.services[].build.args // {} | .[]') | sort -u)
           echo "$images"
+          # shellcheck disable=SC2086 # RELEASED is intentionally space-separated image:tag entries
           stale=$(echo "$images" | grep -E '(^|/)apicurio-registry[a-z-]*:' | grep -vE ":$TAG(-mutable)?\$" \
             | grep -vxF -f <(printf '%s\n' $RELEASED) || true)
           if [ -n "$stale" ]; then
@@ -214,7 +313,6 @@ jobs:
           sudo env "PATH=$PATH" "$PLAYWRIGHT_DIR/node_modules/.bin/playwright" install-deps chromium
 
       - name: Run the example's CI suite
-        if: matrix.example.suite != ''
         env:
           CI_SUITE_SCRIPT: ${{ matrix.example.suite }}
           # A new directory per job: the suite refuses a used one, so no result of an earlier run can be mixed in
@@ -228,7 +326,7 @@ jobs:
       # container logs, a summary; never a raw results file, a trace or the report), and never a raw run state, a stale file, a link or a file that fails its check. See
       # the example's GUIDE.md, "In CI".
       - name: Upload the example's CI artifacts
-        if: always() && matrix.example.suite != ''
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: example-ci-${{ matrix.example.name }}
@@ -236,22 +334,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      # Also on cancelled(): a job that reaches its timeout is cancelled, not failed, and a hang is
-      # exactly when the logs are needed.
-      # Raw Compose logs are for examples without a CI_SUITE. An example with one has its container logs collected by its suite
-      # through the artifact allowlist (secret patterns checked, tails only), and nothing here replays them unchecked to the console
-      # or uploads them.
-      - name: Stack logs
-        if: (failure() || cancelled()) && matrix.example.compose && matrix.example.suite == ''
-        run: docker compose logs --no-color > "$RUNNER_TEMP/compose.log" 2>&1; tail -300 "$RUNNER_TEMP/compose.log"
-
-      - name: Upload stack logs
-        if: (failure() || cancelled()) && matrix.example.compose && matrix.example.suite == ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: example-logs-${{ matrix.example.name }}${{ matrix.example.variant && format('-{0}', matrix.example.variant) || '' }}
-          path: ${{ runner.temp }}/compose.log
-
+      # No raw Compose logs here, not even on failure: the suite collects the container logs through its artifact allowlist (secret
+      # patterns checked, tails only), and nothing in this job replays them unchecked to the console or uploads them.
       - name: Stop the stack
         if: always() && matrix.example.compose
         run: docker compose down -v

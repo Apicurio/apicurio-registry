@@ -1,7 +1,7 @@
 """Wiring checks of the example CI suite in the required Verify pipeline; no network, container daemon or browser required.
 
-They read the real workflow files and scripts and check what the acceptance of the pipeline stands on: that the example's own suite is one
-explicit step after both unchanged demo runs, that nothing in it can mask a failure, that a failure reaches the Verify gate, that a change
+They read the real workflow files and scripts and check what the acceptance of the pipeline stands on: that an example with a CI suite
+runs in its own job and never in a shard, that the example's own suite is one explicit step after both unchanged demo runs, that nothing in it can mask a failure, that a failure reaches the Verify gate, that a change
 of the canonical dashboard selects the Examples job (the image it needs and the job itself), that artifacts leave the runner only through
 the suite's collector, and that privileged installation stays in the workflow and out of the example's scripts.
 """
@@ -73,9 +73,41 @@ class ExampleSuiteWiringTest(unittest.TestCase):
             self.fail("%s: %r matches %r" % (msg or "unexpected text", found.group(0), pattern))
 
     def setUp(self):
-        self.examples = job_steps(WORKFLOWS / "verify-examples.yaml", "run")
+        self.examples = job_steps(WORKFLOWS / "verify-examples.yaml", "suite")
+        self.shards = job_steps(WORKFLOWS / "verify-examples.yaml", "run")
 
-    # --- the steps of the example job -------------------------------------------------------------------------------------------
+    # --- the split between the shards and the suite job -------------------------------------------------------------------------
+    def test_discovery_puts_a_suite_example_in_its_own_job_and_every_other_example_in_a_shard(self):
+        discover = step(job_steps(WORKFLOWS / "verify-examples.yaml", "discover"), "List and shard runnable examples")
+        script = re.search(r"run: \|\n(.*)", discover, re.S).group(1)
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work) / "out"
+            run = subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=ROOT, env=dict(os.environ, GITHUB_OUTPUT=str(output)), capture_output=True, text=True, timeout=120)
+            self.assertEqual(0, run.returncode, run.stderr)
+            outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        sharded = [item for shard in json.loads(outputs["shards"]) for item in shard["examples"]]
+        suited = json.loads(outputs["suite-examples"])
+        self.assertIn("usage-telemetry-otel", [item["name"] for item in suited], "the example with a CI suite gets its own job")
+        self.assertEqual([], [item["name"] for item in suited if not item["suite"]], "and only such examples do")
+        self.assertNotIn("usage-telemetry-otel", [item["name"] for item in sharded], "and is not also in a shard")
+        self.assertEqual([], [item["name"] for item in sharded if item["suite"]], "no shard holds an example with a CI suite")
+        discovered = subprocess.run([str(ROOT / ".github/scripts/discover-examples.sh")], cwd=ROOT, capture_output=True, text=True, timeout=60)
+        self.assertEqual(0, discovered.returncode, discovered.stderr)
+        everything = sorted((item["name"], item["variant"]) for item in json.loads(discovered.stdout))
+        self.assertEqual(everything, sorted((item["name"], item["variant"]) for item in sharded + suited), "every example runs exactly once")
+
+    def test_the_suite_steps_exist_only_in_the_suite_job(self):
+        names = [name for name, _ in self.shards]
+        for name in ("Install the browser's system packages", "Run the example's CI suite", "Upload the example's CI artifacts"):
+            self.assertNotIn(name, names, "the shard job")
+        shards = "\n".join(text for _, text in self.shards)
+        self.assertNotIn("sudo", shards, "no privileged installation in a shard")
+        self.assertNotIn("example-ci-", shards, "no suite artifact from a shard")
+        suite = (WORKFLOWS / "verify-examples.yaml").read_text()
+        self.assertIn("if: needs.discover.outputs.suite-examples != '[]'", suite)
+        self.assertIn("example: ${{ fromJSON(needs.discover.outputs.suite-examples) }}", suite)
+
+    # --- the steps of the suite job ---------------------------------------------------------------------------------------------
     def test_the_suite_is_one_explicit_step_after_both_unchanged_demo_runs(self):
         names = [name for name, _ in self.examples]
         demo, again, install = "Run demo.sh", "Run demo.sh again (must be safe to repeat)", "Install the browser's system packages"
@@ -85,15 +117,14 @@ class ExampleSuiteWiringTest(unittest.TestCase):
         self.assertLess(index(self.examples, again), index(self.examples, install))
         self.assertLess(index(self.examples, install), index(self.examples, suite))
         self.assertLess(index(self.examples, suite), index(self.examples, upload))
-        self.assertLess(index(self.examples, upload), index(self.examples, "Stack logs"))
-        self.assertLess(index(self.examples, "Stack logs"), index(self.examples, "Stop the stack"))
+        self.assertLess(index(self.examples, upload), index(self.examples, "Stop the stack"))
         for name in (demo, again):
             self.assertRegex(step(self.examples, name), r"run: \./demo\.sh\s*$", "the demo invocations are the existing, unchanged ones")
             self.assertNotIn("if:", step(self.examples, name), "the demos are not conditional")
 
     def test_nothing_masks_a_failure_of_the_suite(self):
         text = step(self.examples, "Run the example's CI suite")
-        self.assertIn("if: matrix.example.suite != ''", text, "conditional on the discovered setting, not on a marker file")
+        self.assertNotIn("if:", text, "the job exists only for an example with a suite, so the suite always runs in it")
         self.assertNotIn("continue-on-error", text)
         self.assertNotRegex(text, r"\|\|\s*(true|:|exit 0)", "no unconditional success after the suite")
         self.assertRegex(text, r'run: \./"\$CI_SUITE_SCRIPT"\s*$', "the suite's exit status is the step's")
@@ -113,21 +144,24 @@ class ExampleSuiteWiringTest(unittest.TestCase):
 
     def test_only_the_collectors_publish_directory_leaves_the_runner(self):
         text = step(self.examples, "Upload the example's CI artifacts")
-        self.assertIn("if: always() && matrix.example.suite != ''", text, "also on failure and cancellation")
+        self.assertIn("if: always()", text, "also on failure and cancellation")
         self.assertIn("name: example-ci-${{ matrix.example.name }}", text)
         self.assertIn("path: ${{ runner.temp }}/example-ci-${{ matrix.example.name }}/publish", text)
         self.assertNotIn("work", text.replace("workspace", ""), "the full logs and work files stay on the runner")
         self.assertNotRegex(text, r"path:.*(test-results|playwright-report|node_modules|\.browsers|\.local)")
         uploads = [t for _, t in self.examples if "actions/upload-artifact@" in t]
-        self.assertEqual(2, len(uploads), "the existing stack-log upload and this one")
-        pins = {re.search(r"upload-artifact@(\S+)", t).group(1) for t in uploads}
-        self.assertEqual(1, len(pins), "both uploads use the same pinned version")
+        self.assertEqual(1, len(uploads), "the suite job uploads only the collector's publish directory")
+        pins = {re.search(r"upload-artifact@(\S+)", t).group(1) for _, t in self.examples + self.shards if "actions/upload-artifact@" in t}
+        self.assertEqual(1, len(pins), "this upload and the shards' stack-log upload use the same pinned version")
 
     def test_raw_compose_logs_are_not_replayed_or_uploaded_for_an_example_with_a_suite(self):
-        for name in ("Stack logs", "Upload stack logs"):
-            text = step(self.examples, name)
-            self.assertIn("matrix.example.suite == ''", text, name + " is for examples without a suite")
-            self.assertIn("matrix.example.compose", text, name + " still covers the other examples")
+        names = [name for name, _ in self.examples]
+        self.assertNotIn("Stack logs", names)
+        self.assertNotIn("Upload stack logs", names)
+        suite = "\n".join(text for _, text in self.examples)
+        self.assertNotIn("docker compose logs", suite, "nothing in the suite job replays the raw Compose logs")
+        self.assertNotIn("example-logs", suite, "nor uploads them")
+        self.assertIn("Upload stack logs", [name for name, _ in self.shards], "the shards keep their failure logs")
 
     def test_the_privileged_installation_is_in_the_workflow_and_not_in_the_examples_scripts(self):
         text = step(self.examples, "Install the browser's system packages")

@@ -23,7 +23,7 @@
 #                          this commit's (a migration from an older release); exempt from the image check
 #   CI_TOOLCHAINS=go node python  set up these toolchains besides the JDK (for an example with clients
 #                          in other languages); each value is one of go, node, python
-#   CI_SUITE=path          an executable script of the example (relative, no ..) that verify-examples.yaml runs ONCE per job after both
+#   CI_SUITE=path          an executable script of the example (relative, no ..) that verify-examples.yaml runs ONCE, in the example's own job (never a shard), after both
 #                          demo.sh runs, with the example's stack still up, as the example's own checks beyond the demo (its unit,
 #                          lifecycle, scenario and browser suites). The script's exit status is the step's.
 #                          Not combinable with CI_MATRIX (the suite would run once per variant)

@@ -19,6 +19,7 @@ import io.apicurio.registry.metrics.health.liveness.ResponseErrorLivenessCheck;
 import io.apicurio.registry.metrics.health.readiness.ResponseTimeoutReadinessCheck;
 import io.apicurio.registry.rest.ConflictException;
 import io.apicurio.registry.rest.DynamicConfigPropertyValidator;
+import io.apicurio.registry.rest.InvalidParameterValueException;
 import io.apicurio.registry.rest.MethodMetadata;
 import io.apicurio.registry.rest.MissingRequiredParameterException;
 import io.apicurio.registry.rest.ParameterValidationUtils;
@@ -89,6 +90,7 @@ import jakarta.inject.Inject;
 import jakarta.interceptor.Interceptors;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
@@ -450,13 +452,17 @@ public class AdminResourceImpl implements AdminResource {
     }
 
     /**
-     * @see io.apicurio.registry.rest.v3.AdminResource#exportData(java.lang.Boolean, java.lang.String)
+     * @see io.apicurio.registry.rest.v3.AdminResource#exportData(java.lang.Boolean, java.lang.String, java.lang.String)
      */
     @Override
     @MethodMetadata(extractParameters = {"0", MPK_FOR_BROWSER})
     @Audited
     @Authorized(style = AuthorizedStyle.None, level = AuthorizedLevel.Admin)
-    public Response exportData(Boolean forBrowser, String groupId) {
+    public Response exportData(Boolean forBrowser, String groupId, String format) {
+        if (format != null && !"default".equals(format) && !"gitops-v0".equals(format)) {
+            throw new InvalidParameterValueException("format", "default or gitops-v0", format);
+        }
+
         // If a groupId is specified, validate that the group exists (throws GroupNotFoundException -> 404)
         if (groupId != null) {
             storage.getGroupMetaData(groupId);
@@ -466,7 +472,7 @@ public class AdminResourceImpl implements AdminResource {
         if (Boolean.TRUE.equals(forBrowser) || MediaType.APPLICATION_JSON.equals(acceptHeader)) {
             long expires = System.currentTimeMillis() + (downloadHrefTtl.get() * 1000);
             DownloadContextDto downloadCtx = DownloadContextDto.builder().type(DownloadContextType.EXPORT)
-                    .groupId(groupId).expires(expires).build();
+                    .groupId(groupId).format(format).expires(expires).build();
             String downloadId = storage.createDownload(downloadCtx);
             String downloadHref = createDownloadHref(downloadId);
             DownloadRef downloadRef = new DownloadRef();
@@ -474,7 +480,7 @@ public class AdminResourceImpl implements AdminResource {
             downloadRef.setHref(downloadHref);
             return Response.ok(downloadRef).type(MediaType.APPLICATION_JSON_TYPE).build();
         } else {
-            return exporter.exportData(groupId);
+            return exporter.exportData(groupId, format);
         }
     }
 
@@ -789,7 +795,11 @@ public class AdminResourceImpl implements AdminResource {
     public GitOpsValidateTask createGitOpsValidateTask(GitOpsValidateRequest data) {
         requireGitOpsStorage();
         validateRepoId(data.getRepoId());
-        return requireValidationTaskManager().createTask(data);
+        try {
+            return requireValidationTaskManager().createTask(data);
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException(e.getMessage());
+        }
     }
 
     /**
@@ -811,23 +821,21 @@ public class AdminResourceImpl implements AdminResource {
     }
 
     @Override
-    @Authorized(style = AuthorizedStyle.None, level = AuthorizedLevel.Read)
+    @Authorized(style = AuthorizedStyle.None, level = AuthorizedLevel.Admin)
     public List<GitOpsValidateTask> listGitOpsValidateTasks() {
-        // Reports name groups and artifacts, so only for callers not restricted by grants
         accessGuard.requireUnrestrictedRead();
         requireGitOpsStorage();
         return requireValidationTaskManager().listTasks();
     }
 
     @Override
-    @Authorized(style = AuthorizedStyle.None, level = AuthorizedLevel.Read)
+    @Authorized(style = AuthorizedStyle.None, level = AuthorizedLevel.Admin)
     public GitOpsValidateTask getGitOpsValidateTask(String taskId) {
-        // Reports name groups and artifacts, so only for callers not restricted by grants
         accessGuard.requireUnrestrictedRead();
         requireGitOpsStorage();
         var task = requireValidationTaskManager().getTask(taskId);
         if (task == null) {
-            throw new jakarta.ws.rs.NotFoundException("Validation task not found: " + taskId);
+            throw new NotFoundException("Validation task not found: " + taskId);
         }
         return task;
     }
@@ -836,8 +844,12 @@ public class AdminResourceImpl implements AdminResource {
     @Authorized(style = AuthorizedStyle.None, level = AuthorizedLevel.Admin)
     public void deleteGitOpsValidateTask(String taskId) {
         requireGitOpsStorage();
-        if (!requireValidationTaskManager().deleteTask(taskId)) {
-            throw new jakarta.ws.rs.NotFoundException("Validation task not found: " + taskId);
+        try {
+            if (!requireValidationTaskManager().deleteTask(taskId)) {
+                throw new NotFoundException("Validation task not found: " + taskId);
+            }
+        } catch (IllegalStateException e) {
+            throw new ConflictException(e.getMessage());
         }
     }
 
@@ -981,6 +993,7 @@ public class AdminResourceImpl implements AdminResource {
                 .toList();
 
         Map<String, ConsumerVersionEntry> consumerMap = new HashMap<>();
+        Map<String, Integer> maxVersionOrderByClient = new HashMap<>();
         for (ConsumerVersionEntryDto dto : entries) {
             ConsumerVersionEntry entry = consumerMap.computeIfAbsent(dto.getClientId(), k -> {
                 ConsumerVersionEntry e = new ConsumerVersionEntry();
@@ -989,13 +1002,11 @@ public class AdminResourceImpl implements AdminResource {
                 return e;
             });
             entry.getVersions().setAdditionalProperty(dto.getVersion(), dto.getFetchCount());
+            maxVersionOrderByClient.merge(dto.getClientId(), dto.getVersionOrder(), Math::max);
         }
 
         for (ConsumerVersionEntry entry : consumerMap.values()) {
-            int clientMaxOrder = entries.stream()
-                    .filter(e -> e.getClientId().equals(entry.getClientId()))
-                    .mapToInt(ConsumerVersionEntryDto::getVersionOrder)
-                    .max().orElse(0);
+            int clientMaxOrder = maxVersionOrderByClient.get(entry.getClientId());
             int behind = maxVersionOrder - clientMaxOrder;
             entry.setVersionsBehind(behind);
             entry.setDriftAlert(behind >= usageTelemetryConfig.getDriftAlertThreshold());

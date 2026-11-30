@@ -12424,7 +12424,7 @@
     },
     {
       "name": "GitOps",
-      "description": "Experimental. Management and status endpoints for the GitOps storage backend. These endpoints are only available when the registry is configured with `apicurio.storage.kind=gitops`."
+      "description": "Management and status endpoints for the GitOps storage backend. These endpoints are only available when the registry is configured with `apicurio.storage.kind=gitops`."
     },
     {
       "name": "WellKnown",

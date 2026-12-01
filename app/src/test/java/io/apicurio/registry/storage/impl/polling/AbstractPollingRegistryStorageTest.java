@@ -133,7 +133,7 @@ class AbstractPollingRegistryStorageTest {
                 .thenReturn(changesResult)
                 .thenReturn(PollingResult.noChanges(new TestMarker()));
         when(pollingDataSourceManager.process(any(), any()))
-                .thenReturn(PollingProcessingResult.failure(List.of(loadError)));
+                .thenReturn(PollingProcessingResult.failure(List.of(loadError), List.of()));
 
         // Poll #1: changes detected, load fails with data error
         storage.refresh();
@@ -161,7 +161,7 @@ class AbstractPollingRegistryStorageTest {
                 .thenThrow(new RuntimeException("network"))
                 .thenReturn(PollingResult.noChanges(new TestMarker()));
         when(pollingDataSourceManager.process(any(), any()))
-                .thenReturn(PollingProcessingResult.failure(List.of(loadError)));
+                .thenReturn(PollingProcessingResult.failure(List.of(loadError), List.of()));
 
         // Poll #1: changes detected, load fails with data error
         storage.refresh();
@@ -203,7 +203,7 @@ class AbstractPollingRegistryStorageTest {
         when(pollingDataSourceManager.poll())
                 .thenReturn(PollingResult.withChanges(new TestMarker(), List.of(), () -> { }));
         when(pollingDataSourceManager.process(any(), any()))
-                .thenReturn(PollingProcessingResult.success(0, 0, 0));
+                .thenReturn(PollingProcessingResult.success(0, 0, 0, List.of()));
 
         // First refresh: polls, loads into the inactive storage, moves to READY_TO_SWITCH.
         // Second refresh: performs the blue-green switch itself, which is what sets isReady.
@@ -220,7 +220,7 @@ class AbstractPollingRegistryStorageTest {
         when(pollingDataSourceManager.poll())
                 .thenReturn(PollingResult.withChanges(new TestMarker(), List.of(), () -> { }));
         when(pollingDataSourceManager.process(any(), any()))
-                .thenReturn(PollingProcessingResult.success(0, 0, 0));
+                .thenReturn(PollingProcessingResult.success(0, 0, 0, List.of()));
 
         storage.refresh();
         storage.refresh();
@@ -242,7 +242,7 @@ class AbstractPollingRegistryStorageTest {
                 .thenReturn(PollingResult.withChanges(new TestMarker(), List.of(), () -> { }))
                 .thenReturn(PollingResult.noChanges(new TestMarker()));
         when(pollingDataSourceManager.process(any(), any()))
-                .thenReturn(PollingProcessingResult.success(0, 0, 0));
+                .thenReturn(PollingProcessingResult.success(0, 0, 0, List.of()));
 
         storage.refresh();
         storage.refresh();
@@ -272,7 +272,7 @@ class AbstractPollingRegistryStorageTest {
                 .thenReturn(PollingResult.withChanges(new TestMarker(), List.of(), () -> { }))
                 .thenReturn(PollingResult.noChanges(new TestMarker()));
         when(pollingDataSourceManager.process(any(), any()))
-                .thenReturn(PollingProcessingResult.success(0, 0, 0));
+                .thenReturn(PollingProcessingResult.success(0, 0, 0, List.of()));
 
         storage.refresh();
         storage.refresh();
@@ -295,7 +295,7 @@ class AbstractPollingRegistryStorageTest {
         when(pollingDataSourceManager.poll())
                 .thenReturn(PollingResult.withChanges(new TestMarker(), List.of(), () -> { }));
         when(pollingDataSourceManager.process(any(), any()))
-                .thenReturn(PollingProcessingResult.success(0, 0, 0));
+                .thenReturn(PollingProcessingResult.success(0, 0, 0, List.of()));
 
         storage.refresh();
         storage.refresh();
@@ -315,7 +315,7 @@ class AbstractPollingRegistryStorageTest {
         when(pollingDataSourceManager.poll())
                 .thenReturn(PollingResult.withChanges(new TestMarker(), List.of(), () -> { }));
         when(pollingDataSourceManager.process(any(), any()))
-                .thenReturn(PollingProcessingResult.success(0, 0, 0));
+                .thenReturn(PollingProcessingResult.success(0, 0, 0, List.of()));
 
         storage.refresh();
         storage.refresh();

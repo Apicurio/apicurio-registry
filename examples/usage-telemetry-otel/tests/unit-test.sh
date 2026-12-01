@@ -317,7 +317,7 @@ in_out() { grep -q -F -- "$1" "$H_OUT" && echo yes || echo no; }
 # end of its output, which is otherwise deleted with $TMP, so a failure in CI says which way the run went
 show_run_if_failed() {
   [ "$failures" -gt "$1" ] || return 0
-  printf '        the run exited with status %s; the end of its output (%s):\n' "$H_RC" "$H_OUT"
+  printf '        the run exited with status %s; the end of its output (the whole of it is kept with UNIT_TEST_KEEP=1):\n' "$H_RC"
   tail -n 15 "$H_OUT" | sed 's/^/        | /'
 }
 
@@ -997,6 +997,7 @@ case_keep_and_ports() {
     rm -f "$flags"/*
     local penv=()
     [ "$mode" = port-hangs ] && penv=(PROBE_TIMEOUT=2)
+    before=$failures
     case $mode in
       published) harness "ports-$mode" SELFTEST_PORTS=$mode FAKE_PORT_OUT=$'4318/tcp -> 127.0.0.1:41234\n' -- selftest-ports ;;
       port-fails) harness "ports-$mode" SELFTEST_PORTS=$mode FAKE_PORT_RC=7 -- selftest-ports ;;
@@ -1017,6 +1018,7 @@ case_keep_and_ports() {
         check "a hung port query is unknown: the check fails as timed out" yes "$([ "$H_RC" -ne 0 ] && in_out 'timed out')" ;;
     esac
     check "  and none of them is reported as success" "$([ "$mode" = empty ] && echo yes || echo no)" "$(in_out 'All checks passed.')"
+    show_run_if_failed "$before"
   done
   rm -f "$flags"/*
 }
@@ -1046,6 +1048,13 @@ case_runtime_probe() {
   rc=0
   out=$(FAKE_VERSION_OUT='podman-compose version 1.0.6' bash -c '. ./lib.sh; detect_runtime; echo detected' 2>&1) || rc=$?
   check "podman-compose is still refused with its own explanation" yes "$([ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'podman-compose' && echo yes || echo no)"
+  # need_commands under set -u: no argument at all is no requirement, and a missing command is named with the given status
+  rc=0
+  out=$(bash -c 'set -u; . ./lib.sh; need_commands; echo checked' 2>&1) || rc=$?
+  check "need_commands without arguments passes under set -u" "0 checked" "$rc $out"
+  rc=0
+  out=$(bash -c 'set -u; . ./lib.sh; need_commands 2 no-such-command-here; echo checked' 2>&1) || rc=$?
+  check "  a missing command fails with the status given and is named" "2 error: 'no-such-command-here' is required but was not found in PATH" "$rc $out"
 }
 
 # --- selector-types ----------------------------------------------------------------------------------

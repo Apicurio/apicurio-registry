@@ -265,7 +265,7 @@ main() {
   if $COLLECT_ONLY; then
     need_commands 2 python3
     choose_runtime
-    command -v "$RUNTIME" > /dev/null 2>&1 || { printf 'error: %s is required but was not found in PATH\n' "$RUNTIME" >&2; exit 2; }
+    command -v "$RUNTIME" > /dev/null 2>&1 || { printf "error: '%s' is required but was not found in PATH\n" "$RUNTIME" >&2; exit 2; }
   else
     need_commands 2 curl jq od python3 node npm sed awk
   fi

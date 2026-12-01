@@ -189,6 +189,9 @@ jobs:
       # suite): a command bound equal to it could never fire before the job itself timed out. An
       # example raises it with CI_COMMAND_TIMEOUT_MINUTES in ci.env when one command needs more.
       COMMAND_TIMEOUT_MINUTES: ${{ matrix.example.commandTimeout }}
+      # The suite step and its collect-only fallback share the script path. The artifact directory
+      # cannot live here (the runner context is not available at job level), so each step repeats it
+      CI_SUITE_SCRIPT: ${{ matrix.example.suite }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -269,6 +272,13 @@ jobs:
               echo "::error::ci.env line $n is not KEY=value, a comment or a CI_* setting (see examples/TEMPLATE.md)"
               exit 1
             fi
+            # Discovery already refuses these names; this job defends its own environment too
+            case ${line%%=*} in
+              REGISTRY_IMAGE | REGISTRY_UI_IMAGE | UI_IMAGE | MCP_SERVER_IMAGE | REGISTRY_MUTABLE_IMAGE | COMMAND_TIMEOUT_MINUTES | COMPOSE_PROFILES | CI_ARTIFACT_DIR | CI_SUITE_SCRIPT | PLAYWRIGHT_DIR | TAG | RELEASED | MAVEN_ARGS | PATH)
+                echo "::error::ci.env line $n sets ${line%%=*}, which the CI environment itself sets; choose another name"
+                exit 1
+                ;;
+            esac
             echo "ci.env: ${line%%=*}"
             echo "$line" >> "$GITHUB_ENV"
           done < ci.env
@@ -354,11 +364,26 @@ jobs:
       # suites, run against this commit's images with the example's stack still up. One explicit step per job, after both demo runs.
       # Its exit status is the step's: no continue-on-error.
       - name: Run the example's CI suite
+        id: suite-run
+        # exec: the suite becomes this step's process, so a runner cancellation reaches its own
+        # exit hook (collection, then teardown) without depending on the shell forwarding signals.
+        # Its budget is the job's minus the 5-minute reserve the upload and the teardown keep.
+        timeout-minutes: ${{ matrix.example.suiteTimeout }}
         env:
-          CI_SUITE_SCRIPT: ${{ matrix.example.suite }}
           # A new directory per job: the suite refuses a used one, so no result of an earlier run can be mixed in
           CI_ARTIFACT_DIR: ${{ runner.temp }}/example-ci-${{ matrix.example.name }}
-        run: ./"$CI_SUITE_SCRIPT"
+        run: exec ./"$CI_SUITE_SCRIPT"
+
+      # When a step before the suite failed, or the job was cancelled before the suite ran, nothing
+      # was collected: the suite's own script runs here in collect-only mode, publishing only what
+      # its collector accepts (secret-checked container log tails and a summary), so the upload
+      # below still carries diagnostics. When the suite itself ran, its exit hook collected.
+      - name: Collect the suite's artifacts (the suite did not run)
+        if: always() && (failure() || cancelled()) && steps.suite-run.outcome == 'skipped'
+        timeout-minutes: 10
+        env:
+          CI_ARTIFACT_DIR: ${{ runner.temp }}/example-ci-${{ matrix.example.name }}
+        run: exec ./"$CI_SUITE_SCRIPT" --collect-only
 
       # Also on failure and cancellation: that is when the evidence is needed. Only publish/ leaves the runner: the suite's collector copies
       # into it the files an allowlist names and verification accepts (screenshots, failure screenshots, a numeric summary of the run, phase and

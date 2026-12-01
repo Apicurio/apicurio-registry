@@ -73,7 +73,7 @@ or the UI, and on every push (to `main` or a release branch):
    uploaded as an artifact and each example's status is listed in the shard's job summary. An
    example with `CI_SUITE` publishes only its suite's artifacts, never the raw Compose logs.
 
-There is nothing to register: adding the example is enough. A failure blocks the merge.
+For a sharded example there is nothing to register: adding the example is enough. An example with `CI_SUITE` also needs its `examples/<name>/**` entry in the `example-suites` filter of `.github/workflows/verify-decide.yaml`, or its suite job never runs on a pull request (the wiring test fails while it is missing). A failure blocks the merge.
 
 Optional settings go in `ci.env` next to `demo.sh`, one `KEY=value` per line, each with a comment
 saying why:

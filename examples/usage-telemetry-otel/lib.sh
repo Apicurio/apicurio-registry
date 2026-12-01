@@ -56,9 +56,16 @@ warn() { printf 'warning: %s\n' "$*" >&2; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 need_commands() {
+  # an optional first argument sets the exit status (default 1); a suite wants 2, its header's
+  # "missing prerequisite" status, so a caller can tell the two failure kinds apart
+  local status=1
+  case $1 in
+    '' | *[!0-9]* | 0) ;;
+    *) status=$1; shift ;;
+  esac
   local c
   for c in "$@"; do
-    command -v "$c" > /dev/null 2>&1 || die "'$c' is required but was not found in PATH"
+    command -v "$c" > /dev/null 2>&1 || { printf 'error: %s is required but was not found in PATH\n' "$c" >&2; exit "$status"; }
   done
 }
 

@@ -147,7 +147,11 @@ class ExampleSuiteWiringTest(unittest.TestCase):
         for name in (demo, again):
             self.assertRegex(step(self.examples, name), r'run: timeout "\$\{COMMAND_TIMEOUT_MINUTES\}m" \./demo\.sh\s*$', "each demo pass is bounded like every command of a shard")
             self.assertNotIn("if:", step(self.examples, name), "the demos are not conditional")
-        self.assertIn("COMMAND_TIMEOUT_MINUTES: ${{ matrix.example.commandTimeout }}", "\n".join(code_lines(WORKFLOWS / "verify-examples.yaml")), "the command bound is the example's own, kept below the job budget")
+        workflow_text = "\n".join(code_lines(WORKFLOWS / "verify-examples.yaml"))
+        self.assertIn("COMMAND_TIMEOUT_MINUTES: ${{ matrix.example.commandTimeout }}", workflow_text, "the command bound is the example's own, kept below the job budget")
+        apply_step = [text for _, text in self.examples if "Apply ci.env" in text]
+        self.assertEqual(1, len(apply_step), "one Apply ci.env step")
+        self.assertIn("which the CI environment itself sets", apply_step[0], "the apply step defends its own environment against the reserved names too")
         self.assertRegex(step(self.examples, "Build the example's Java parts (build.sh)"), r'run: timeout "\$\{COMMAND_TIMEOUT_MINUTES\}m" \./build\.sh\s*$', "the build is bounded the same way")
 
     def test_nothing_masks_a_failure_of_the_suite(self):
@@ -155,7 +159,9 @@ class ExampleSuiteWiringTest(unittest.TestCase):
         self.assertNotIn("if:", text, "the job exists only for an example with a suite, so the suite always runs in it")
         self.assertNotIn("continue-on-error", text)
         self.assertNotRegex(text, r"\|\|\s*(true|:|exit 0)", "no unconditional success after the suite")
-        self.assertRegex(text, r'run: \./"\$CI_SUITE_SCRIPT"\s*$', "the suite's exit status is the step's")
+        self.assertRegex(text, r'run: exec \./"\$CI_SUITE_SCRIPT"\s*$', "the suite is the step's process, so a runner cancellation reaches its own exit hook without depending on the shell forwarding signals")
+        self.assertIn("id: suite-run", text, "the collect-only step reads this step's outcome")
+        self.assertIn("timeout-minutes: ${{ matrix.example.suiteTimeout }}", text, "the suite step's own budget is the job budget minus the reserve for the upload and the teardown")
         # Scoped to the places that hold the gate: the suite job's steps and the shard job here,
         # the Examples job and the gate of the Verify workflow. A continue-on-error elsewhere is
         # that job's own business.
@@ -185,6 +191,12 @@ class ExampleSuiteWiringTest(unittest.TestCase):
         self.assertIn("path: ${{ runner.temp }}/example-ci-${{ matrix.example.name }}/publish", text)
         self.assertNotIn("work", text.replace("workspace", ""), "the full logs and work files stay on the runner")
         self.assertNotRegex(text, r"path:.*(test-results|playwright-report|node_modules|\.browsers|\.local)")
+        collect_only = step(self.examples, "Collect the suite's artifacts (the suite did not run)")
+        self.assertIn("if: always() && (failure() || cancelled()) && steps.suite-run.outcome == 'skipped'", collect_only, "the collection runs on the failure paths, only when the suite itself never ran and so collected nothing")
+        self.assertIn('run: exec ./"$CI_SUITE_SCRIPT" --collect-only', collect_only, "the example's own script runs in its collect-only mode")
+        self.assertLess(index(self.examples, "Run the example's CI suite"), index(self.examples, "Collect the suite's artifacts (the suite did not run)"), "the collect-only step sits between the suite and the upload")
+        self.assertLess(index(self.examples, "Collect the suite's artifacts (the suite did not run)"), index(self.examples, "Upload the example's CI artifacts"), "and before the upload")
+
         uploads = [t for _, t in self.examples if "actions/upload-artifact@" in t]
         self.assertEqual(1, len(uploads), "the suite job uploads only the collector's publish directory")
         pins = {re.search(r"upload-artifact@(\S+)", t).group(1) for _, t in self.examples + self.shards if "actions/upload-artifact@" in t}
@@ -238,6 +250,8 @@ class ExampleSuiteWiringTest(unittest.TestCase):
 
     # --- discovery and the example's settings -----------------------------------------------------------------------------------
     def test_discovery_hands_the_example_its_suite_and_the_workflow_reads_only_discovered_values(self):
+        for item in discovered_examples():
+            self.assertEqual(item["timeout"] - 5, item["suiteTimeout"], "the suite step's budget is the job budget minus the 5-minute reserve")
         entry = next(item for item in discovered_examples() if item["name"] == "usage-telemetry-otel")
         self.assertEqual("tests/ci-suite.sh", entry["suite"])
         self.assertEqual("tests/ui", entry["playwrightDir"])
@@ -261,12 +275,14 @@ class ExampleSuiteWiringTest(unittest.TestCase):
         self.assertIn("--no-install", text, "the browser phases never download")
 
     def test_the_template_documents_the_settings_and_when_the_suite_runs(self):
-        template = (ROOT / "examples" / "TEMPLATE.md").read_text()
+        # the assertions match single-space fragments of a whitespace-normalised text, so reflowing
+        # a paragraph cannot fail the gate, and the file keeps its own wrap style
+        template = " ".join((ROOT / "examples" / "TEMPLATE.md").read_text().split())
         for key in ("CI_SUITE", "CI_PLAYWRIGHT_DIR"):
             self.assertIn("`%s`" % key, template)
         self.assertIn("example-suites", template, "the template says when a suite job runs and where the selection lives")
         self.assertIn("down -v --remove-orphans", template, "the template's teardown matches the workflow's")
-        self.assertIn("bounded by\n   the example's `CI_COMMAND_TIMEOUT_MINUTES` (default 10), not by the job's `CI_TIMEOUT_MINUTES`", template, "the template says each suite-job command is bounded by the command key, not the job budget")
+        self.assertIn("bounded by the example's `CI_COMMAND_TIMEOUT_MINUTES` (default 10), not by the job's `CI_TIMEOUT_MINUTES`", template, "the template says each suite-job command is bounded by the command key, not the job budget")
         self.assertIn("convention, not an isolation boundary", template, "the privileged-install rule is stated as a tested convention")
         guide = (EXAMPLE / "GUIDE.md").read_text() + (EXAMPLE / "README.md").read_text()
         self.assertIn("example-ci-usage-telemetry-otel", guide, "the artifact name is documented")

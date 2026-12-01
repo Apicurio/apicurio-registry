@@ -581,7 +581,7 @@ run_suite() {
   mkdir -p "$TMP/stub-$name"
   : > "$TMP/stub-$name/calls.log"
   (cd "$EX" && env -u PLAYWRIGHT_BROWSERS_PATH PATH="$BIN:$PATH" STUB_LOG="$TMP/stub-$name/calls.log" STUB_ROOT="$TMP/stub-$name" REGISTRY_IMAGE=apicurio/apicurio-registry:test CONTAINER_RUNTIME=stubrt \
-    CI_ARTIFACT_DIR="$TMP/stub-$name/artifacts" "$@" ./tests/ci-suite.sh) > "$TMP/$name.out" 2>&1
+    CI_ARTIFACT_DIR="$TMP/stub-$name/artifacts" "$@" ./tests/ci-suite.sh ${SUITE_ARGS:-}) > "$TMP/$name.out" 2>&1
   SUITE_RC=$?
 }
 skipped() { case "$(phase_status "$1" "$2")" in skipped*) echo yes ;; *) echo no ;; esac; }
@@ -821,6 +821,20 @@ while read -r _ name deadline kw inner rest; do
   fi
 done < "$TMP/phases-raw.txt"
 check "every explicit inner timeout keeps its kind's margin (120s for UI_TEST, 30s for UI_INSTALL) below its outer deadline" "0" "$fail_inner"
+
+part "--collect-only: diagnostics without phases, for a job that failed before the suite"
+SUITE_ARGS=--collect-only run_suite collect-only
+unset SUITE_ARGS
+check "--collect-only exits 0 whatever it found (the job already failed for its real reason)" "0" "$SUITE_RC"
+check "  the collector accepted its own summary row, and no phase table was built" "yes [artifacts.pass.0/]" \
+  "$([ -f "$TMP/stub-collect-only/artifacts/publish/MANIFEST.json" ] && echo yes || echo no) [$(cat "$TMP/stub-collect-only/artifacts/publish/summary.tsv" 2> /dev/null | tr '\n\t' '/.' | head -c 120)]"
+check "  the container logs of the running stack are published, secret-checked like any collection" "container log of c-one" \
+  "$(cat "$TMP/stub-collect-only/artifacts/publish/components/usage-telemetry-otel/c-one.log" 2> /dev/null)"
+check "  no phase ran: no unit-test call in the stub log" "0" "$(calls collect-only unit-test.sh)"
+check "  the console states the collection, never a phase verdict" "0" "$(grep -c 'All phases passed' "$TMP/collect-only.out")"
+SUITE_ARGS=--no-such-mode run_suite unknown-arg
+unset SUITE_ARGS
+check "  an unknown option is refused" "1" "$SUITE_RC"
 
 
 printf '\n%s passed, %s failed\n' "$passed" "$failures"

@@ -37,7 +37,7 @@ example "$d" b-compose-yml compose.yml
 example "$d" c-docker-yaml docker-compose.yaml
 example "$d" d-docker-yml docker-compose.yml
 assert "all Compose file names, default timeout" \
-  '[{"name":"a-compose","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10},{"name":"b-compose-yml","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10},{"name":"c-docker-yaml","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10},{"name":"d-docker-yml","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10}]' \
+  '[{"name":"a-compose","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10,"suiteTimeout":15},{"name":"b-compose-yml","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10,"suiteTimeout":15},{"name":"c-docker-yaml","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10,"suiteTimeout":15},{"name":"d-docker-yml","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10,"suiteTimeout":15}]' \
   "$(bash "$script" "$d" 2>/dev/null)"
 
 # --- a directory without demo.sh is not an example; demo.sh without Compose is skipped with a warning
@@ -45,7 +45,7 @@ d="$work/skips"
 mkdir -p "$d/no-demo"; touch "$d/no-demo/docker-compose.yml"
 example "$d" no-compose
 example "$d" runnable docker-compose.yml
-assert "only runnable examples are listed" '[{"name":"runnable","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10}]' "$(bash "$script" "$d" 2>/dev/null)"
+assert "only runnable examples are listed" '[{"name":"runnable","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10,"suiteTimeout":15}]' "$(bash "$script" "$d" 2>/dev/null)"
 assert "missing Compose file is reported" "::warning::no-compose has demo.sh but no Compose file, and is not CI_SELF_MANAGED; skipped" \
   "$(bash "$script" "$d" 2>&1 >/dev/null)"
 
@@ -55,14 +55,14 @@ example "$d" slow docker-compose.yml
 printf '# needs the model download\nCI_TIMEOUT_MINUTES=10\nCI_TIMEOUT_MINUTES=35\nSKIP_LLM=1\n' > "$d/slow/ci.env"
 example "$d" off docker-compose.yml
 printf '# needs kind\nCI_ENABLED=false\n' > "$d/off/ci.env"
-assert "ci.env timeout and CI_ENABLED" '[{"name":"slow","timeout":35,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10}]' "$(bash "$script" "$d" 2>/dev/null)"
+assert "ci.env timeout and CI_ENABLED" '[{"name":"slow","timeout":35,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10,"suiteTimeout":30}]' "$(bash "$script" "$d" 2>/dev/null)"
 
 # --- CI_NEEDS_BUILD needs an executable build.sh
 d="$work/build"
 example "$d" java docker-compose.yml
 echo 'CI_NEEDS_BUILD=true' > "$d/java/ci.env"
 printf '#!/usr/bin/env bash\n' > "$d/java/build.sh"; chmod 755 "$d/java/build.sh"
-assert "CI_NEEDS_BUILD=true with build.sh" '[{"name":"java","timeout":20,"build":true,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10}]' "$(bash "$script" "$d" 2>/dev/null)"
+assert "CI_NEEDS_BUILD=true with build.sh" '[{"name":"java","timeout":20,"build":true,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10,"suiteTimeout":15}]' "$(bash "$script" "$d" 2>/dev/null)"
 chmod 644 "$d/java/build.sh"
 bash "$script" "$d" > /dev/null 2>&1
 assert "CI_NEEDS_BUILD=true without an executable build.sh exits 1" 1 "$?"
@@ -75,7 +75,7 @@ d="$work/matrix"
 example "$d" multi docker-compose.yml
 printf 'CI_MATRIX=pg kafka-sql\nCI_TIMEOUT_MINUTES=30\n' > "$d/multi/ci.env"
 assert "CI_MATRIX gives one entry per value" \
-  '[{"name":"multi","timeout":30,"build":false,"variant":"pg","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10},{"name":"multi","timeout":30,"build":false,"variant":"kafka-sql","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10}]' \
+  '[{"name":"multi","timeout":30,"build":false,"variant":"pg","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10,"suiteTimeout":25},{"name":"multi","timeout":30,"build":false,"variant":"kafka-sql","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10,"suiteTimeout":25}]' \
   "$(bash "$script" "$d" 2>/dev/null)"
 echo 'CI_MATRIX=bad;value' > "$d/multi/ci.env"
 bash "$script" "$d" > /dev/null 2>&1
@@ -85,7 +85,7 @@ assert "CI_MATRIX with an invalid value exits 1" 1 "$?"
 d="$work/managed"
 example "$d" own docker-compose.yml
 echo 'CI_SELF_MANAGED=true' > "$d/own/ci.env"
-assert "CI_SELF_MANAGED=true" '[{"name":"own","timeout":20,"build":false,"variant":"","selfManaged":true,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10}]' \
+assert "CI_SELF_MANAGED=true" '[{"name":"own","timeout":20,"build":false,"variant":"","selfManaged":true,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10,"suiteTimeout":15}]' \
   "$(bash "$script" "$d" 2>/dev/null)"
 echo 'CI_SELF_MANAGED=yes' > "$d/own/ci.env"
 bash "$script" "$d" > /dev/null 2>&1
@@ -95,7 +95,7 @@ assert "CI_SELF_MANAGED that is not true/false exits 1" 1 "$?"
 d="$work/released"
 example "$d" old docker-compose.yml
 echo 'CI_RELEASED_IMAGES=apicurio/apicurio-registry-mem:2.6.13.Final quay.io/x/apicurio-registry-kafkasql:2.6.13.Final' > "$d/old/ci.env"
-assert "CI_RELEASED_IMAGES" '[{"name":"old","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"apicurio/apicurio-registry-mem:2.6.13.Final quay.io/x/apicurio-registry-kafkasql:2.6.13.Final","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10}]' \
+assert "CI_RELEASED_IMAGES" '[{"name":"old","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"apicurio/apicurio-registry-mem:2.6.13.Final quay.io/x/apicurio-registry-kafkasql:2.6.13.Final","mutableImage":false,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10,"suiteTimeout":15}]' \
   "$(bash "$script" "$d" 2>/dev/null)"
 echo 'CI_RELEASED_IMAGES=apicurio/apicurio-registry-mem' > "$d/old/ci.env"
 bash "$script" "$d" > /dev/null 2>&1
@@ -105,7 +105,7 @@ assert "CI_RELEASED_IMAGES without a tag exits 1" 1 "$?"
 d="$work/mutable"
 example "$d" providers docker-compose.yml
 echo 'CI_NEEDS_MUTABLE_IMAGE=true' > "$d/providers/ci.env"
-assert "CI_NEEDS_MUTABLE_IMAGE=true" '[{"name":"providers","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":true,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10}]' \
+assert "CI_NEEDS_MUTABLE_IMAGE=true" '[{"name":"providers","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":true,"compose":true,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10,"suiteTimeout":15}]' \
   "$(bash "$script" "$d" 2>/dev/null)"
 echo 'CI_NEEDS_MUTABLE_IMAGE=yes' > "$d/providers/ci.env"
 bash "$script" "$d" > /dev/null 2>&1
@@ -115,7 +115,7 @@ assert "CI_NEEDS_MUTABLE_IMAGE that is not true/false exits 1" 1 "$?"
 d="$work/toolchains"
 example "$d" polyglot docker-compose.yml
 echo 'CI_TOOLCHAINS=go node python' > "$d/polyglot/ci.env"
-assert "CI_TOOLCHAINS" '[{"name":"polyglot","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"go node python","suite":"","playwrightDir":"","commandTimeout":10}]' \
+assert "CI_TOOLCHAINS" '[{"name":"polyglot","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"go node python","suite":"","playwrightDir":"","commandTimeout":10,"suiteTimeout":15}]' \
   "$(bash "$script" "$d" 2>/dev/null)"
 echo 'CI_TOOLCHAINS=go rust' > "$d/polyglot/ci.env"
 bash "$script" "$d" > /dev/null 2>&1
@@ -131,7 +131,7 @@ mkdir -p "$d/checked/tests/ui"
 printf '#!/usr/bin/env bash\n' > "$d/checked/tests/ci-suite.sh"; chmod +x "$d/checked/tests/ci-suite.sh"
 touch "$d/checked/tests/ui/package.json" "$d/checked/tests/ui/package-lock.json"
 printf 'CI_TOOLCHAINS=node\nCI_SUITE=tests/ci-suite.sh\nCI_PLAYWRIGHT_DIR=tests/ui\n' > "$d/checked/ci.env"
-assert "CI_SUITE and CI_PLAYWRIGHT_DIR reach the matrix" '[{"name":"checked","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"node","suite":"tests/ci-suite.sh","playwrightDir":"tests/ui","commandTimeout":10}]' \
+assert "CI_SUITE and CI_PLAYWRIGHT_DIR reach the matrix" '[{"name":"checked","timeout":20,"build":false,"variant":"","selfManaged":false,"releasedImages":"","mutableImage":false,"compose":true,"toolchains":"node","suite":"tests/ci-suite.sh","playwrightDir":"tests/ui","commandTimeout":10,"suiteTimeout":15}]' \
   "$(bash "$script" "$d" 2>/dev/null)"
 printf 'CI_SUITE=tests/ci-suite.sh\n' > "$d/checked/ci.env"
 assert "CI_SUITE alone is enough (no browser needed)" 'tests/ci-suite.sh' "$(bash "$script" "$d" 2>/dev/null | jq -r '.[0].suite')"
@@ -167,6 +167,17 @@ printf 'CI_SUITE=tests/ci-suite.sh\nCI_COMMAND_TIMEOUT_MINUTES=10\nCI_TIMEOUT_MI
 msg=$(bash "$script" "$d" 2>&1 > /dev/null || true)
 assert "an explicitly set bound of 10 is not called the default" 0 "$(grep -c 'the default' <<< "$msg")"
 assert "an explicitly set bound of 10 still exits 1" 1 "$(bash "$script" "$d" > /dev/null 2>&1; echo $?)"
+echo 'REGISTRY_IMAGE=evil' > "$d/checked/ci.env"
+bash "$script" "$d" > /dev/null 2>&1
+assert "a ci.env key the workflow sets itself exits 1" 1 "$?"
+msg=$(bash "$script" "$d" 2>&1 > /dev/null || true)
+assert "that error names the key and the CI environment" 1 "$(grep -c 'which the CI environment itself sets' <<< "$msg")"
+printf 'CI_SUITE=tests/ci-suite.sh\nCI_TIMEOUT_MINUTES=3\n' > "$d/checked/ci.env"
+bash "$script" "$d" > /dev/null 2>&1
+assert "a suite budget at or below the 5-minute reserve exits 1" 1 "$?"
+echo 'COMPOSE_PROFILES=custom' > "$d/checked/ci.env"
+bash "$script" "$d" > /dev/null 2>&1
+assert "a ci.env COMPOSE_PROFILES (the shard runner exports it) exits 1" 1 "$?"
 printf 'CI_SUITE=tests/missing.sh\n' > "$d/checked/ci.env"
 bash "$script" "$d" > /dev/null 2>&1
 assert "CI_SUITE that is not an executable file exits 1" 1 "$?"
@@ -235,7 +246,7 @@ mkdir -p "$d/kind" "$d/plain"
 printf '#!/bin/sh\n' > "$d/kind/demo.sh"; chmod +x "$d/kind/demo.sh"
 printf '#!/bin/sh\n' > "$d/plain/demo.sh"; chmod +x "$d/plain/demo.sh"
 echo 'CI_SELF_MANAGED=true' > "$d/kind/ci.env"
-assert "no Compose file: run only when CI_SELF_MANAGED" '[{"name":"kind","timeout":20,"build":false,"variant":"","selfManaged":true,"releasedImages":"","mutableImage":false,"compose":false,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10}]' \
+assert "no Compose file: run only when CI_SELF_MANAGED" '[{"name":"kind","timeout":20,"build":false,"variant":"","selfManaged":true,"releasedImages":"","mutableImage":false,"compose":false,"toolchains":"","suite":"","playwrightDir":"","commandTimeout":10,"suiteTimeout":15}]' \
   "$(bash "$script" "$d" 2>/dev/null)"
 
 # --- errors fail the discovery instead of silently dropping an example

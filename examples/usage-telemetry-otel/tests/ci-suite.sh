@@ -5,6 +5,9 @@
 #   REGISTRY_IMAGE=<image built from this checkout> ./tests/ci-suite.sh
 #
 # Phases, in this order (a phase that needs another one is recorded as skipped when that one failed, which fails the suite):
+# --collect-only runs none of it: with a stack already up it collects only what the collector
+# accepts, for the workflow's failure path when the job ended before the suite could run
+# (details beside the phase list, above).
 #   unit, dashboard-unit, dashboard-promql, suite-selftest   no stack (the PromQL phase needs the container runtime)
 #   browser-setup                                            ./test-ui.sh --setup-only (locked npm packages, Chromium)
 #   ui-tooling, ui-selftest, ui-runner, ui-clone, ui-real-tooling   the browser tooling's own checks, on this operating system (ui-tooling
@@ -34,6 +37,17 @@ cd "$EXAMPLE_DIR" || exit 2
 # shellcheck source=lib.sh
 . ./lib.sh
 
+# --collect-only: no phases, no table; only what the collector accepts from the stack that is up
+# (secret-checked container log tails and a summary with the collector's own row). The workflow runs
+# it when the job failed before the suite could start, so its status never changes a step's verdict.
+COLLECT_ONLY=false
+for arg in "$@"; do
+  case $arg in
+    --collect-only) COLLECT_ONLY=true ;;
+    *) die "unknown option: $arg (the suite takes only --collect-only)" ;;
+  esac
+done
+
 START_EPOCH=$(date +%s)
 SCN_PROJECT=ci-scn-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
 SCN_GRAFANA_PORT=43000
@@ -41,6 +55,7 @@ SCN_FILE=""
 SCN_LOCAL=""
 SCN_PENDING=false
 FINISHED=false
+HOOK_RAN=false
 SUMMARY=""
 LOG_DIR=""
 COMPONENT_DIR=""
@@ -211,14 +226,22 @@ drop_incomplete_publish() {
 # complete publish/ or none.
 finish_hook() {
   local PROBE_TIMEOUT=$CLEANUP_SECONDS
-  $FINISHED && return 0
-  FINISHED=true
-  drop_incomplete_publish
-  if [ ! -f "${PUBLISH:-/nonexistent}/MANIFEST.json" ]; then
-    record_row suite interrupted 0
-    if $SCN_PENDING; then [ -n "$SCN_LOCAL" ] || locate_scenario_stack || true; fi
-    collect_artifacts "$CLEANUP_SECONDS" > /dev/null 2>&1 || true
+  # One pass per process, whatever re-fires the exit trap: a signal during this hook's own work
+  # ends it at once, and a second pass could turn an aborted collection into a finished one.
+  $HOOK_RAN && return 0
+  HOOK_RAN=true
+  # The interrupted record and the re-collection belong to a run that never reached the end of
+  # main (a signal or a cancellation): main sets FINISHED on both of its normal returns, success
+  # or failure, so a completed collection is never labelled interrupted. The kept-stack removal
+  # below runs on every exit path.
+  if ! $FINISHED; then
     drop_incomplete_publish
+    if [ ! -f "${PUBLISH:-/nonexistent}/MANIFEST.json" ]; then
+      record_row suite interrupted 0
+      if $SCN_PENDING; then [ -n "$SCN_LOCAL" ] || locate_scenario_stack || true; fi
+      collect_artifacts "$CLEANUP_SECONDS" > /dev/null 2>&1 || true
+      drop_incomplete_publish
+    fi
   fi
   if $SCN_PENDING; then
     if [ -n "$SCN_LOCAL" ]; then
@@ -235,7 +258,8 @@ finish_hook() {
 main() {
   local artifact_dir=${CI_ARTIFACT_DIR:-} rc=0 failed problems
   [ -n "${REGISTRY_IMAGE:-}" ] || die "REGISTRY_IMAGE must name the image built from this checkout: the suite never runs a published image"
-  need_commands curl jq od python3 node npm sed awk
+  # A missing prerequisite exits 2, as the header documents, distinct from a phase failure
+  need_commands 2 curl jq od python3 node npm sed awk
   if [ -z "$artifact_dir" ]; then
     artifact_dir=$(mktemp -d "${TMPDIR:-/tmp}/usage-telemetry-otel-ci.XXXXXX")
   elif [ "${artifact_dir#/}" = "$artifact_dir" ]; then
@@ -256,6 +280,16 @@ main() {
   trap finish_hook EXIT
   # The image name is not printed: a registry address can carry credentials, and the job console is not covered by the allowlist
   printf 'example CI suite: artifacts below %s\n' "$artifact_dir"
+
+  if $COLLECT_ONLY; then
+    # No phases, no table (see the header): the collection itself is bounded and judged like any
+    # other, and this path returns 0 because the job has already failed for its real reason.
+    save_container_logs "$PROJECT"
+    collect_artifacts "$COLLECT_SECONDS" || true
+    drop_incomplete_publish
+    printf 'collect-only: what the collector accepted is below %s\n' "$PUBLISH"
+    return 0
+  fi
 
   # Every deadline is derived from the hosted run 45723068489 (tests/phase-baseline.tsv holds its
   # per-phase seconds, and ci-suite-test.sh fails any deadline below twice that): at least 2.5x the
@@ -312,9 +346,11 @@ main() {
   problems=$(table_problems)
   if [ -z "$problems" ]; then
     printf 'All phases passed.\n'
+    FINISHED=true
     return 0
   fi
   printf 'The suite FAILED: %s\n' "$problems"
+  FINISHED=true
   return 1
 }
 

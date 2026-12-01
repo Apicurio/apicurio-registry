@@ -1,6 +1,7 @@
 package io.apicurio.registry.storage.impl.gitops;
 
 import io.apicurio.registry.rest.v3.beans.GitOpsError;
+import io.apicurio.registry.rest.v3.beans.GitOpsWarning;
 import io.apicurio.registry.util.JsonObjectMapper;
 import io.quarkus.scheduler.Scheduled;
 import io.apicurio.registry.rest.v3.beans.GitOpsValidateRequest;
@@ -400,12 +401,21 @@ public class GitOpsValidationTaskManager {
                     if (tasks.get(taskState.getTaskId()) != taskState) {
                         return;
                     }
+                    var warnings = processingResult.getWarnings().stream()
+                            .map(w -> {
+                                var warning = new GitOpsWarning();
+                                warning.setDetail(w.detail());
+                                warning.setSource(w.source());
+                                warning.setCount(w.count());
+                                warning.setExamplePath(w.examplePath());
+                                return warning;
+                            }).toList();
                     if (processingResult.isSuccessful()) {
                         completeTask(taskState, "success",
                                 processingResult.getGroupCount(),
                                 processingResult.getArtifactCount(),
                                 processingResult.getVersionCount(),
-                                List.of());
+                                List.of(), warnings);
                     } else {
                         var errors = processingResult.getErrors().stream()
                                 .map(e -> {
@@ -419,7 +429,7 @@ public class GitOpsValidationTaskManager {
                                 processingResult.getGroupCount(),
                                 processingResult.getArtifactCount(),
                                 processingResult.getVersionCount(),
-                                errors);
+                                errors, warnings);
                     }
                 }
             } finally {
@@ -440,13 +450,14 @@ public class GitOpsValidationTaskManager {
     }
 
     private void completeTask(ValidationTaskState taskState, String result, int groupCount,
-            int artifactCount, int versionCount, List<GitOpsError> errors) {
+            int artifactCount, int versionCount, List<GitOpsError> errors, List<GitOpsWarning> warnings) {
         taskState.setState(ValidationTaskStatus.COMPLETED);
         taskState.setResult(result);
         taskState.setGroupCount(groupCount);
         taskState.setArtifactCount(artifactCount);
         taskState.setVersionCount(versionCount);
         taskState.setErrors(errors);
+        taskState.setWarnings(warnings);
         taskState.setCompletedAt(Instant.now());
     }
 
@@ -756,6 +767,7 @@ public class GitOpsValidationTaskManager {
             dto.setArtifactCount(ts.getArtifactCount());
             dto.setVersionCount(ts.getVersionCount());
             dto.setErrors(ts.getErrors() != null ? ts.getErrors() : List.of());
+            dto.setWarnings(ts.getWarnings() != null ? ts.getWarnings() : List.of());
             return dto;
         }
     }

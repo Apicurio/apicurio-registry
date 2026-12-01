@@ -15,6 +15,7 @@ import java.util.function.Supplier;
 
 import static io.restassured.RestAssured.given;
 import static org.awaitility.Awaitility.await;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
@@ -68,6 +69,30 @@ public class GitOpsMultiRepoTest {
                 .body("syncState", equalTo("IDLE"))
                 .body("sources.repo-a", notNullValue())
                 .body("sources.repo-b", notNullValue());
+    }
+
+    @Test
+    void deprecatedFormatWarningsPerRepo() {
+        var repoA = GitMultiRepoTestManager.getRepoA();
+        var repoB = GitMultiRepoTestManager.getRepoB();
+
+        // Repo A has four v0 files, repo B one v0 file next to a v1 file. Neither defines widget or
+        // gadget, so the tests that wait for those artifacts can't pass on this data.
+        repoA.load("git/format-v0");
+        repoB.load("git/multi-repo-b-v0");
+
+        await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> {
+            given()
+                    .when()
+                    .get("/apis/registry/v3/admin/gitops/status")
+                    .then()
+                    .statusCode(200)
+                    .body("syncState", equalTo("IDLE"))
+                    .body("warnings.source", contains("repo-a", "repo-b"))
+                    .body("warnings.count", contains(4, 1))
+                    .body("warnings.examplePath",
+                            contains("artifact-person.registry.yaml", "artifact-gizmo.registry.yaml"));
+        });
     }
 
     @Test

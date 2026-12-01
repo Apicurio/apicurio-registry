@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+IS_PUSH_LINE = r"^ {10}IS_PUSH=.*$"
 WORKFLOWS = ROOT / ".github" / "workflows"
 EXAMPLE = ROOT / "examples" / "usage-telemetry-otel"
 DASHBOARD = "distro/metrics/usage/grafana/schema-usage.json"
@@ -265,7 +266,7 @@ class ExampleSuiteWiringTest(unittest.TestCase):
             self.assertIn("`%s`" % key, template)
         self.assertIn("example-suites", template, "the template says when a suite job runs and where the selection lives")
         self.assertIn("down -v --remove-orphans", template, "the template's teardown matches the workflow's")
-        self.assertIn("CI_COMMAND_TIMEOUT_MINUTES", template, "the template says what bounds each command of a suite job")
+        self.assertIn("bounded by\n   the example's `CI_COMMAND_TIMEOUT_MINUTES` (default 10), not by the job's `CI_TIMEOUT_MINUTES`", template, "the template says each suite-job command is bounded by the command key, not the job budget")
         self.assertIn("convention, not an isolation boundary", template, "the privileged-install rule is stated as a tested convention")
         guide = (EXAMPLE / "GUIDE.md").read_text() + (EXAMPLE / "README.md").read_text()
         self.assertIn("example-ci-usage-telemetry-otel", guide, "the artifact name is documented")
@@ -306,29 +307,40 @@ class ExampleSuiteWiringTest(unittest.TestCase):
         return filters
 
     def group_matches(self, pattern, path):
-        """The only two forms the groups use, each guarded by the form assertion: a literal path or a dir/** prefix."""
+        """The matcher for the groups' two forms: a literal path or a dir/** prefix. The form assertion in the caller rejects any other spelling, so an unknown form fails loudly instead of matching wrongly."""
         if pattern.endswith("/**"):
             return path.startswith(pattern[:-3] + "/")
         return path == pattern
 
-    def decide_parts(self, source):
-        """The decide() body and the two real invocation lines, extracted from verify-decide.yaml."""
+    def decide_parts(self, source, path):
+        """The decide() body, the Phase 2 flag assignments with their paths-filter expressions
+        substituted by the flags `path` sets, the real IS_PUSH line and the real invocation lines
+        of verify-decide.yaml."""
         body = re.search(r"\n {10}decide\(\) \{\n(.*?)\n {10}\}\n", source, re.S).group(1)
-        calls = "\n".join(re.findall(r"^ {10}decide (?:run-examples|run-example-suites) .*$", source, re.M))
-        return body, calls
+        assignments = re.findall(r"^ {10}([A-Z_]+)='\$\{\{ steps\.filter\.outputs\.([a-z-]+) \}\}'$", source, re.M)
+        for output, patterns in self.filters.items():
+            bad = [pattern for pattern in patterns if "*" in pattern.rstrip("*")]
+            assert not bad, "unsupported filter form, the matcher would silently never match: %s" % bad
+        lines = []
+        for name, output in assignments:
+            value = "true" if any(self.group_matches(pattern, path) for pattern in self.filters[output]) else "false"
+            lines.append("%s=%s" % (name, value))
+        lines.append(re.search(IS_PUSH_LINE, source, re.M).group(0))
+        script = "decide() {\n%s\n}\n" % body
+        script += "\n".join(lines) + "\n"
+        script += "\n".join(re.findall(r"^ {10}decide (?:run-examples|run-example-suites) .*$", source, re.M)) + "\n"
+        return script
 
-    def decided(self, body, calls, filters, path, scope="true", push="false", draft="false"):
-        """Runs the extracted decide() of verify-decide.yaml with the flags `path` sets, and returns its outputs."""
-        flags = {name: "true" if any(self.group_matches(pattern, path) for pattern in patterns) else "false" for name, patterns in filters.items()}
-        variables = {name.upper().replace("-", "_"): value for name, value in flags.items()}
-        variables["run_tests"] = "false" if draft == "true" else scope
-        variables["IS_PUSH"] = push
-        script = "decide() {\n%s\n}\n" % body + "".join("%s=%s\n" % item for item in variables.items()) + calls + "\n"
+    def run_script(self, script):
         with tempfile.TemporaryDirectory() as work:
             output = Path(work) / "out"
             run = subprocess.run(["bash", "-c", script], env=dict(os.environ, GITHUB_OUTPUT=str(output)), capture_output=True, text=True, timeout=30)
             self.assertEqual(0, run.returncode, run.stderr)
             return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+    def decided(self, script, scope="true", event="pull_request"):
+        """Runs the script with the event and lifecycle scope inputs set around it."""
+        return self.run_script("EVENT=%s\nrun_tests=%s\n" % (event, scope) + script)
 
     def test_decide_selects_the_examples_and_the_suites(self):
         self.assertTrue((ROOT / DASHBOARD).is_file(), "the canonical dashboard is where the example mounts it from")
@@ -336,6 +348,11 @@ class ExampleSuiteWiringTest(unittest.TestCase):
         filters = self.filters_of(decide)
 
         self.assertIn("distro/**", filters["java"], "a distro change is a Java-side change, so the image is built and the examples can run")
+        assignments = re.findall(r"^ {10}([A-Z_]+)='\$\{\{ steps\.filter\.outputs\.([a-z-]+) \}\}'$", decide, re.M)
+        self.assertIn("EXAMPLE_SUITES", [name for name, _ in assignments], "the suites flag reads a filter output")
+        self.assertIn("EXAMPLES", [name for name, _ in assignments], "the examples flag reads a filter output")
+        for name, output in assignments:
+            self.assertIn(output, filters, "the assignment reads an existing filter group: %s" % output)
         group = filters["example-suites"]
         self.assertEqual([], [p for p in group if "*" in p.rstrip("*")], "the group holds only literal paths and dir/** prefixes")
         for pattern in group:
@@ -346,7 +363,7 @@ class ExampleSuiteWiringTest(unittest.TestCase):
         # filter list: every app file that references the counter selects the suite jobs.
         counter_files = []
         for path in (ROOT / "app/src/main/java").rglob("*.java"):
-            if re.search(r"recordSchemaFetch|SCHEMA_FETCHES_METRIC_NAME|USAGE_SCHEMA_FETCHES\b", path.read_text()):
+            if re.search(r"recordSchemaFetch|SCHEMA_FETCHES_METRIC_NAME|USAGE_SCHEMA_FETCHES\b|schema\.fetches", path.read_text()):
                 counter_files.append(str(path.relative_to(ROOT)))
         self.assertTrue(counter_files, "the counter has producers in app/src/main/java")
         for rel in counter_files:
@@ -359,24 +376,34 @@ class ExampleSuiteWiringTest(unittest.TestCase):
             if item["suite"]:
                 self.assertTrue(any(self.group_matches(pattern, "examples/%s/**" % item["name"]) for pattern in group), "examples/%s/** is in the example-suites filter" % item["name"])
 
-        # The executed decision, not a copy of the command lines: the flags a path sets go through
-        # the real decide() with the real scope, push and draft inputs.
-        body, calls = self.decide_parts(decide)
+        # The executed decision: the real decide(), assignments, IS_PUSH line and invocation lines
+        # run with the flags each path sets, under the real lifecycle scope and push inputs.
+        self.filters = filters
         cases = [
-            (DASHBOARD, "false", "true", {"run-examples": "true", "run-example-suites": "true"}, "the dashboard alone builds the image and runs the suites"),
-            ("app/src/main/java/io/apicurio/registry/rest/ApiDtoUtils.java", "false", "true", {"run-examples": "true", "run-example-suites": "false"}, "a plain Java change runs the examples but not the suites"),
-            ("app/src/main/java/io/apicurio/registry/rest/ApiDtoUtils.java", "true", "true", {"run-examples": "true", "run-example-suites": "true"}, "a push always runs the suites"),
-            ("app/src/main/java/io/apicurio/registry/rest/UsageTelemetryFilter.java", "false", "true", {"run-examples": "true", "run-example-suites": "true"}, "a change to the counter's producer runs the suites"),
-            (DASHBOARD, "false", "false", {"run-examples": "false", "run-example-suites": "false"}, "outside the lifecycle scope nothing runs"),
+            (DASHBOARD, {"scope": "true"}, {"run-examples": "true", "run-example-suites": "true"}, "the dashboard alone builds the image and runs the suites"),
+            ("app/src/main/java/io/apicurio/registry/rest/ApiDtoUtils.java", {"scope": "true"}, {"run-examples": "true", "run-example-suites": "false"}, "a plain Java change runs the examples but not the suites"),
+            ("app/src/main/java/io/apicurio/registry/rest/ApiDtoUtils.java", {"scope": "true", "event": "push"}, {"run-examples": "true", "run-example-suites": "true"}, "a push always runs the suites"),
+            ("app/src/main/java/io/apicurio/registry/rest/UsageTelemetryFilter.java", {"scope": "true"}, {"run-examples": "true", "run-example-suites": "true"}, "a change to the counter's producer runs the suites"),
+            (".github/workflows/verify-cli.yaml", {"scope": "true"}, {"run-examples": "true", "run-example-suites": "false"}, "an unrelated workflow change runs the examples but not the suites"),
+            (DASHBOARD, {"scope": "false"}, {"run-examples": "false", "run-example-suites": "false"}, "outside the lifecycle scope nothing runs"),
         ]
-        for path, push, scope, expected, why in cases:
-            actual = self.decided(body, calls, filters, path, scope=scope, push=push)
+        for path, inputs, expected, why in cases:
+            one = self.decide_parts(decide, path)
+            actual = self.decided(one, **inputs)
             self.assertEqual(expected, {key: actual[key] for key in expected}, why)
-        draft = self.decided(body, calls, filters, DASHBOARD, draft="true")
-        self.assertEqual("false", draft["run-examples"], "a draft runs nothing")
-        self.assertEqual("false", draft["run-example-suites"], "a draft runs nothing")
 
-        # The wiring around the decision: the output exists, drafts skip it with the rest, and
+        # The real IS_PUSH line: true for a push event, false for a pull request.
+        is_push = re.search(IS_PUSH_LINE, decide, re.M).group(0)
+        self.assertEqual("true", self.run_script("EVENT=push\n%s\necho \"IS_PUSH=$IS_PUSH\" >> \"$GITHUB_OUTPUT\"" % is_push)["IS_PUSH"], "a push event sets IS_PUSH")
+        self.assertEqual("false", self.run_script("EVENT=pull_request\n%s\necho \"IS_PUSH=$IS_PUSH\" >> \"$GITHUB_OUTPUT\"" % is_push)["IS_PUSH"], "a pull request does not")
+
+        # The real draft branch: every output it writes is false.
+        block = re.search(r"^ {12}if \[ \"\$IS_DRAFT\" = \"true\" \]; then\n.*?\n {12}fi$", decide, re.M | re.S).group(0)
+        draft = self.run_script('IS_DRAFT="true"\n%s\n' % block)
+        for output in ("run-examples", "run-example-suites"):
+            self.assertEqual("false", draft[output], "a draft runs nothing")
+
+        # The wiring around the decision: the output exists, the draft branch lists it, and
         # verify.yaml hands it to the gated input of the Examples workflow.
         self.assertIn("run-example-suites", re.search(r"for out in ([^\n]*); do", decide).group(1), "a draft turns the suite jobs off with the rest")
         self.assertIn("run-example-suites:\n        value: ${{ jobs.decide.outputs.run-example-suites }}", decide, "the Decide output is exposed")

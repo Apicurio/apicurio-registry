@@ -783,7 +783,12 @@ check "  with a second signal during that collection the hook ended at once: pub
 
 part "production deadlines against the measured baseline (tests/phase-baseline.tsv, hosted run 45723068489)"
 sed -E '/^[[:space:]]*(#|$)/d' "$EXAMPLE/tests/phase-baseline.tsv" > "$TMP/baseline.tsv"
-grep -oE "run_phase [a-z0-9_-]+ [0-9]+" "$EXAMPLE/tests/ci-suite.sh" > "$TMP/phases.txt"
+grep -E "^[[:space:]]*run_phase " "$EXAMPLE/tests/ci-suite.sh" > "$TMP/phases-raw.txt"
+grep -oE "run_phase [a-z0-9_-]+ [0-9]+" "$TMP/phases-raw.txt" > "$TMP/phases.txt"
+duplicated=$(awk '{print $2}' "$TMP/phases-raw.txt" | sort | uniq -d | tr '\n' ' ')
+check "no run_phase name appears twice in ci-suite.sh" "" "$duplicated"
+nonnumeric=$(awk '{print $2, $3}' "$TMP/phases-raw.txt" | grep -vE "^[a-z0-9_-]+ [0-9]+$" | tr '\n' '|')
+check "every run_phase carries a numeric deadline" "" "$nonnumeric"
 fail_deadlines=0
 while IFS= read -r row; do
   name=${row%%[[:space:]]*}
@@ -801,6 +806,22 @@ check "every baseline phase keeps a deadline of at least twice its measured dura
 sed -E 's/[[:space:]][0-9]+$//' "$TMP/baseline.tsv" | sort > "$TMP/baseline-names.txt"
 awk '{print $2}' "$TMP/phases.txt" | sort > "$TMP/phase-names.txt"
 check "every run_phase of ci-suite.sh has a baseline row (none unmeasured)" "" "$(comm -13 "$TMP/baseline-names.txt" "$TMP/phase-names.txt" | tr '\n' ' ')"
+fail_inner=0
+while read -r _ name deadline kw inner rest; do
+  [ "$kw" = "env" ] || continue
+  case $inner in
+    UI_TEST_TIMEOUT=*) required=120 ;;
+    UI_INSTALL_TIMEOUT=*) required=30 ;;
+    *) continue ;;
+  esac
+  value=${inner#*=}
+  if [ "$deadline" -lt $((value + required)) ]; then
+    printf '  FAIL  %s: its inner timeout of %ss keeps less than %ss of margin below its outer deadline of %ss\n' "$name" "$value" "$required" "$deadline"
+    fail_inner=$((fail_inner + 1))
+  fi
+done < "$TMP/phases-raw.txt"
+check "every explicit inner timeout keeps its kind's margin (120s for UI_TEST, 30s for UI_INSTALL) below its outer deadline" "0" "$fail_inner"
+
 
 printf '\n%s passed, %s failed\n' "$passed" "$failures"
 if [ "$failures" -gt 0 ]; then

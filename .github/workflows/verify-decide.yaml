@@ -165,12 +165,16 @@ jobs:
               # one place that knows which paths select a suite, and every discovered CI_SUITE
               # example must carry its examples/<name>/** entry here (the wiring test asserts it).
               # App paths are the usage counter's call graph: everything that references
-              # recordSchemaFetch or the metric name; the wiring test re-derives that part from the
-              # source, so it cannot drift. UsageTelemetryConfig is on that path too: the filter
-              # reads its enabled flag before the metrics gate, even with the SQL-side usage off
-              # (UsageTelemetryBuffer, which only the SQL path touches, is not).
-              # OTelMetricsProvider and MetricsConstants are shared metric hubs: an unrelated
-              # metric edit runs the suite jobs, an accepted trade-off.
+              # recordSchemaFetch or the metric name; the wiring test re-derives those direct
+              # references from the source (a config key or constant rename can still move the
+              # counter without a textual match). UsageTelemetryConfig is on the counter's path
+              # because UsageTelemetryFilter reads both flags together on every request (its
+              # filter() reads config.isEnabled() before the metrics gate), even with the
+              # SQL-side usage off (UsageTelemetryBuffer, which only the SQL path touches, is
+              # not). verify.yaml is in the group on purpose: an edit to the workflow that wires
+              # the suites runs the suite jobs, the same accepted trade-off as the shared metric
+              # hubs OTelMetricsProvider and MetricsConstants, where an unrelated metric edit
+              # runs them too.
               - 'examples/usage-telemetry-otel/**'
               - 'distro/metrics/usage/**'
               - 'app/src/main/java/io/apicurio/registry/rest/UsageTelemetryFilter.java'

@@ -86,7 +86,8 @@ for demo in "$dir"/*/demo.sh; do
   mutable=false
   toolchains=""
   suite=""
-  command_timeout=10
+  command_timeout=""
+  command_timeout_set=""
   playwright_dir=""
   if [ -f "$example/ci.env" ]; then
     value() { sed -n "s/^$1=//p" "$example/ci.env" | tail -1; }
@@ -99,7 +100,8 @@ for demo in "$dir"/*/demo.sh; do
     mutable=$(value CI_NEEDS_MUTABLE_IMAGE); mutable=${mutable:-false}
     toolchains=$(value CI_TOOLCHAINS)
     suite=$(value CI_SUITE)
-    command_timeout=$(value CI_COMMAND_TIMEOUT_MINUTES); command_timeout=${command_timeout:-10}
+    command_timeout=$(value CI_COMMAND_TIMEOUT_MINUTES)
+    command_timeout_set=${command_timeout:+set}
     playwright_dir=$(value CI_PLAYWRIGHT_DIR)
     # A line that is neither a comment, a CI_ setting nor KEY=value would silently vanish from the
     # environment of one consumer of ci.env and break the other; fail the discovery instead
@@ -172,14 +174,23 @@ for demo in "$dir"/*/demo.sh; do
     echo "::error::$name: CI_TIMEOUT_MINUTES must be a positive number of minutes, got '$timeout'" >&2
     exit 1
   fi
+  # Only a suite job has a per-command bound: a sharded example bounds each command at its whole
+  # CI_TIMEOUT_MINUTES, so setting the key there is a mistake, not a no-op
+  if [ -n "$command_timeout" ] && [ -z "$suite" ]; then
+    echo "::error::$name: CI_COMMAND_TIMEOUT_MINUTES is only used by CI_SUITE; set CI_SUITE too" >&2
+    exit 1
+  fi
+  command_timeout=${command_timeout:-10}
   if ! [[ "$command_timeout" =~ ^[1-9][0-9]*$ ]]; then
     echo "::error::$name: CI_COMMAND_TIMEOUT_MINUTES must be a positive number of minutes, got '$command_timeout'" >&2
     exit 1
   fi
   # Only the suite job shares one budget between its commands and everything else, so only there
-  # must the command bound stay below it; a sharded example bounds each command at the whole budget
+  # must the command bound stay below it. When the example never set the key, say so: the default
+  # is the problem, not a value the contributor chose
   if [ -n "$suite" ] && [ "$command_timeout" -ge "$timeout" ]; then
-    echo "::error::$name: CI_COMMAND_TIMEOUT_MINUTES must stay below CI_TIMEOUT_MINUTES ($command_timeout vs $timeout)" >&2
+    origin=""; [ -z "$command_timeout_set" ] && origin=" (the default; set CI_COMMAND_TIMEOUT_MINUTES explicitly)"
+    echo "::error::$name: CI_COMMAND_TIMEOUT_MINUTES must stay below CI_TIMEOUT_MINUTES ($command_timeout vs $timeout)$origin" >&2
     exit 1
   fi
   if [ "$enabled" = false ]; then

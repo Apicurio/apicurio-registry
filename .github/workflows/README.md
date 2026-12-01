@@ -72,7 +72,7 @@ disagree with one that started after — Decide re-evaluates live, every time.
 | `sdk` | `java-sdk/`, `go-sdk/`, `python-sdk/`, `typescript-sdk/` | build, sdk |
 | `cli` | `cli/`, `java-sdk/`, `verify-cli.yaml` | build, cli-verify |
 | `examples` | `examples/`, `.github/scripts/discover-examples.sh` | build, examples |
-| `example-suites` | `examples/usage-telemetry-otel/`, `distro/metrics/usage/`, the usage counter's code (`UsageTelemetryFilter`, the `metrics/` classes it and the provider use), the example runner scripts, and the three workflows that wire the suites | examples (only its suite jobs) |
+| `example-suites` | `examples/usage-telemetry-otel/`, `distro/metrics/usage/`, the usage counter's code (`UsageTelemetryFilter`, `storage/UsageTelemetryConfig`, the `metrics/` classes it and the provider use), the example runner scripts, and the three workflows that wire the suites | examples (only its suite jobs) |
 | `ci` | `.github/workflows/**` | all test phases except cli-verify |
 | `docs` | `docs/`, `docs-playbook/` | docs (Docs Check) |
 

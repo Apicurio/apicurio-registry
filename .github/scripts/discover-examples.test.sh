@@ -149,12 +149,24 @@ bash "$script" "$d" > /dev/null 2>&1
 assert "a ci.env line that is not KEY=value, a comment or a CI_ setting exits 1" 1 "$?"
 printf 'CI_SUITE=tests/ci-suite.sh\nCI_COMMAND_TIMEOUT_MINUTES=25\nCI_TIMEOUT_MINUTES=45\n' > "$d/checked/ci.env"
 assert "CI_COMMAND_TIMEOUT_MINUTES reaches the matrix" '25' "$(bash "$script" "$d" 2>/dev/null | jq -r '.[0].commandTimeout')"
-echo 'CI_COMMAND_TIMEOUT_MINUTES=soon' > "$d/checked/ci.env"
+printf 'CI_SUITE=tests/ci-suite.sh\nCI_COMMAND_TIMEOUT_MINUTES=soon\n' > "$d/checked/ci.env"
 bash "$script" "$d" > /dev/null 2>&1
 assert "a CI_COMMAND_TIMEOUT_MINUTES that is not a number exits 1" 1 "$?"
 printf 'CI_SUITE=tests/ci-suite.sh\nCI_COMMAND_TIMEOUT_MINUTES=25\nCI_TIMEOUT_MINUTES=20\n' > "$d/checked/ci.env"
 bash "$script" "$d" > /dev/null 2>&1
 assert "a CI_COMMAND_TIMEOUT_MINUTES at or above CI_TIMEOUT_MINUTES exits 1" 1 "$?"
+echo 'CI_COMMAND_TIMEOUT_MINUTES=25' > "$d/checked/ci.env"
+bash "$script" "$d" > /dev/null 2>&1
+assert "a CI_COMMAND_TIMEOUT_MINUTES without CI_SUITE exits 1" 1 "$?"
+printf 'CI_SUITE=tests/ci-suite.sh\nCI_TIMEOUT_MINUTES=10\n' > "$d/checked/ci.env"
+bash "$script" "$d" > /dev/null 2>&1
+assert "a suite example at the default command bound exits 1" 1 "$?"
+msg=$(bash "$script" "$d" 2>&1 > /dev/null || true)
+assert "the default-bound error says the value is the default" 1 "$(grep -c 'the default; set CI_COMMAND_TIMEOUT_MINUTES' <<< "$msg")"
+printf 'CI_SUITE=tests/ci-suite.sh\nCI_COMMAND_TIMEOUT_MINUTES=10\nCI_TIMEOUT_MINUTES=10\n' > "$d/checked/ci.env"
+msg=$(bash "$script" "$d" 2>&1 > /dev/null || true)
+assert "an explicitly set bound of 10 is not called the default" 0 "$(grep -c 'the default' <<< "$msg")"
+assert "an explicitly set bound of 10 still exits 1" 1 "$(bash "$script" "$d" > /dev/null 2>&1; echo $?)"
 printf 'CI_SUITE=tests/missing.sh\n' > "$d/checked/ci.env"
 bash "$script" "$d" > /dev/null 2>&1
 assert "CI_SUITE that is not an executable file exits 1" 1 "$?"

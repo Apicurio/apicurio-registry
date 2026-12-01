@@ -61,7 +61,8 @@ or the UI, and on every push (to `main` or a release branch):
    the images built for the pull request. The example fails first if the stack would run any other
    Apicurio Registry image. Other images (Keycloak, Kafka, ...) are pulled, with retries.
 2. `./demo.sh`, then `./demo.sh` again. Both must exit 0. On a suite job each run is bounded by
-   the example's `CI_TIMEOUT_MINUTES`, like every command of a shard.
+   the example's `CI_COMMAND_TIMEOUT_MINUTES` (default 10), not by the job's `CI_TIMEOUT_MINUTES`
+   budget; a shard bounds each command at its own `CI_TIMEOUT_MINUTES`.
 3. Optional, with `CI_SUITE`: the example's own suite, once, after both runs and with the stack still up (see below).
    An example with `CI_SUITE` runs in its own job rather than in a shard. On a pull request that
    job runs only when the change touches the paths the `example-suites` filter in

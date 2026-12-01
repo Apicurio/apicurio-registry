@@ -115,6 +115,11 @@ jobs:
 
       # Orchestrator scripts run with repo write permissions under
       # pull_request_target — their logic must be tested before merge.
+      # Runs on every PR, not only ones touching a Dockerfile: console-plugin uses floating
+      # tags, so its JDK can change without a diff. Pulls three images (~1 min).
+      - name: Check base image JDKs are fixed for CVE-2026-114938
+        run: python3 .github/scripts/check_base_image_jdk.py --engine docker
+
       - name: Test PR lifecycle scripts
         run: node --test .github/scripts/pr-lifecycle.test.js
 

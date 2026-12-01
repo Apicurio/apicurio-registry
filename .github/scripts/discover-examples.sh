@@ -2,7 +2,7 @@
 # Lists the examples that verify-examples.yaml runs, as a JSON matrix on stdout:
 #   [{"name": "per-resource-authorization", "timeout": 20, "build": false, "variant": "",
 #     "selfManaged": false, "releasedImages": "", "mutableImage": false, "compose": true,
-#     "toolchains": "", "suite": "", "playwrightDir": "", "commandTimeout": 10, "suiteTimeout": 15}, ...]
+#     "toolchains": "", "suite": "", "playwrightDir": "", "commandTimeout": 10, "suiteTimeout": 20, "jobTimeout": 40}, ...]
 #
 # An example without a Compose file is run only when it is CI_SELF_MANAGED: demo.sh then brings its
 # own platform (for example a kind cluster), and the Compose steps are skipped.
@@ -31,13 +31,15 @@
 #                          request the job runs only when Decide selects it (run-example-suites);
 #                          a push to main or a release branch always runs it. Not combinable with CI_MATRIX (the
 #                          suite would run once per variant)
-#   suiteTimeout                  derived, not a setting: the suite step's own budget (the job's
-#                          CI_TIMEOUT_MINUTES minus 5 minutes, which the upload and the teardown
-#                          keep); emitted on every entry, used by the suite step of the examples
-#                          with a CI_SUITE
+#   suiteTimeout                  derived, not a setting: the suite step's own budget, which is
+#                          CI_TIMEOUT_MINUTES itself; emitted on every entry, used by the suite
+#                          step of the examples with a CI_SUITE
+#   jobTimeout                    derived, not a setting: the suite job's budget, CI_TIMEOUT_MINUTES
+#                          plus SUITE_JOB_OVERHEAD_MINUTES (below) for everything around the suite
 #   CI_COMMAND_TIMEOUT_MINUTES=N  the bound of one command (build.sh, one demo.sh run) in the suite
 #                          job of a CI_SUITE example, default 10; keep it well below
-#                          CI_TIMEOUT_MINUTES, which budgets the whole suite job
+#                          CI_TIMEOUT_MINUTES, the suite step's own budget (the job budget adds a
+#                          fixed overhead around it)
 #   CI_PLAYWRIGHT_DIR=dir  a directory of the example (relative, no ..) with a locked Playwright
 #                          package (package.json and package-lock.json). The runner installs its
 #                          locked packages with `npm ci` and the operating system packages its
@@ -48,6 +50,21 @@
 #
 # Usage: .github/scripts/discover-examples.sh [examples-dir]
 set -euo pipefail
+# What the suite job's budget adds over the suite's own (CI_TIMEOUT_MINUTES): loading the images,
+# installing the browser's system packages, starting the stack, the two command-bounded demo runs,
+# a collect-only run and the upload. The suite step's own budget stays CI_TIMEOUT_MINUTES itself.
+SUITE_JOB_OVERHEAD_MINUTES=20
+# The reserved ci.env names (see ci-env-reserved.txt), loaded once: a missing or unreadable list
+# would silently refuse nothing, so its absence stops the discovery instead
+reserved_file=$(dirname "$0")/ci-env-reserved.txt
+if [ ! -r "$reserved_file" ]; then
+  echo "::error::the reserved ci.env list is missing or unreadable: $reserved_file" >&2
+  exit 1
+fi
+reserved_entries=()
+while IFS= read -r entry; do
+  [ -n "$entry" ] && reserved_entries+=("$entry")
+done < <(grep -vE '^[[:space:]]*(#|$)' "$reserved_file")
 
 dir=${1:-examples}
 entries=()
@@ -107,24 +124,31 @@ for demo in "$dir"/*/demo.sh; do
     command_timeout=$(value CI_COMMAND_TIMEOUT_MINUTES)
     command_timeout_set=${command_timeout:+set}
     playwright_dir=$(value CI_PLAYWRIGHT_DIR)
-    # One pass over the non-comment, non-CI_ lines: the shape (KEY=value) and the names the CI
-    # environment sets itself are both checked here, since a shadowed name would make which of the
-    # two values applies depend on the reading order
-    bad=0
+    # One pass over the non-comment, non-CI_ lines: the shape (KEY=value) and the reserved names
+    # are checked here, since a shadowed name would make which of the two values applies depend on
+    # the reading order. The names come from ci-env-reserved.txt, the one list discovery and the
+    # Apply ci.env step both read; a "suite:" entry is refused only for CI_SUITE examples, whose
+    # job sets those names in its own steps
     while IFS= read -r line; do
       if [[ "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
         key=${line%%=*}
-        case $key in
-          REGISTRY_IMAGE | REGISTRY_UI_IMAGE | UI_IMAGE | MCP_SERVER_IMAGE | REGISTRY_MUTABLE_IMAGE | COMMAND_TIMEOUT_MINUTES | COMPOSE_PROFILES | CI_ARTIFACT_DIR | CI_SUITE_SCRIPT | PLAYWRIGHT_DIR | TAG | RELEASED | MAVEN_ARGS | PATH)
-            echo "::error::$name: ci.env sets $key, which the CI environment itself sets; choose another name" >&2
-            bad=1
-            ;;
-        esac
+        owner="the CI environment sets"; matched=""; matched_scope=""
+        for entry in "${reserved_entries[@]}"; do
+          scope=""
+          case $entry in suite:*) scope=suite; entry=${entry#suite:} ;; esac
+          case "$key" in
+            $entry) matched=1; matched_scope=$scope; [ -n "$scope" ] && owner="the suite job's own steps set"; break ;;
+          esac
+        done
+        # a suite-scoped name is refused only where that environment exists: the suite job
+        if [ -n "$matched" ] && { [ -z "$matched_scope" ] || [ -n "$suite" ]; }; then
+          echo "::error::$name: ci.env sets $key, which $owner; choose another name" >&2
+          exit 1
+        fi
       else
         echo "::error::$name: every ci.env line must be KEY=value, a comment or a CI_ setting; see examples/TEMPLATE.md" >&2
-        bad=1
+        exit 1
       fi
-      [ "$bad" -eq 0 ] || exit 1
     done < <(grep -vE '^[[:space:]]*(#|$)|^CI_' "$example/ci.env")
   fi
   if [ "$managed" != true ] && [ "$managed" != false ]; then
@@ -201,12 +225,6 @@ for demo in "$dir"/*/demo.sh; do
     echo "::error::$name: CI_COMMAND_TIMEOUT_MINUTES must be a positive number of minutes, got '$command_timeout'" >&2
     exit 1
   fi
-  # The suite step keeps 5 minutes of the budget for the upload and the teardown, so a budget
-  # that small could not fit setup, demos and suite at all
-  if [ -n "$suite" ] && [ "$timeout" -le 5 ]; then
-    echo "::error::$name: CI_TIMEOUT_MINUTES must stay above the 5-minute reserve of the suite step (got $timeout)" >&2
-    exit 1
-  fi
   # Only the suite job shares one budget between its commands and everything else, so only there
   # must the command bound stay below it. When the example never set the key, say so: the default
   # is the problem, not a value the contributor chose
@@ -228,8 +246,9 @@ for demo in "$dir"/*/demo.sh; do
     [ "$variant" = "<none>" ] && variant=""
     entries+=("$(jq -cn --arg n "$name" --argjson t "$timeout" --argjson b "$build" --arg v "$variant" \
       --argjson m "$managed" --arg r "$released" --argjson mi "$mutable" --argjson c "$has_compose" \
-      --arg tc "$toolchains" --arg su "$suite" --arg pw "$playwright_dir" --argjson ct "$command_timeout" --argjson st "$((timeout - 5))" \
-      '{name: $n, timeout: $t, build: $b, variant: $v, selfManaged: $m, releasedImages: $r, mutableImage: $mi, compose: $c, toolchains: $tc, suite: $su, playwrightDir: $pw, commandTimeout: $ct, suiteTimeout: $st}')")
+      --arg tc "$toolchains" --arg su "$suite" --arg pw "$playwright_dir" --argjson ct "$command_timeout" \
+      --argjson st "$timeout" --argjson jt "$((timeout + SUITE_JOB_OVERHEAD_MINUTES))" \
+      '{name: $n, timeout: $t, build: $b, variant: $v, selfManaged: $m, releasedImages: $r, mutableImage: $mi, compose: $c, toolchains: $tc, suite: $su, playwrightDir: $pw, commandTimeout: $ct, suiteTimeout: $st, jobTimeout: $jt}')")
   done
 done
 

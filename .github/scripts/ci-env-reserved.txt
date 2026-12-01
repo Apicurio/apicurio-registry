@@ -1,0 +1,23 @@
+# ci.env keys the CI environment owns: discovery refuses them for every example, and the workflow's
+# Apply ci.env step refuses them again at apply time. One name or glob per line. A line beginning
+# "suite:" is refused only for CI_SUITE examples, whose job sets those names in its own steps;
+# every other name is refused for every example, sharded or not. GITHUB_* and RUNNER_* are prefix
+# rules. Every CI_* name is reserved wholesale: both consumers skip CI_ lines of ci.env
+# before any name check (the suite's own runtime settings live there).
+IMAGE_TAG
+JAVA_HOME
+PATH
+BASH_ENV
+COMPOSE_PROFILES
+REGISTRY_IMAGE
+REGISTRY_UI_IMAGE
+UI_IMAGE
+MCP_SERVER_IMAGE
+REGISTRY_MUTABLE_IMAGE
+COMMAND_TIMEOUT_MINUTES
+GITHUB_*
+RUNNER_*
+suite:TAG
+suite:RELEASED
+suite:PLAYWRIGHT_DIR
+suite:MAVEN_ARGS

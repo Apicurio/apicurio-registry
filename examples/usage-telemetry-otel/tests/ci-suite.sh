@@ -40,13 +40,6 @@ cd "$EXAMPLE_DIR" || exit 2
 # --collect-only: no phases, no table; only what the collector accepts from the stack that is up
 # (secret-checked container log tails and a summary with the collector's own row). The workflow runs
 # it when the job failed before the suite could start, so its status never changes a step's verdict.
-COLLECT_ONLY=false
-for arg in "$@"; do
-  case $arg in
-    --collect-only) COLLECT_ONLY=true ;;
-    *) die "unknown option: $arg (the suite takes only --collect-only)" ;;
-  esac
-done
 
 START_EPOCH=$(date +%s)
 SCN_PROJECT=ci-scn-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
@@ -231,7 +224,7 @@ finish_hook() {
   $HOOK_RAN && return 0
   HOOK_RAN=true
   # The interrupted record and the re-collection belong to a run that never reached the end of
-  # main (a signal or a cancellation): main sets FINISHED on both of its normal returns, success
+  # main (a signal or a cancellation): main sets FINISHED on each of its normal returns, success
   # or failure, so a completed collection is never labelled interrupted. The kept-stack removal
   # below runs on every exit path.
   if ! $FINISHED; then
@@ -257,9 +250,25 @@ finish_hook() {
 
 main() {
   local artifact_dir=${CI_ARTIFACT_DIR:-} rc=0 failed problems
+  # The option is parsed here so sourcing the file (CI_SUITE_SOURCE_ONLY=1, the self-tests) parses nothing
+  COLLECT_ONLY=false
+  local arg
+  for arg in "$@"; do
+    case $arg in
+      --collect-only) COLLECT_ONLY=true ;;
+      *) die "unknown option: $arg (the suite takes only --collect-only)" ;;
+    esac
+  done
   [ -n "${REGISTRY_IMAGE:-}" ] || die "REGISTRY_IMAGE must name the image built from this checkout: the suite never runs a published image"
-  # A missing prerequisite exits 2, as the header documents, distinct from a phase failure
-  need_commands 2 curl jq od python3 node npm sed awk
+  # A missing prerequisite exits 2, as the header documents, distinct from a phase failure. The
+  # phases need the browser tooling too; collect-only only reads the stack and the collector
+  if $COLLECT_ONLY; then
+    need_commands 2 python3
+    choose_runtime
+    command -v "$RUNTIME" > /dev/null 2>&1 || { printf 'error: %s is required but was not found in PATH\n' "$RUNTIME" >&2; exit 2; }
+  else
+    need_commands 2 curl jq od python3 node npm sed awk
+  fi
   if [ -z "$artifact_dir" ]; then
     artifact_dir=$(mktemp -d "${TMPDIR:-/tmp}/usage-telemetry-otel-ci.XXXXXX")
   elif [ "${artifact_dir#/}" = "$artifact_dir" ]; then
@@ -288,6 +297,7 @@ main() {
     collect_artifacts "$COLLECT_SECONDS" || true
     drop_incomplete_publish
     printf 'collect-only: what the collector accepted is below %s\n' "$PUBLISH"
+    FINISHED=true
     return 0
   fi
 

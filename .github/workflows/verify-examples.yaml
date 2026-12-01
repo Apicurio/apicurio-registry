@@ -168,7 +168,7 @@ jobs:
     # suites (inputs.example-suites); a skipped suite job does not fail the workflow.
     if: needs.discover.outputs.suite-examples != '[]' && inputs.example-suites
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.example.timeout }}
+    timeout-minutes: ${{ matrix.example.jobTimeout }}
     strategy:
       fail-fast: false
       matrix:
@@ -272,13 +272,20 @@ jobs:
               echo "::error::ci.env line $n is not KEY=value, a comment or a CI_* setting (see examples/TEMPLATE.md)"
               exit 1
             fi
-            # Discovery already refuses these names; this job defends its own environment too
-            case ${line%%=*} in
-              REGISTRY_IMAGE | REGISTRY_UI_IMAGE | UI_IMAGE | MCP_SERVER_IMAGE | REGISTRY_MUTABLE_IMAGE | COMMAND_TIMEOUT_MINUTES | COMPOSE_PROFILES | CI_ARTIFACT_DIR | CI_SUITE_SCRIPT | PLAYWRIGHT_DIR | TAG | RELEASED | MAVEN_ARGS | PATH)
-                echo "::error::ci.env line $n sets ${line%%=*}, which the CI environment itself sets; choose another name"
-                exit 1
-                ;;
-            esac
+            # Discovery refuses reserved names first; this job defends its own environment with
+            # the same one list (ci-env-reserved.txt; a suite: entry is this job's own step env)
+            key=${line%%=*}
+            while IFS= read -r entry; do
+              entry=${entry#suite:}
+              # the list carries globs (GITHUB_*): matching $entry as a pattern is the point
+              # shellcheck disable=SC2254
+              case "$key" in
+                $entry)
+                  echo "::error::ci.env line $n sets $key, which the CI environment itself sets; choose another name"
+                  exit 1
+                  ;;
+              esac
+            done < <(grep -vE '^[[:space:]]*(#|$)' "$GITHUB_WORKSPACE/.github/scripts/ci-env-reserved.txt")
             echo "ci.env: ${line%%=*}"
             echo "$line" >> "$GITHUB_ENV"
           done < ci.env
@@ -367,7 +374,8 @@ jobs:
         id: suite-run
         # exec: the suite becomes this step's process, so a runner cancellation reaches its own
         # exit hook (collection, then teardown) without depending on the shell forwarding signals.
-        # Its budget is the job's minus the 5-minute reserve the upload and the teardown keep.
+        # Its budget is the suite's own CI_TIMEOUT_MINUTES; the job budget adds the constant
+        # overhead discovery derives (SUITE_JOB_OVERHEAD_MINUTES) for everything around it.
         timeout-minutes: ${{ matrix.example.suiteTimeout }}
         env:
           # A new directory per job: the suite refuses a used one, so no result of an earlier run can be mixed in
@@ -380,8 +388,11 @@ jobs:
       # below still carries diagnostics. When the suite itself ran, its exit hook collected.
       - name: Collect the suite's artifacts (the suite did not run)
         if: always() && (failure() || cancelled()) && steps.suite-run.outcome == 'skipped'
-        timeout-minutes: 10
+        # A bounded, best-effort collection: the caps bound a hung collector on the failure path;
+        # on cancellation the suite's own signal hook bounds the work instead
+        timeout-minutes: 3
         env:
+          CI_COLLECT_SECONDS: 60
           CI_ARTIFACT_DIR: ${{ runner.temp }}/example-ci-${{ matrix.example.name }}
         run: exec ./"$CI_SUITE_SCRIPT" --collect-only
 

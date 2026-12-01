@@ -313,6 +313,13 @@ harness() {
 }
 down_calls() { grep -c ' down ' "$FAKE_LOG" || true; }
 in_out() { grep -q -F -- "$1" "$H_OUT" && echo yes || echo no; }
+# show_run_if_failed <failure count before the run's checks>: when one of them failed, prints the run's status and the
+# end of its output, which is otherwise deleted with $TMP, so a failure in CI says which way the run went
+show_run_if_failed() {
+  [ "$failures" -gt "$1" ] || return 0
+  printf '        the run exited with status %s; the end of its output (%s):\n' "$H_RC" "$H_OUT"
+  tail -n 15 "$H_OUT" | sed 's/^/        | /'
+}
 
 case_harness_cleanup() {
   part "harness-cleanup: the lifecycle test cleans up only its own project, on every exit, and cleanup failures fail it"
@@ -957,23 +964,31 @@ case_path_spelling() {
 
 case_keep_and_ports() {
   part "keep-and-ports: failed queries are unknown, never zero, in the --keep summary and in the published-port check"
-  local flags=$FAKE_FLAG_DIR mode
+  local flags=$FAKE_FLAG_DIR mode before
   mkdir -p "$flags"
   # the summary at the end of a --keep run
   rm -f "$flags"/*
+  before=$failures
   harness keep-ok SELFTEST_FAIL=none -- --keep selftest-keep-queries
   check "control: with both inventories answering, --keep ends successfully and says what is left" "0 yes yes" \
     "$H_RC $(in_out '0 container(s) and 0 volume(s)') $(in_out 'All checks passed.')"
+  show_run_if_failed "$before"
   for mode in containers volumes both volumes-hang; do
     rm -f "$flags"/*
     local penv=()
     [ "$mode" = volumes-hang ] && penv=(PROBE_TIMEOUT=2)
+    before=$failures
     harness "keep-$mode" SELFTEST_FAIL=$mode ${penv[@]+"${penv[@]}"} -- --keep selftest-keep-queries
     check "--keep with the $mode inventory query failing: the suite fails" yes "$([ "$H_RC" -ne 0 ] && echo yes || echo no)"
+    # The query is made to fail by the case, so only a run that passed its start checks and ran the case reaches the
+    # summary; one that stopped before (a refused claim, a start query that failed or timed out) fails too, but without
+    # it, and that is a different failure from a summary that hides the unknown state
+    check "  it passed its start checks and ran the case" yes "$(in_out 'selftest-keep-queries:')"
     check "  the summary says the state is unknown" yes "$(in_out 'UNKNOWN')"
     check "  it never prints a count it did not get" no "$(in_out ' 0 volume(s)')"
     check "  and never claims success" no "$(in_out 'All checks passed.')"
     check "  --keep is honored: nothing was cleaned up" 0 "$(down_calls)"
+    show_run_if_failed "$before"
   done
   rm -f "$flags"/*
 

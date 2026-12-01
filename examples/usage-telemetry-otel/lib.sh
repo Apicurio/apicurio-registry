@@ -59,13 +59,13 @@ need_commands() {
   # an optional first argument sets the exit status (default 1); a suite wants 2, its header's
   # "missing prerequisite" status, so a caller can tell the two failure kinds apart
   local status=1
-  case $1 in
+  case ${1:-} in
     '' | *[!0-9]* | 0) ;;
     *) status=$1; shift ;;
   esac
   local c
   for c in "$@"; do
-    command -v "$c" > /dev/null 2>&1 || { printf 'error: %s is required but was not found in PATH\n' "$c" >&2; exit "$status"; }
+    command -v "$c" > /dev/null 2>&1 || { printf "error: '%s' is required but was not found in PATH\n" "$c" >&2; exit "$status"; }
   done
 }
 

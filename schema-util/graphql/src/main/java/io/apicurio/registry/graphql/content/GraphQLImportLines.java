@@ -1,8 +1,5 @@
 package io.apicurio.registry.graphql.content;
 
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-
 /**
  * Shared line-scanning support for the <code>#import</code> leading-comment convention used by
  * {@link io.apicurio.registry.graphql.content.refs.GraphQLReferenceFinder} and
@@ -19,7 +16,8 @@ public final class GraphQLImportLines {
     private static final String IMPORT_KEYWORD = "import";
     private static final String FROM_KEYWORD = "from";
 
-    private static final Pattern TRIPLE_QUOTE = Pattern.compile("\"\"\"");
+    private static final String TRIPLE_QUOTE = "\"\"\"";
+    private static final String ESCAPED_TRIPLE_QUOTE = "\\\"\"\"";
 
     private GraphQLImportLines() {
     }
@@ -172,18 +170,49 @@ public final class GraphQLImportLines {
          */
         public boolean consume(String line) {
             boolean wasInside = insideBlockString;
-            Matcher matcher = TRIPLE_QUOTE.matcher(line);
-            int count = 0;
-            while (matcher.find()) {
-                count++;
-            }
-            if (count % 2 != 0) {
-                insideBlockString = !insideBlockString;
+            boolean sawDelimiter = false;
+            int i = 0;
+            while (i < line.length()) {
+                if (insideBlockString) {
+                    if (line.startsWith(ESCAPED_TRIPLE_QUOTE, i)) {
+                        // \""" is an escaped delimiter and does not close the block string.
+                        i += ESCAPED_TRIPLE_QUOTE.length();
+                    } else if (line.startsWith(TRIPLE_QUOTE, i)) {
+                        insideBlockString = false;
+                        sawDelimiter = true;
+                        i += TRIPLE_QUOTE.length();
+                    } else {
+                        i++;
+                    }
+                } else if (line.charAt(i) == '#') {
+                    // A comment runs to the end of the line, so any quotes in it are not delimiters.
+                    break;
+                } else if (line.startsWith(TRIPLE_QUOTE, i)) {
+                    insideBlockString = true;
+                    sawDelimiter = true;
+                    i += TRIPLE_QUOTE.length();
+                } else if (line.charAt(i) == '"') {
+                    i = skipString(line, i + 1);
+                } else {
+                    i++;
+                }
             }
             // A line is "block-string content" if it started inside a block string, or it contains a
             // triple-quote delimiter (opening and/or closing one) - either way it is not a plain
             // standalone comment line.
-            return wasInside || count > 0;
+            return wasInside || sawDelimiter;
+        }
+
+        /**
+         * Skips a single-line <code>"..."</code> string whose content starts at {@code from}, and returns
+         * the index after its closing quote (or the end of the line if it is not closed).
+         */
+        private static int skipString(String line, int from) {
+            int i = from;
+            while (i < line.length() && line.charAt(i) != '"') {
+                i += line.charAt(i) == '\\' ? 2 : 1;
+            }
+            return Math.min(i + 1, line.length());
         }
     }
 }

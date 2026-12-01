@@ -132,7 +132,7 @@ class AbstractPollingRegistryStorageTest {
                 .thenReturn(changesResult)
                 .thenReturn(PollingResult.noChanges(new TestMarker()));
         when(pollingDataSourceManager.process(any(), any()))
-                .thenReturn(PollingProcessingResult.failure(List.of(loadError)));
+                .thenReturn(PollingProcessingResult.failure(List.of(loadError), List.of()));
 
         // Poll #1: changes detected, load fails with data error
         storage.refresh();
@@ -160,7 +160,7 @@ class AbstractPollingRegistryStorageTest {
                 .thenThrow(new RuntimeException("network"))
                 .thenReturn(PollingResult.noChanges(new TestMarker()));
         when(pollingDataSourceManager.process(any(), any()))
-                .thenReturn(PollingProcessingResult.failure(List.of(loadError)));
+                .thenReturn(PollingProcessingResult.failure(List.of(loadError), List.of()));
 
         // Poll #1: changes detected, load fails with data error
         storage.refresh();

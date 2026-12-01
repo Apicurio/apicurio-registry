@@ -6,10 +6,12 @@ import io.apicurio.registry.storage.impl.polling.model.Type;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 
+import java.util.List;
 import java.util.Optional;
 
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -17,9 +19,9 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * Unit tests for {@link AbstractPollingDataSourceManager#warnAboutDeprecatedFormatVersions}: one
- * warning per deprecated version per load, naming the file count and an example path, never one
- * warning per file (every change re-reads every file).
+ * Unit tests for {@link AbstractPollingDataSourceManager#recordDeprecatedFormatWarnings}: one
+ * warning per source and deprecated version per load, naming the file count and an example path,
+ * never one warning per file (every change re-reads every file).
  */
 class AbstractPollingDataSourceManagerTest {
 
@@ -46,8 +48,8 @@ class AbstractPollingDataSourceManagerTest {
 
     /**
      * Guards against a regression to one warning per file: four deprecated files must still produce
-     * exactly one log call (the default for {@code verify(...)}), not four, with the file count and
-     * an example path.
+     * exactly one warning and one log call (the default for {@code verify(...)}), not four, with the
+     * file count and the first path in sorted order.
      */
     @Test
     void oneWarningPerLoadForFourV0Files() {
@@ -60,13 +62,11 @@ class AbstractPollingDataSourceManagerTest {
         state.index(fileWithVersion("d.registry.yaml", FormatVersion.V0));
         state.index(fileWithVersion("c.registry.yaml", FormatVersion.V0));
 
-        manager.warnAboutDeprecatedFormatVersions(state);
+        manager.recordDeprecatedFormatWarnings(state);
 
-        verify(manager.log).warn(eq("{} metadata file(s) (for example {}) use the GitOps data format version"
-                + " {}, which is deprecated since {} and will be removed in a future release. Convert them to"
-                + " version {}: change $type from '<kind>-{}' to '<kind>-{}', for example '{}'."),
-                eq(4), eq("a.registry.yaml"), eq("v0"), anyString(), eq("v1"), eq("v0"), eq("v1"),
-                eq("artifact-v1"));
+        var warning = new DeprecatedFormatWarning("test", FormatVersion.V0, 4, "a.registry.yaml");
+        assertEquals(List.of(warning), state.getResult().getWarnings());
+        verify(manager.log).warn("[{}] {} Example file: {}", "test", warning.detail(), "a.registry.yaml");
     }
 
     @Test
@@ -78,10 +78,10 @@ class AbstractPollingDataSourceManagerTest {
         state.index(fileWithVersion("old.registry.yaml", FormatVersion.V0));
         state.index(fileWithVersion("new.registry.yaml", FormatVersion.V1));
 
-        manager.warnAboutDeprecatedFormatVersions(state);
+        manager.recordDeprecatedFormatWarnings(state);
 
-        verify(manager.log).warn(anyString(), eq(1), eq("old.registry.yaml"), eq("v0"), anyString(), eq("v1"),
-                eq("v0"), eq("v1"), eq("artifact-v1"));
+        assertEquals(List.of(new DeprecatedFormatWarning("test", FormatVersion.V0, 1, "old.registry.yaml")),
+                state.getResult().getWarnings());
     }
 
     @Test
@@ -92,10 +92,37 @@ class AbstractPollingDataSourceManagerTest {
         ProcessingState state = new ProcessingState(null, null);
         state.index(fileWithVersion("a.registry.yaml", FormatVersion.V1));
 
-        manager.warnAboutDeprecatedFormatVersions(state);
+        manager.recordDeprecatedFormatWarnings(state);
 
+        assertEquals(List.of(), state.getResult().getWarnings());
         // verify(..., never()).warn(anyString(), (Object[]) any()) doesn't match the real varargs
         // call and would pass even if a warning were logged; verifyNoInteractions does fail on it.
         verifyNoInteractions(manager.log);
+    }
+
+    /**
+     * The warnings describe the files that were read, so a load that then fails reports the same
+     * warnings as one that succeeds.
+     */
+    @Test
+    void resultCarriesTheWarningsWhetherTheLoadSucceedsOrFails() {
+        TestManager manager = new TestManager();
+        manager.log = mock(Logger.class);
+
+        ProcessingState state = new ProcessingState(null, null);
+        state.index(fileWithVersion("old.registry.yaml", FormatVersion.V0));
+        manager.recordDeprecatedFormatWarnings(state);
+        var warnings = List.of(new DeprecatedFormatWarning("test", FormatVersion.V0, 1, "old.registry.yaml"));
+
+        var succeeded = state.getResult();
+        assertTrue(succeeded.isSuccessful());
+        assertEquals(warnings, succeeded.getWarnings());
+
+        state.recordError("old.registry.yaml: invalid content");
+
+        var failed = state.getResult();
+        assertFalse(failed.isSuccessful());
+        assertEquals(List.of(new PollingError("old.registry.yaml: invalid content")), failed.getErrors());
+        assertEquals(warnings, failed.getWarnings());
     }
 }

@@ -92,7 +92,7 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
         for (PollingDataFile file : pollResult.getFiles()) {
             state.index(file);
         }
-        warnAboutDeprecatedFormatVersions(state);
+        recordDeprecatedFormatWarnings(state);
 
         log.debug("Processing {} files", state.getPathIndex().size());
         processFiles(state);
@@ -132,25 +132,27 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
     }
 
     /**
-     * Logs one warning per load for each deprecated data format version in use, with the number of
-     * files and an example path, rather than one warning per file: every change re-reads every file.
+     * Records one warning per load for each source and deprecated data format version in use, with the
+     * number of files and an example path, rather than one warning per file: every change re-reads every
+     * file. Each warning is logged and reported in the load's result.
      */
     // Package-private so a unit test can call it directly with a prepared ProcessingState.
-    void warnAboutDeprecatedFormatVersions(ProcessingState state) {
-        Map<FormatVersion, List<String>> deprecated = new TreeMap<>();
+    void recordDeprecatedFormatWarnings(ProcessingState state) {
+        // The path index is a HashMap; the tree maps order the warnings by source, then by version.
+        Map<String, Map<FormatVersion, List<String>>> deprecated = new TreeMap<>();
         for (PollingDataFile file : state.getPathIndex().values()) {
             file.getAny().map(Any::getFormatVersion)
                     .filter(v -> v.status() == FormatVersion.Status.DEPRECATED)
-                    .ifPresent(v -> deprecated.computeIfAbsent(v, k -> new ArrayList<>()).add(file.getPath()));
+                    .ifPresent(v -> deprecated.computeIfAbsent(file.getSourceId(), k -> new TreeMap<>())
+                            .computeIfAbsent(v, k -> new ArrayList<>()).add(file.getPath()));
         }
-        deprecated.forEach((version, paths) -> {
+        // Sorted so that a repository keeps logging the same example file from one load to the next.
+        deprecated.forEach((source, versions) -> versions.forEach((version, paths) -> {
             Collections.sort(paths);
-            log.warn("{} metadata file(s) (for example {}) use the GitOps data format version {}, which is"
-                            + " deprecated since {} and will be removed in a future release. Convert them to version"
-                            + " {}: change $type from '<kind>-{}' to '<kind>-{}', for example '{}'.",
-                    paths.size(), paths.get(0), version.id(), version.deprecatedIn(), FormatVersion.current().id(),
-                    version.id(), FormatVersion.current().id(), Type.ARTIFACT.getType());
-        });
+            var warning = new DeprecatedFormatWarning(source, version, paths.size(), paths.get(0));
+            state.recordWarning(warning);
+            log.warn("[{}] {} Example file: {}", source, warning.detail(), warning.examplePath());
+        }));
     }
 
     /**

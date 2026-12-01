@@ -72,11 +72,25 @@ def _pad(version):
     return tuple(version) + (0,) * (4 - len(version))
 
 
-def _java_version(engine, image):
-    result = subprocess.run(
+def java_version(engine, image, run=subprocess.run):
+    """Return the JDK version in `image`, or None after printing why it could not be read.
+
+    The engine's own output is printed on failure so CI shows whether a pull failed
+    because of a bad digest, registry connectivity or authentication.
+    """
+    result = run(
         [engine, "run", "--rm", "--pull=always", "--entrypoint", "java", image, "-version"],
-        capture_output=True, text=True, check=True)
-    return parse_java_version(result.stderr + result.stdout)
+        capture_output=True, text=True, check=False)
+    output = (result.stderr or "") + (result.stdout or "")
+    if result.returncode != 0:
+        print(f"ERROR: `{engine} run` failed for {image} (exit {result.returncode}):\n"
+              f"{output.strip()}", file=sys.stderr)
+        return None
+    try:
+        return parse_java_version(output)
+    except ValueError as error:
+        print(f"ERROR: {image}: {error}", file=sys.stderr)
+        return None
 
 
 def main():
@@ -97,15 +111,20 @@ def main():
 
     failures = 0
     for image, paths in sorted(images.items()):
-        version = _java_version(args.engine, image)
+        version = java_version(args.engine, image)
+        if version is None:
+            print(f"UNKNOWN: {image} ({', '.join(paths)})")
+            failures += 1
+            continue
         status = "ok" if is_fixed(version) else "VULNERABLE"
         print(f"{status}: {'.'.join(map(str, version))} {image} ({', '.join(paths)})")
         if status != "ok":
             failures += 1
 
     if failures:
-        print(f"{failures} base image(s) ship a JDK vulnerable to CVE-2026-114938. "
-              "Update the pinned digest to a fixed build.", file=sys.stderr)
+        print(f"{failures} base image(s) are vulnerable to CVE-2026-114938 or could not be "
+              "checked. Update the pinned digest to a fixed build, or see the errors above.",
+              file=sys.stderr)
         return 1
     return 0
 

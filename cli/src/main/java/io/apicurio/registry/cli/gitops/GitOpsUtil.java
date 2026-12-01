@@ -8,6 +8,7 @@ import io.apicurio.registry.rest.client.models.GitOpsError;
 import io.apicurio.registry.rest.client.models.GitOpsStatus;
 import io.apicurio.registry.rest.client.models.GitOpsStatusSources;
 import io.apicurio.registry.rest.client.models.GitOpsValidateTask;
+import io.apicurio.registry.rest.client.models.GitOpsWarning;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -32,6 +33,7 @@ import static io.apicurio.registry.cli.utils.Columns.SYNC_STATE;
 import static io.apicurio.registry.cli.utils.Columns.TASK_ID;
 import static io.apicurio.registry.cli.utils.Columns.VALUE;
 import static io.apicurio.registry.cli.utils.Columns.VERSION_COUNT;
+import static io.apicurio.registry.cli.utils.Columns.WARNINGS;
 import static io.apicurio.registry.cli.utils.Mapper.MAPPER;
 
 final class GitOpsUtil {
@@ -64,6 +66,7 @@ final class GitOpsUtil {
                     table.addRow(VERSION_COUNT, String.valueOf(status.getVersionCount()));
                     table.addRow(SOURCES, formatSources(status.getSources()));
                     table.addRow(ERRORS, formatErrors(status.getErrors()));
+                    table.addRow(WARNINGS, formatWarnings(status.getWarnings()));
                     table.print(out);
                 }
             }
@@ -91,6 +94,7 @@ final class GitOpsUtil {
                     table.addRow(CREATED_AT, formatTimestamp(task.getCreatedAt()));
                     table.addRow(COMPLETED_AT, formatTimestamp(task.getCompletedAt()));
                     table.addRow(ERRORS, formatErrors(task.getErrors()));
+                    table.addRow(WARNINGS, formatWarnings(task.getWarnings()));
                     table.print(out);
                 }
             }
@@ -107,6 +111,7 @@ final class GitOpsUtil {
         map.put("versionCount", status.getVersionCount());
         map.put("sources", sourcesToMap(status.getSources()));
         map.put("errors", errorsToList(status.getErrors()));
+        map.put("warnings", warningsToList(status.getWarnings()));
         return map;
     }
 
@@ -124,6 +129,7 @@ final class GitOpsUtil {
         map.put("createdAt", formatTimestamp(task.getCreatedAt()));
         map.put("completedAt", formatTimestamp(task.getCompletedAt()));
         map.put("errors", errorsToList(task.getErrors()));
+        map.put("warnings", warningsToList(task.getWarnings()));
         return map;
     }
 
@@ -149,6 +155,28 @@ final class GitOpsUtil {
                 errorMap.put("context", error.getContext());
             }
             list.add(errorMap);
+        }
+        return list;
+    }
+
+    private static List<Map<String, Object>> warningsToList(final List<GitOpsWarning> warnings) {
+        if (warnings == null || warnings.isEmpty()) {
+            return List.of();
+        }
+        final var list = new ArrayList<Map<String, Object>>();
+        for (final var warning : warnings) {
+            final var warningMap = new LinkedHashMap<String, Object>();
+            warningMap.put("detail", warning.getDetail());
+            if (warning.getSource() != null) {
+                warningMap.put("source", warning.getSource());
+            }
+            if (warning.getCount() != null) {
+                warningMap.put("count", warning.getCount());
+            }
+            if (warning.getExamplePath() != null) {
+                warningMap.put("examplePath", warning.getExamplePath());
+            }
+            list.add(warningMap);
         }
         return list;
     }
@@ -183,6 +211,19 @@ final class GitOpsUtil {
             sb.append(error.getDetail());
         }
         return sb.toString();
+    }
+
+    static String formatWarnings(final List<GitOpsWarning> warnings) {
+        if (warnings == null || warnings.isEmpty()) {
+            return "(none)";
+        }
+        final var joiner = new StringJoiner("\n");
+        for (final var warning : warnings) {
+            joiner.add(warning.getSource() != null
+                    ? "[" + warning.getSource() + "] " + warning.getDetail()
+                    : warning.getDetail());
+        }
+        return joiner.toString();
     }
 
     private static String formatTimestamp(final OffsetDateTime timestamp) {

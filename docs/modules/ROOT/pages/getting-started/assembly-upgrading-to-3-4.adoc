@@ -331,7 +331,7 @@ GitOps data format `v1`, with `v0` deprecated::
 --
 The GitOps repository file format moves from `v0` to `v1`: `registry-v1`, `group-v1`, `artifact-v1`, and `content-v1` replace the `-v0` type names in `*.registry.yaml` files. The field layout is unchanged; this is a rename.
 
-{registry} 3.4 still reads `v0` files, so an existing repository keeps working unchanged. Reading one logs a deprecation warning once per load, with an example file path, not once per file or per poll. A repository can mix `v0` and `v1` files, so you can convert it gradually.
+{registry} 3.4 still reads `v0` files, so an existing repository keeps working unchanged. Reading one logs a deprecation warning once per load, with an example file path, not once per file or per poll. The `/admin/gitops/status` response and dry-run validation tasks also report `v0` files in a `warnings` field, one warning for each repository, so you can check when a conversion is complete, as described in xref:getting-started/assembly-configuring-gitops-storage.adoc#gitops-data-format-versions_{context}[GitOps data format versions]. A repository can mix `v0` and `v1` files, so you can convert it gradually.
 
 This rename, and the parse-error behavior below, are shared with KubernetesOps, through the same loader the two storage variants use: a KubernetesOps ConfigMap holding `v0`-typed files reads and converts the same way.
 

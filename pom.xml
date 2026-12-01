@@ -1000,6 +1000,11 @@
         <version>${jgit.version}</version>
       </dependency>
       <dependency>
+        <groupId>org.eclipse.jgit</groupId>
+        <artifactId>org.eclipse.jgit.ssh.apache</artifactId>
+        <version>${jgit.version}</version>
+      </dependency>
+      <dependency>
         <groupId>org.semver4j</groupId>
         <artifactId>semver4j</artifactId>
         <version>${semver4j.version}</version>

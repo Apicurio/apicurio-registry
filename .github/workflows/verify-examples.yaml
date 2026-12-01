@@ -119,7 +119,7 @@ jobs:
         if: contains(matrix.shard.toolchains, 'node')
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: '24.22.3'
+          node-version: '24.23.0'
 
       - name: Set up Python
         if: contains(matrix.shard.toolchains, 'python')

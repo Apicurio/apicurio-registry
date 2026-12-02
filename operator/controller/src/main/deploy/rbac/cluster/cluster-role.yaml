@@ -119,7 +119,13 @@ rules:
     resources:
       - secrets
     verbs:
-      [ create, get ]
+      - create
+      - delete
+      - get
+      - list
+      - patch
+      - update
+      - watch
 
   - apiGroups:
       - coordination.k8s.io

@@ -437,6 +437,41 @@ public class GitOpsTest {
         assertThat(GitOps.isEnabled(registry)).isFalse();
     }
 
+    @Test
+    void testHmacKeyEnvVarPointsAtGeneratedSecret() {
+        var registry = deserialize("k8s/examples/gitops/example-pull-https.yaml");
+        var envVars = new LinkedHashMap<String, EnvVar>();
+        var deployment = createDeployment();
+
+        GitOps.configureGitOps(registry, deployment, envVars);
+
+        var hmacEnvVar = envVars.get(EnvironmentVariables.APICURIO_GITOPS_VALIDATE_HMAC_KEY);
+        assertThat(hmacEnvVar).isNotNull();
+        assertThat(hmacEnvVar.getValue()).isNull();
+        assertThat(hmacEnvVar.getValueFrom()).isNotNull();
+        assertThat(hmacEnvVar.getValueFrom().getSecretKeyRef()).isNotNull();
+        assertThat(hmacEnvVar.getValueFrom().getSecretKeyRef().getName())
+                .isEqualTo(GitOps.getHmacSecretName(registry));
+        assertThat(hmacEnvVar.getValueFrom().getSecretKeyRef().getKey())
+                .isEqualTo(GitOps.HMAC_SECRET_DATA_KEY);
+    }
+
+    @Test
+    void testHmacKeyEnvVarDoesNotOverrideUserValue() {
+        var registry = deserialize("k8s/examples/gitops/example-pull-https.yaml");
+        var envVars = new LinkedHashMap<String, EnvVar>();
+        // Simulate spec.app.env already having set this var, as AppDeploymentResource.desired()
+        // seeds the map from spec.app.env before calling any feature.
+        envVars.put(EnvironmentVariables.APICURIO_GITOPS_VALIDATE_HMAC_KEY,
+                new EnvVar(EnvironmentVariables.APICURIO_GITOPS_VALIDATE_HMAC_KEY, "user-supplied", null));
+        var deployment = createDeployment();
+
+        GitOps.configureGitOps(registry, deployment, envVars);
+
+        assertThat(envVars.get(EnvironmentVariables.APICURIO_GITOPS_VALIDATE_HMAC_KEY).getValue())
+                .isEqualTo("user-supplied");
+    }
+
     private ApicurioRegistry3 deserialize(String path) {
         return ResourceFactory.deserialize(path, ApicurioRegistry3.class, CLASS_LOADER);
     }

@@ -42,6 +42,7 @@ import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_GITOPS
 import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_GITOPS_REPOS_DIR_SUFFIX;
 import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_GITOPS_REPOS_PREFIX;
 import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_GITOPS_REPOS_URL_SUFFIX;
+import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_GITOPS_VALIDATE_HMAC_KEY;
 import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_POLLING_STORAGE_ID;
 import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_STORAGE_KIND;
 import static io.apicurio.registry.operator.api.v1.ContainerNames.GITOPS_SYNC_CONTAINER_NAME;
@@ -63,6 +64,8 @@ public class GitOps {
     private static final String DEFAULT_REPO_DIR = "default";
     // Octal 0400 (r--------): read-only for the owner
     private static final int OWNER_READ_ONLY_MODE = 256;
+    // The key inside the GitOpsValidateHmacSecretResource Secret's data map.
+    public static final String HMAC_SECRET_DATA_KEY = "hmac-key";
 
     public static void configureGitOps(ApicurioRegistry3 primary, Deployment deployment,
             Map<String, EnvVar> env) {
@@ -71,6 +74,20 @@ public class GitOps {
 
                     addEnvVar(env, APICURIO_STORAGE_KIND, "gitops");
                     addEnvVar(env, APICURIO_FEATURES_EXPERIMENTAL_ENABLED, "true");
+
+                    // Shared across every replica (GitOpsValidateHmacSecretResource), so all
+                    // replicas can verify each other's self-describing validation task IDs
+                    // (#10836, #9600). A value the user set directly in spec.app.env wins, since
+                    // addEnvVar() only sets a key that isn't already present.
+                    addEnvVar(env, new EnvVarBuilder()
+                            .withName(APICURIO_GITOPS_VALIDATE_HMAC_KEY)
+                            .withNewValueFrom()
+                                .withNewSecretKeyRef()
+                                    .withName(getHmacSecretName(primary))
+                                    .withKey(HMAC_SECRET_DATA_KEY)
+                                .endSecretKeyRef()
+                            .endValueFrom()
+                            .build());
 
                     if (!isBlank(gitOps.getRegistryId())) {
                         addEnvVar(env, APICURIO_POLLING_STORAGE_ID, gitOps.getRegistryId());
@@ -389,5 +406,9 @@ public class GitOps {
 
     public static String getSshServiceName(ApicurioRegistry3 primary) {
         return primary.getMetadata().getName() + "-gitops-ssh-service";
+    }
+
+    public static String getHmacSecretName(ApicurioRegistry3 primary) {
+        return primary.getMetadata().getName() + "-gitops-validate-hmac";
     }
 }

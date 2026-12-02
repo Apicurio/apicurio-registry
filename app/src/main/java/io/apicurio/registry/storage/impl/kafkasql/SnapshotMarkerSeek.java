@@ -91,7 +91,7 @@ final class SnapshotMarkerSeek implements ConsumerRebalanceListener {
         } catch (KafkaException e) {
             log.warn("Reading the journal from the beginning: could not look up the offsets of journal "
                     + "partitions {}.", partitions, e);
-            unverifiedMarker.set(null);
+            scanFromBeginning(partitions);
             return;
         }
         List<TopicPartition> others = partitions.stream().filter(p -> !p.equals(markerPartition)).toList();
@@ -99,7 +99,7 @@ final class SnapshotMarkerSeek implements ConsumerRebalanceListener {
             log.info("Reading the journal from the beginning: partitions other than {} hold records, "
                     + "and the snapshot recorded the marker position for partition {} only.",
                     markerPartition, marker.partition());
-            unverifiedMarker.set(null);
+            scanFromBeginning(partitions);
             return;
         }
         // A real marker is a journal record, so its offset lies in [start, end). A seek at or past the end
@@ -115,12 +115,22 @@ final class SnapshotMarkerSeek implements ConsumerRebalanceListener {
             log.warn("Reading the journal from the beginning: the snapshot recorded marker offset {} for "
                     + "partition {}, outside the partition's offsets [{}, {}).", marker.offset(),
                     marker.partition(), markerStart, markerEnd);
-            unverifiedMarker.set(null);
+            scanFromBeginning(partitions);
             return;
         }
         log.info("Starting journal partition {} at the snapshot marker, offset {}.", marker.partition(),
                 marker.offset());
         consumer.seek(markerPartition, marker.offset());
+    }
+
+    /**
+     * Gives up on the recorded marker and rewinds the assigned partitions. On a first assignment the fresh
+     * group starts at the beginning anyway; on a later one the partitions would otherwise resume from the
+     * offsets auto-commit stored after the seek to the marker, past a marker that lies below them.
+     */
+    private void scanFromBeginning(Collection<TopicPartition> partitions) {
+        unverifiedMarker.set(null);
+        consumer.seekToBeginning(partitions);
     }
 
     /**

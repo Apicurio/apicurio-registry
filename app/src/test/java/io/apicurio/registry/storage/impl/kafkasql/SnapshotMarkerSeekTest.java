@@ -247,8 +247,8 @@ public class SnapshotMarkerSeekTest {
     void testStillRewindsWhenARebalanceLandsBeforeTheNextPoll() {
         marker.set(new JournalPosition(0, 40));
         SnapshotMarkerSeek listener = subscribeAndAssignP0();
-        // Auto-commit already committed the position after the record at the recorded offset.
-        consumer.commitSync(Map.of(P0, new OffsetAndMetadata(41)));
+        // Auto-commit already committed the seek position before the record was read.
+        consumer.commitSync(Map.of(P0, new OffsetAndMetadata(40)));
 
         Assertions.assertFalse(listener.checkRecord(0, 40, false, "snapshot"));
         // An eager rebalance revokes and reassigns the partition, discarding its pending rewind.
@@ -257,6 +257,22 @@ public class SnapshotMarkerSeekTest {
 
         Assertions.assertEquals(0, consumer.position(P0),
                 "Resuming from the committed offset would skip a marker below it");
+    }
+
+    @Test
+    void testRewindsWhenTheOffsetsLookupFailsOnAReassignment() {
+        marker.set(new JournalPosition(0, 40));
+        subscribeAndAssignP0();
+        // The rebalance lands before the first record of P0 is checked, after auto-commit stored the seek.
+        consumer.commitSync(Map.of(P0, new OffsetAndMetadata(40)));
+        endOffsetsFailure = new TimeoutException("end offsets");
+
+        consumer.rebalance(List.of());
+        consumer.rebalance(List.of(P0));
+
+        Assertions.assertEquals(0, consumer.position(P0),
+                "Resuming from the committed offset would skip a marker below it");
+        Assertions.assertNull(marker.get(), "Without a seek there is no position to check");
     }
 
     @Test

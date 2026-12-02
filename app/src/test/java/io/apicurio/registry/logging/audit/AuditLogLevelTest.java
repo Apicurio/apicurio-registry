@@ -3,14 +3,17 @@ package io.apicurio.registry.logging.audit;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.apicurio.registry.AbstractResourceTestBase;
 import io.apicurio.registry.rest.v3.beans.UpdateConfigurationProperty;
+import io.apicurio.registry.utils.tests.ApicurioTestTags;
 import io.apicurio.registry.utils.tests.TestUtils;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.http.ContentType;
 import io.restassured.response.Response;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Tag;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -18,12 +21,15 @@ import static io.restassured.RestAssured.given;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
  * The audit stream does not follow {@code apicurio.log.level}: an operator who quiets the registry's own
- * logs to WARN through the dynamic property still gets every audit event.
+ * logs to WARN through the dynamic property still gets every audit event, while setting the audit category
+ * itself above INFO does silence it.
  */
 @QuarkusTest
+@Tag(ApicurioTestTags.SLOW)
 public class AuditLogLevelTest extends AbstractResourceTestBase {
 
     private static final String LOG_LEVEL = "apicurio.log.level";
@@ -31,8 +37,11 @@ public class AuditLogLevelTest extends AbstractResourceTestBase {
 
     @AfterEach
     void restoreLogLevel() {
-        given().pathParam("name", LOG_LEVEL).delete("/registry/v3/admin/config/properties/{name}");
-        await().atMost(Duration.ofSeconds(30))
+        given().pathParam("name", LOG_LEVEL).delete("/registry/v3/admin/config/properties/{name}").then()
+                .statusCode(204);
+        // Held past one tick of the scheduled job, so a tick that read WARN before the delete cannot
+        // reapply it after this method returns.
+        await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(30))
                 .until(() -> Logger.getLogger(APICURIO_LOGGER).isLoggable(Level.INFO));
     }
 
@@ -64,6 +73,25 @@ public class AuditLogLevelTest extends AbstractResourceTestBase {
             assertEquals("/apis/registry/v3/groups", event.get("requestURI").asText());
             assertEquals(groupId, event.at("/objectRef/groupId").asText());
             assertEquals("success", event.get("outcome").asText());
+        }
+    }
+
+    @Test
+    void raisingTheAuditCategoryAboveInfoSuppressesTheEvents() {
+        Logger audit = Logger.getLogger(AuditLogSink.LOGGER_NAME);
+        Level configured = audit.getLevel();
+        try (AuditLogCapture capture = new AuditLogCapture()) {
+            capture.assertCapturing();
+            audit.setLevel(Level.WARNING);
+
+            Response response = given().contentType(ContentType.JSON)
+                    .body("{\"groupId\": \"" + TestUtils.generateGroupId() + "\"}")
+                    .post("/registry/v3/groups");
+            assertEquals(200, response.statusCode());
+            assertNotNull(response.getHeader(AuditEventFilter.AUDIT_ID_HEADER), "the event is still produced");
+            assertEquals(List.of(), capture.lines());
+        } finally {
+            audit.setLevel(configured);
         }
     }
 }

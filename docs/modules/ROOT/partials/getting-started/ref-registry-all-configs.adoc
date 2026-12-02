@@ -987,12 +987,12 @@ The following {registry} configuration options are available for each component 
 |`boolean`
 |`true`
 |`3.4.0`
-|Write audit events, one JSON object per line, to the `io.apicurio.registry.audit.events` logger at INFO level. That logger is pinned to INFO and does not follow `apicurio.log.level`. Has no effect when `apicurio.audit.enabled` is false.
+|Write audit events, one JSON object per line, to the `io.apicurio.registry.audit.events` logger at INFO level. That logger's level is set to INFO on its own, so it does not follow `apicurio.log.level`; setting it above INFO suppresses the events. Has no effect when `apicurio.audit.enabled` is false.
 |`apicurio.log.level`
 |`string [dynamic]`
 |`INFO`
 |`3.1.0`
-|Dynamic log level for Apicurio Registry. The audit event logger, `io.apicurio.registry.audit.events`, keeps its own INFO level and does not follow it.
+|Dynamic log level for Apicurio Registry. The audit event logger, `io.apicurio.registry.audit.events`, has its own INFO level and does not follow it.
 |===
 
 == mcp

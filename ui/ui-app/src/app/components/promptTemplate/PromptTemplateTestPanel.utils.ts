@@ -35,14 +35,12 @@ export const schemaForField = (entry: ReconciledVariable): VariableSchema => {
 };
 
 /**
- * Initial textarea text for an object/array variable, derived from its declared default.
- * The test panel keeps the raw text as the source of truth for these fields so keystrokes
- * are never re-formatted mid-type once the input happens to parse as valid JSON.
+ * Text for an object/array field built from a JSON value.
  *
  * Rules:
- *   undefined   -> ""      (no default declared)
- *   null        -> "null"  (explicit null default; preserved verbatim)
- *   string      -> as-is   (user-typed or default already stored as text)
+ *   undefined   -> ""      (no value)
+ *   null        -> "null"
+ *   string      -> as-is   (already text)
  *   object/etc  -> pretty JSON
  */
 export const initialObjectText = (value: unknown): string => {
@@ -52,69 +50,206 @@ export const initialObjectText = (value: unknown): string => {
     return JSON.stringify(value, null, 2);
 };
 
-export type TestPanelInitialState = {
-    values: Record<string, any>;
-    rawTexts: Record<string, string>;
+/** How a Test Prompt input is edited and parsed. Enums win over the declared type. */
+export type FieldKind = "string" | "integer" | "number" | "boolean" | "enum" | "json";
+
+export const fieldKind = (schema: VariableSchema): FieldKind => {
+    if (schema.enum && schema.enum.length > 0) {
+        return "enum";
+    }
+    switch ((schema.type || "string").toLowerCase()) {
+        case "integer":
+            return "integer";
+        case "number":
+            return "number";
+        case "boolean":
+            return "boolean";
+        case "object":
+        case "array":
+            return "json";
+        default:
+            return "string";
+    }
+};
+
+export type TestPanelField = {
+    name: string;
+    source: ReconciledVariable["source"];
+    schema: VariableSchema;
+    kind: FieldKind;
+};
+
+/** The Test Prompt inputs for a template: detected names first, then unused declarations. */
+export const buildPanelFields = (
+    template: string | undefined,
+    variables: Record<string, VariableSchema> | VariableSchema[] | undefined
+): TestPanelField[] => {
+    return reconcileTemplateVariables(extractTemplateVariableNames(template || ""), toDeclaredMap(variables))
+        .map((entry) => {
+            const schema = schemaForField(entry);
+            return { name: entry.name, source: entry.source, schema, kind: fieldKind(schema) };
+        });
 };
 
 /**
- * Build the initial values and rawTexts maps from a single reconciliation pass, so the
- * two can never drift apart. values covers every variable; rawTexts only carries entries
- * for object/array fields, where the textarea's raw text is the source of truth.
+ * One Test Prompt input. Only supplied inputs (Send ticked) are sent, so the server applies
+ * defaults and required checks to the rest. The raw text is kept exactly as typed, also while
+ * the input is not sent, and parsed on demand; booleans store "true"/"false" and enums the
+ * index of the chosen option.
  */
-export const buildInitialPanelState = (
-    template: string | undefined,
-    variables: Record<string, VariableSchema> | VariableSchema[] | undefined
-): TestPanelInitialState => {
-    const reconciled = reconcileTemplateVariables(
-        extractTemplateVariableNames(template || ""),
-        toDeclaredMap(variables)
-    );
-    const values: Record<string, any> = {};
-    const rawTexts: Record<string, string> = {};
-    reconciled.forEach((entry) => {
-        const schema = schemaForField(entry);
-        const type = (schema.type || "string").toLowerCase();
-        if (schema.default !== undefined) {
-            values[entry.name] = schema.default;
-        } else {
-            values[entry.name] = type === "boolean" ? false : "";
+export type FieldState = {
+    supplied: boolean;
+    raw: string;
+};
+
+/** Inputs start omitted: defaults are left to the server, not pre-filled. */
+export const OMITTED_FIELD: FieldState = { supplied: false, raw: "" };
+
+const INTEGER_TEXT = /^[+-]?\d+$/;
+const NUMBER_TEXT = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
+
+/** JSON.stringify would send Infinity (e.g. from 1e999) as null. */
+const hasNonFiniteNumber = (value: unknown): boolean => {
+    if (typeof value === "number") {
+        return !Number.isFinite(value);
+    }
+    if (value !== null && typeof value === "object") {
+        return Object.values(value).some(hasNonFiniteNumber);
+    }
+    return false;
+};
+
+export type ParsedField = { value: unknown } | { error: string };
+
+/** Parse the raw text of an input without changing it. Partial input yields an error. */
+export const parseFieldValue = (field: TestPanelField, raw: string): ParsedField => {
+    const text = raw.trim();
+    switch (field.kind) {
+        case "string":
+            return { value: raw };
+        case "integer":
+            if (!INTEGER_TEXT.test(text) || !Number.isSafeInteger(Number(text))) {
+                return { error: "Enter a whole number, or untick Send." };
+            }
+            return { value: Number(text) };
+        case "number":
+            if (!NUMBER_TEXT.test(text) || !Number.isFinite(Number(text))) {
+                return { error: "Enter a number, or untick Send." };
+            }
+            return { value: Number(text) };
+        case "boolean":
+            // A sent boolean is its checkbox: unchecked sends false.
+            return { value: raw === "true" };
+        case "enum": {
+            const options = field.schema.enum ?? [];
+            const index = Number(raw);
+            if (raw === "" || !Number.isInteger(index) || index < 0 || index >= options.length) {
+                return { error: "Choose a value, or untick Send." };
+            }
+            return { value: options[index] };
         }
-        if (type === "object" || type === "array") {
-            rawTexts[entry.name] = initialObjectText(schema.default);
+        case "json": {
+            if (text === "") {
+                return { error: "Enter JSON, or untick Send." };
+            }
+            let value: unknown;
+            try {
+                value = JSON.parse(text);
+            } catch {
+                return { error: "Not valid JSON yet. Fix it, or untick Send." };
+            }
+            if (hasNonFiniteNumber(value)) {
+                return { error: "Numbers must be finite. Fix it, or untick Send." };
+            }
+            return { value };
+        }
+    }
+};
+
+export type RenderVariables = {
+    /** The request body's variables: supplied, valid inputs only. */
+    variables: Record<string, unknown>;
+    /** Parse errors of supplied inputs, by name. Render is blocked while any exist. */
+    errors: Record<string, string>;
+};
+
+export const buildRenderVariables = (
+    fields: TestPanelField[],
+    states: Record<string, FieldState>
+): RenderVariables => {
+    const variables: Record<string, unknown> = {};
+    const errors: Record<string, string> = {};
+    fields.forEach((field) => {
+        const state = states[field.name] ?? OMITTED_FIELD;
+        if (!state.supplied) {
+            return;
+        }
+        const parsed = parseFieldValue(field, state.raw);
+        if ("error" in parsed) {
+            errors[field.name] = parsed.error;
+        } else {
+            variables[field.name] = parsed.value;
         }
     });
-    return { values, rawTexts };
+    return { variables, errors };
 };
 
-/** Values half of buildInitialPanelState, kept for callers/tests that only need one map. */
-export const buildInitialValues = (
-    template: string | undefined,
-    variables: Record<string, VariableSchema> | VariableSchema[] | undefined
-): Record<string, any> => {
-    return buildInitialPanelState(template, variables).values;
-};
-
-/** RawTexts half of buildInitialPanelState, kept for callers/tests that only need one map. */
-export const buildInitialRawTexts = (
-    template: string | undefined,
-    variables: Record<string, VariableSchema> | VariableSchema[] | undefined
-): Record<string, string> => {
-    return buildInitialPanelState(template, variables).rawTexts;
+/** The server treats a null default as no default. */
+const hasUsableDefault = (schema: VariableSchema): boolean => {
+    return schema.default !== undefined && schema.default !== null;
 };
 
 /**
- * Interpret the raw text of an object/array field. Valid JSON yields the parsed value;
- * anything else yields the raw string (the backend rejects it with a type validation
- * error on Render) plus a parseError flag the UI can surface. Empty text is not an
- * error: it just means the field is untouched.
+ * Raw text that supplies the declared default, for the "Use default" action, or undefined
+ * when there is no usable default or it does not fit the input (e.g. a default outside the enum).
  */
-export const parseObjectInput = (text: string): { value: any; parseError: boolean } => {
-    try {
-        return { value: JSON.parse(text), parseError: false };
-    } catch {
-        return { value: text, parseError: text.trim() !== "" };
+export const defaultFieldText = (field: TestPanelField): string | undefined => {
+    const value = field.schema.default;
+    if (!hasUsableDefault(field.schema)) {
+        return undefined;
     }
+    switch (field.kind) {
+        case "enum": {
+            const index = (field.schema.enum ?? []).findIndex((option) => option === value);
+            return index < 0 ? undefined : String(index);
+        }
+        case "boolean":
+            return typeof value === "boolean" ? String(value) : undefined;
+        case "json":
+            return initialObjectText(value);
+        default:
+            return typeof value === "object" ? JSON.stringify(value) : String(value);
+    }
+};
+
+/**
+ * What the server does with an input that is not sent, matching PromptRenderingService.
+ * A default can itself fail validation, so the hint never promises a successful render.
+ */
+export const omittedFieldHint = (schema: VariableSchema): string => {
+    const defaultText = hasUsableDefault(schema) ? JSON.stringify(schema.default) : undefined;
+    if (schema.required) {
+        return defaultText === undefined
+            ? "Not sent. The server will report this required variable as missing."
+            : `Not sent. The server uses the default ${defaultText}, but still reports this required variable as missing.`;
+    }
+    return defaultText === undefined
+        ? "Not sent."
+        : `Not sent. The server uses the default ${defaultText}.`;
+};
+
+/** A minimum/maximum the value breaks. The value is still sent, so the server's own validation shows. */
+export const constraintWarning = (schema: VariableSchema, value: unknown): string | undefined => {
+    if (typeof value !== "number") {
+        return undefined;
+    }
+    if (schema.minimum !== undefined && value < schema.minimum) {
+        return `Below the minimum of ${schema.minimum}. The server will report it.`;
+    }
+    if (schema.maximum !== undefined && value > schema.maximum) {
+        return `Above the maximum of ${schema.maximum}. The server will report it.`;
+    }
+    return undefined;
 };
 
 /**
@@ -129,20 +264,6 @@ export const buildContentKey = (
     variables: Record<string, VariableSchema> | VariableSchema[] | undefined
 ): string => {
     return JSON.stringify([template ?? null, variables ?? null]);
-};
-
-export const coerceEnumValue = (val: string, type: string): any => {
-    if (val === "") return "";
-    switch (type) {
-        case "integer":
-            return parseInt(val, 10);
-        case "number":
-            return parseFloat(val);
-        case "boolean":
-            return val === "true";
-        default:
-            return val;
-    }
 };
 
 /** Stable key for the artifact version currently shown in the Test Prompt panel. */

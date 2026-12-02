@@ -1,4 +1,4 @@
-FROM registry.access.redhat.com/ubi10/openjdk-21-runtime@sha256:6e31d14913ef7655fee3c7f7060125c2e240145ff8ae8825d972842891f03ee9
+FROM registry.access.redhat.com/ubi10/openjdk-21-runtime@sha256:3bdbf63ce4c194b4adba99b0721e8d6d8398b5c99fc34f201bc2b6baadd20900
 
 ENV LANGUAGE='en_US:en'
 

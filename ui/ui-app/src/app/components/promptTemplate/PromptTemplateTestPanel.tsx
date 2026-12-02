@@ -27,8 +27,9 @@ import {
     constraintWarning,
     defaultFieldText,
     FieldState,
-    OMITTED_FIELD,
+    fieldStateOf,
     omittedFieldHint,
+    ownEntry,
     parseFieldValue,
     TestPanelField
 } from "./PromptTemplateTestPanel.utils";
@@ -86,7 +87,7 @@ export const PromptTemplateTestPanel: FunctionComponent<PromptTemplateTestPanelP
 
     const renderControl = (field: TestPanelField, state: FieldState): ReactNode => {
         const id = `var-${field.name}`;
-        const validated = inputErrors[field.name] ? "error" : "default";
+        const validated = ownEntry(inputErrors, field.name) ? "error" : "default";
         const placeholder = !state.supplied && state.raw === "" ? "Not sent" : undefined;
 
         switch (field.kind) {
@@ -147,13 +148,14 @@ export const PromptTemplateTestPanel: FunctionComponent<PromptTemplateTestPanelP
     const renderHelp = (field: TestPanelField, state: FieldState): ReactNode => {
         const items: ReactNode[] = [];
         const parsed = parseFieldValue(field, state.raw);
+        const inputError = ownEntry(inputErrors, field.name);
         if (!state.supplied) {
             items.push(<HelperTextItem key="omitted">{omittedFieldHint(field.schema)}</HelperTextItem>);
             if ("error" in parsed && state.raw !== "") {
                 items.push(<HelperTextItem key="kept">This text is not valid yet. It is kept, but not sent.</HelperTextItem>);
             }
-        } else if (inputErrors[field.name]) {
-            items.push(<HelperTextItem key="input" variant="error">{inputErrors[field.name]}</HelperTextItem>);
+        } else if (inputError) {
+            items.push(<HelperTextItem key="input" variant="error">{inputError}</HelperTextItem>);
         } else if ("value" in parsed) {
             const warning = constraintWarning(field.schema, parsed.value);
             if (warning) {
@@ -229,7 +231,7 @@ export const PromptTemplateTestPanel: FunctionComponent<PromptTemplateTestPanelP
             <CardBody>
                 <Form className="test-panel-form">
                     {fields.map((field) => {
-                        const state = states[field.name] ?? OMITTED_FIELD;
+                        const state = fieldStateOf(states, field.name);
                         return (
                             <FormGroup
                                 key={`${field.source}-${field.name}`}

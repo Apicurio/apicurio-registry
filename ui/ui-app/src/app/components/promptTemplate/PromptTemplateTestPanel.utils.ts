@@ -34,22 +34,6 @@ export const schemaForField = (entry: ReconciledVariable): VariableSchema => {
     return entry.schema ?? defaultSchemaForDetected();
 };
 
-/**
- * Text for an object/array field built from a JSON value.
- *
- * Rules:
- *   undefined   -> ""      (no value)
- *   null        -> "null"
- *   string      -> as-is   (already text)
- *   object/etc  -> pretty JSON
- */
-export const initialObjectText = (value: unknown): string => {
-    if (value === undefined) return "";
-    if (value === null) return "null";
-    if (typeof value === "string") return value;
-    return JSON.stringify(value, null, 2);
-};
-
 /** How a Test Prompt input is edited and parsed. Enums win over the declared type. */
 export type FieldKind = "string" | "integer" | "number" | "boolean" | "enum" | "json";
 
@@ -104,6 +88,19 @@ export type FieldState = {
 
 /** Inputs start omitted: defaults are left to the server, not pre-filled. */
 export const OMITTED_FIELD: FieldState = { supplied: false, raw: "" };
+
+/**
+ * The entry for a variable name in a map keyed by name. Only own entries count: names such as
+ * "constructor" or "toString" are valid variables and must not resolve to Object.prototype members.
+ */
+export const ownEntry = <T>(map: Record<string, T>, name: string): T | undefined => {
+    return Object.prototype.hasOwnProperty.call(map, name) ? map[name] : undefined;
+};
+
+/** The state of an input. Inputs without their own entry are omitted. */
+export const fieldStateOf = (states: Record<string, FieldState>, name: string): FieldState => {
+    return ownEntry(states, name) ?? OMITTED_FIELD;
+};
 
 const INTEGER_TEXT = /^[+-]?\d+$/;
 const NUMBER_TEXT = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
@@ -177,21 +174,22 @@ export const buildRenderVariables = (
     fields: TestPanelField[],
     states: Record<string, FieldState>
 ): RenderVariables => {
-    const variables: Record<string, unknown> = {};
-    const errors: Record<string, string> = {};
+    // Collected as entries: assigning a "__proto__" key would set the prototype instead of a value.
+    const variables: [string, unknown][] = [];
+    const errors: [string, string][] = [];
     fields.forEach((field) => {
-        const state = states[field.name] ?? OMITTED_FIELD;
+        const state = fieldStateOf(states, field.name);
         if (!state.supplied) {
             return;
         }
         const parsed = parseFieldValue(field, state.raw);
         if ("error" in parsed) {
-            errors[field.name] = parsed.error;
+            errors.push([field.name, parsed.error]);
         } else {
-            variables[field.name] = parsed.value;
+            variables.push([field.name, parsed.value]);
         }
     });
-    return { variables, errors };
+    return { variables: Object.fromEntries(variables), errors: Object.fromEntries(errors) };
 };
 
 /** The server treats a null default as no default. */
@@ -200,8 +198,10 @@ const hasUsableDefault = (schema: VariableSchema): boolean => {
 };
 
 /**
- * Raw text that supplies the declared default, for the "Use default" action, or undefined
- * when there is no usable default or it does not fit the input (e.g. a default outside the enum).
+ * Raw text that supplies exactly the declared default, for the "Use default" action, or
+ * undefined when there is no usable default or the input cannot send it as declared (e.g. a
+ * default outside the enum, or a string default on a number input). Sending a converted value
+ * would hide the type error the server reports when the input is not sent.
  */
 export const defaultFieldText = (field: TestPanelField): string | undefined => {
     const value = field.schema.default;
@@ -215,10 +215,15 @@ export const defaultFieldText = (field: TestPanelField): string | undefined => {
         }
         case "boolean":
             return typeof value === "boolean" ? String(value) : undefined;
+        case "integer":
+            return Number.isSafeInteger(value) ? String(value) : undefined;
+        case "number":
+            return typeof value === "number" && Number.isFinite(value) ? String(value) : undefined;
         case "json":
-            return initialObjectText(value);
-        default:
-            return typeof value === "object" ? JSON.stringify(value) : String(value);
+            // The default is a JSON value, not typed text, so a string default stays a JSON string.
+            return JSON.stringify(value, null, 2);
+        case "string":
+            return typeof value === "string" ? value : undefined;
     }
 };
 

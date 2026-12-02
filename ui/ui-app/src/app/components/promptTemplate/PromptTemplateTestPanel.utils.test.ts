@@ -7,7 +7,7 @@ import {
     constraintWarning,
     defaultFieldText,
     fieldKind,
-    initialObjectText,
+    FieldState,
     omittedFieldHint,
     parseFieldValue,
     renderErrorMessage,
@@ -130,6 +130,26 @@ describe("buildRenderVariables", () => {
             }
         });
     });
+
+    it("treats names inherited from Object.prototype as ordinary inputs", () => {
+        const protoFields = buildPanelFields("{{constructor}} {{toString}} {{__proto__}}", {
+            // A computed key is a real entry; a plain __proto__ key would set the literal's prototype.
+            ["__proto__"]: { type: "integer" }
+        });
+        expect(buildRenderVariables(protoFields, {})).toEqual({ variables: {}, errors: {} });
+
+        const states: Record<string, FieldState> = {
+            constructor: { supplied: true, raw: "a" },
+            toString: { supplied: true, raw: "b" },
+            ["__proto__"]: { supplied: true, raw: "7" }
+        };
+        expect(JSON.stringify(buildRenderVariables(protoFields, states).variables))
+            .toBe("{\"constructor\":\"a\",\"toString\":\"b\",\"__proto__\":7}");
+
+        const invalid = buildRenderVariables(protoFields, { ...states, ["__proto__"]: { supplied: true, raw: "x" } });
+        expect(Object.keys(invalid.errors)).toEqual(["__proto__"]);
+        expect(invalid.errors["__proto__"]).toBe("Enter a whole number, or untick Send.");
+    });
 });
 
 describe("parseFieldValue", () => {
@@ -193,16 +213,41 @@ describe("defaultFieldText", () => {
     it("turns a usable default into the text that supplies it", () => {
         expect(defaultFieldText(field("s", { type: "string", default: "formal" }))).toBe("formal");
         expect(defaultFieldText(field("n", { type: "integer", default: 3 }))).toBe("3");
+        expect(defaultFieldText(field("x", { type: "number", default: 2.5 }))).toBe("2.5");
         expect(defaultFieldText(field("f", { type: "boolean", default: false }))).toBe("false");
         expect(defaultFieldText(field("c", { enum: ["a", "b"], default: "b" }))).toBe("1");
         expect(defaultFieldText(field("j", { type: "object", default: { a: 1 } }))).toBe("{\n  \"a\": 1\n}");
     });
 
-    it("offers no default when there is none, it is null, or it does not fit the input", () => {
+    it("keeps a string default on an object input a JSON string instead of parsing its contents", () => {
+        expect(defaultFieldText(field("j", { type: "object", default: "{}" }))).toBe("\"{}\"");
+    });
+
+    it("supplies exactly the declared value, so parsing its text gives the default back", () => {
+        const schemas: VariableSchema[] = [
+            { type: "string", default: " spaced " },
+            { type: "integer", default: -7 },
+            { type: "number", default: 1e21 },
+            { type: "boolean", default: true },
+            { enum: [80, 443], default: 443 },
+            { type: "object", default: "{}" },
+            { type: "array", default: [1, { a: null }] }
+        ];
+        schemas.forEach((schema) => {
+            const input = field("v", schema);
+            expect(parseFieldValue(input, defaultFieldText(input) ?? "")).toEqual({ value: schema.default });
+        });
+    });
+
+    it("offers no default when there is none, it is null, or the input cannot send it as declared", () => {
         expect(defaultFieldText(field("s", { type: "string" }))).toBeUndefined();
         expect(defaultFieldText(field("j", { type: "object", default: null }))).toBeUndefined();
         expect(defaultFieldText(field("c", { enum: ["a", "b"], default: "z" }))).toBeUndefined();
         expect(defaultFieldText(field("f", { type: "boolean", default: "yes" }))).toBeUndefined();
+        expect(defaultFieldText(field("s", { type: "string", default: 5 }))).toBeUndefined();
+        expect(defaultFieldText(field("n", { type: "integer", default: "5" }))).toBeUndefined();
+        expect(defaultFieldText(field("n", { type: "integer", default: 2.5 }))).toBeUndefined();
+        expect(defaultFieldText(field("x", { type: "number", default: "2.5" }))).toBeUndefined();
     });
 });
 
@@ -260,32 +305,6 @@ describe("shouldAcceptRenderResponse", () => {
 
     it("rejects a stale response after the version identity changes", () => {
         expect(shouldAcceptRenderResponse(3, 3, "g::a::1", "g::a::2")).toBe(false);
-    });
-});
-
-describe("initialObjectText", () => {
-    it("returns an empty string for undefined (no declared default)", () => {
-        expect(initialObjectText(undefined)).toBe("");
-    });
-
-    it("returns the literal string 'null' for an explicit null default", () => {
-        expect(initialObjectText(null)).toBe("null");
-    });
-
-    it("passes strings through unchanged (user-typed raw text)", () => {
-        expect(initialObjectText("{\"partial\":")).toBe("{\"partial\":");
-    });
-
-    it("pretty-prints an object default", () => {
-        expect(initialObjectText({ a: 1 })).toBe("{\n  \"a\": 1\n}");
-    });
-
-    it("pretty-prints an empty object", () => {
-        expect(initialObjectText({})).toBe("{}");
-    });
-
-    it("pretty-prints an array default", () => {
-        expect(initialObjectText([1, 2])).toBe("[\n  1,\n  2\n]");
     });
 });
 

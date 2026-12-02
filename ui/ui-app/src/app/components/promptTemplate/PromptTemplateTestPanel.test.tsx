@@ -159,6 +159,37 @@ describe("PromptTemplateTestPanel input presence", () => {
         expect(screen.queryByText("Not valid JSON yet. Fix it, or untick Send.")).not.toBeInTheDocument();
     });
 
+    it("handles variable names inherited from Object.prototype like any other input", async () => {
+        renderPromptTemplate.mockResolvedValue({ rendered: "rendered text" });
+        render(panel({}, "{{constructor}} {{toString}} {{__proto__}}"));
+
+        for (const name of ["constructor", "toString", "__proto__"]) {
+            expect(sendBox(name)).not.toBeChecked();
+            expect(screen.getByLabelText(name)).toHaveValue("");
+            expect(screen.getByLabelText(name)).toHaveAttribute("aria-invalid", "false");
+        }
+        expect(renderButton()).toBeEnabled();
+
+        fireEvent.change(screen.getByLabelText("constructor"), { target: { value: "a" } });
+        fireEvent.change(screen.getByLabelText("toString"), { target: { value: "b" } });
+        fireEvent.change(screen.getByLabelText("__proto__"), { target: { value: "c" } });
+        fireEvent.click(renderButton());
+
+        expect(await screen.findByText("rendered text")).toBeInTheDocument();
+        expect(JSON.stringify(renderPromptTemplate.mock.lastCall?.[3]))
+            .toBe("{\"constructor\":\"a\",\"toString\":\"b\",\"__proto__\":\"c\"}");
+    });
+
+    it("sends a string default on an object input as a string with Use default", async () => {
+        renderPromptTemplate.mockResolvedValue({ rendered: "rendered text" });
+        render(panel({ cfg: { type: "object", default: "{}" } }, "{{cfg}}"));
+
+        fireEvent.click(screen.getByRole("button", { name: "Use default for cfg" }));
+
+        expect(screen.getByLabelText("cfg")).toHaveValue("\"{}\"");
+        await renderAndExpectPayload({ cfg: "{}" });
+    });
+
     it("sends a typed JSON null as null", async () => {
         renderPromptTemplate.mockResolvedValue({ rendered: "rendered text" });
         render(panel({ cfg: { type: "object" } }, "{{cfg}}"));

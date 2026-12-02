@@ -8,7 +8,7 @@ import {
     buildVersionIdentity,
     defaultFieldText,
     FieldState,
-    OMITTED_FIELD,
+    fieldStateOf,
     renderErrorMessage,
     shouldAcceptRenderResponse,
     TestPanelField
@@ -102,7 +102,7 @@ export const usePromptTemplateTestPanelState = (
 
     // Any change to what is entered or sent invalidates the shown result (see isStale).
     const updateField = (name: string, update: (current: FieldState) => FieldState): void => {
-        setStates(prev => ({ ...prev, [name]: update(prev[name] ?? OMITTED_FIELD) }));
+        setStates(prev => ({ ...prev, [name]: update(fieldStateOf(prev, name)) }));
         setInputsRevision(prev => prev + 1);
     };
 

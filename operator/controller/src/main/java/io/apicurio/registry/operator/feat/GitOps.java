@@ -429,6 +429,22 @@ public class GitOps {
         return gitOps.getPersistence() != null;
     }
 
+    /**
+     * Whether persistence is configured, regardless of mode (push or pull) or whether the claim is
+     * operator-managed or an {@code existingClaim}. A {@code ReadWriteOnce} claim can only be mounted
+     * by one pod at a time either way, so this is what {@link ActivationConditions}'s HPA and
+     * PodDisruptionBudget conditions need to check -- {@link #isOperatorManagedPersistentVolumeClaim}
+     * is narrower (false for {@code existingClaim}) and isn't the right check for that.
+     */
+    public static boolean isPersistenceEnabled(ApicurioRegistry3 primary) {
+        return isEnabled(primary) && ofNullable(primary.getSpec())
+                .map(ApicurioRegistry3Spec::getApp)
+                .map(AppSpec::getStorage)
+                .map(StorageSpec::getGitops)
+                .map(GitOpsSpec::getPersistence)
+                .isPresent();
+    }
+
     public static boolean isOperatorManagedPersistentVolumeClaim(ApicurioRegistry3 primary) {
         return isEnabled(primary) && ofNullable(primary.getSpec())
                 .map(ApicurioRegistry3Spec::getApp)

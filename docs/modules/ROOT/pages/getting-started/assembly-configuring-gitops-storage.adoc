@@ -844,6 +844,8 @@ spec:
 
 `persistence` is only valid with a single replica and without autoscaling, for the same reason push mode is: see the `IMPORTANT` note above.
 
+The {operator} never deletes an operator-managed claim on its own, including when you remove `persistence` from the spec: the claim holds real data, and deleting it could lose it depending on the storage class's reclaim policy. Removing `persistence` leaves the claim in place, unused; delete it yourself once you've confirmed it's no longer needed. Deleting the `ApicurioRegistry3` resource itself still deletes the claim, since the {operator} owns it.
+
 
 [id="gitops-convergence-window_{context}"]
 === Convergence window

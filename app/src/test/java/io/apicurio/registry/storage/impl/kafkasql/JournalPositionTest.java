@@ -54,6 +54,16 @@ public class JournalPositionTest {
                 "5".getBytes(StandardCharsets.UTF_8)));
     }
 
+    @Test
+    void testHalfPresentPositionNamesTheMissingHeader() {
+        assertRejectedWith(missing(JournalPosition.OFFSET_HEADER), headers("0", null));
+        assertRejectedWith(missing(JournalPosition.PARTITION_HEADER), headers(null, "5"));
+        assertRejectedWith(missing(JournalPosition.OFFSET_HEADER), new RecordHeaders()
+                .add("journal-partition", "0".getBytes(StandardCharsets.UTF_8)).add("journal-offset", null));
+        assertRejectedWith(missing(JournalPosition.PARTITION_HEADER), new RecordHeaders()
+                .add("journal-partition", null).add("journal-offset", "5".getBytes(StandardCharsets.UTF_8)));
+    }
+
     private static ConsumerRecord<String, String> snapshotRecord(String key, Headers headers) {
         return new ConsumerRecord<>("snapshots", 0, 0L, ConsumerRecord.NO_TIMESTAMP, TimestampType.NO_TIMESTAMP_TYPE,
                 ConsumerRecord.NULL_SIZE, ConsumerRecord.NULL_SIZE, key, "/store/snapshot.sql.gz", headers,
@@ -63,6 +73,16 @@ public class JournalPositionTest {
     private static void assertRejected(Headers headers) {
         Assertions.assertThrows(IllegalArgumentException.class, () -> JournalPosition.fromHeaders(headers),
                 () -> "Accepted " + headers);
+    }
+
+    private static String missing(String header) {
+        return "missing " + header + " header";
+    }
+
+    private static void assertRejectedWith(String message, Headers headers) {
+        IllegalArgumentException e = Assertions.assertThrows(IllegalArgumentException.class,
+                () -> JournalPosition.fromHeaders(headers), () -> "Accepted " + headers);
+        Assertions.assertEquals(message, e.getMessage());
     }
 
     private static Headers headers(String partition, String offset) {

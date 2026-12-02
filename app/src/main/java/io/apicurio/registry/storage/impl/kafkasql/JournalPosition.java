@@ -42,8 +42,14 @@ record JournalPosition(int partition, long offset) {
         if (partition == null && offset == null) {
             return null;
         }
-        JournalPosition position = new JournalPosition(Integer.parseInt(headerValue(partition)),
-                Long.parseLong(headerValue(offset)));
+        String partitionValue = headerValue(partition);
+        String offsetValue = headerValue(offset);
+        if (partitionValue == null || offsetValue == null) {
+            throw new IllegalArgumentException(
+                    "missing " + (partitionValue == null ? PARTITION_HEADER : OFFSET_HEADER) + " header");
+        }
+        JournalPosition position = new JournalPosition(Integer.parseInt(partitionValue),
+                Long.parseLong(offsetValue));
         if (position.partition() < 0 || position.offset() < 0) {
             throw new IllegalArgumentException("negative journal position " + position);
         }

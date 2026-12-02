@@ -20,7 +20,7 @@ import java.util.stream.Stream;
  * Checks that the reference finder, dereferencer and canonicalizer agree on which lines are
  * <code>#import</code> directives, since they all rely on the same block-string tracking.
  */
-public class GraphQLImportConsistencyTest {
+class GraphQLImportConsistencyTest {
 
     private static final String IMPORTED = "common-types.graphql";
     private static final String NOT_IMPORTED = "not-a-reference.graphql";
@@ -61,7 +61,7 @@ public class GraphQLImportConsistencyTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("documents")
-    public void testFinderDereferencerAndCanonicalizerAgree(String name, String sdl, Set<String> expected) {
+    void testFinderDereferencerAndCanonicalizerAgree(String name, String sdl, Set<String> expected) {
         TypedContent content = TypedContent.create(ContentHandle.create(sdl), ContentTypes.APPLICATION_GRAPHQL);
 
         Set<ExternalReference> refs = new GraphQLReferenceFinder().findExternalReferences(content);

@@ -233,6 +233,17 @@ public class SnapshotMarkerSeekTest {
     }
 
     @Test
+    void testRewindsWhenTheMarkerIsReadAtAnotherOffset() {
+        // processRecordsUntilSnapshot reports isMarker for any copy of the marker, wherever it is read.
+        marker.set(new JournalPosition(0, 40));
+        SnapshotMarkerSeek listener = subscribeAndAssignP0();
+
+        Assertions.assertFalse(listener.checkRecord(0, 41, true, "snapshot"));
+
+        Assertions.assertEquals(0, consumer.position(P0));
+    }
+
+    @Test
     void testStillRewindsWhenARebalanceLandsBeforeTheNextPoll() {
         marker.set(new JournalPosition(0, 40));
         SnapshotMarkerSeek listener = subscribeAndAssignP0();
@@ -253,11 +264,14 @@ public class SnapshotMarkerSeekTest {
         marker.set(new JournalPosition(0, 40));
         SnapshotMarkerSeek listener = subscribeAndAssignP0();
         Assertions.assertFalse(listener.checkRecord(0, 40, false, "snapshot"));
+        // The rescan has read past the start of P0.
+        consumer.seek(P0, 45);
 
         // A cooperative rebalance that keeps P0 and adds nothing still calls the listener.
         listener.onPartitionsAssigned(List.of());
 
         Assertions.assertEquals(0, emptySeekToBeginningCalls);
+        Assertions.assertEquals(45, consumer.position(P0));
     }
 
     @Test

@@ -69,7 +69,7 @@ public class GitOpsConfig extends AbstractPollingStorageConfig {
     int validateMaxTasks;
 
     @ConfigProperty(name = "apicurio.gitops.validate.hmac-key")
-    @Info(category = CATEGORY_GITOPS, experimental = true, description = """
+    @Info(category = CATEGORY_GITOPS, description = """
             Shared HMAC key for signing self-describing validation task IDs. \
             Required for multi-replica deployments so all replicas can verify \
             each other's task IDs. If unset, a random key is generated at startup \
@@ -77,7 +77,7 @@ public class GitOpsConfig extends AbstractPollingStorageConfig {
     Optional<String> validateHmacKeyConfig;
 
     @ConfigProperty(name = "apicurio.gitops.validate.grace-period.seconds", defaultValue = "5")
-    @Info(category = CATEGORY_GITOPS, experimental = true, description = """
+    @Info(category = CATEGORY_GITOPS, description = """
             Grace period in seconds before a replica starts validation for a task ID \
             it did not create, giving the replica that created it a chance to finish first. \
             If you cannot configure session affinity, or see too much repeated validation \

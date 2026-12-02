@@ -277,3 +277,25 @@ Before 3.4, the request succeeded, and `+GET /system/uiConfig+` reported the sto
 From 3.4, a value stored this way before the upgrade is also ignored while the gate is off: a deployment that turned a feature on through this API, without setting the gate, stops showing it after the upgrade.
 Set `apicurio.features.experimental.enabled=true` to keep it enabled.
 Today the only property this affects is `apicurio.ui.features.agents.enabled`, which controls whether the UI shows the Agents tab.
+
+
+// ref-upgrading-to-3-4-gitops
+[id="upgrading-to-3-4-gitops_{context}"]
+== Changes to GitOps storage in {registry} 3.4
+
+:_mod-docs-content-type: REFERENCE
+
+[role="_abstract"]
+GitOps storage ships as a supported feature from {registry} 3.4. KubernetesOps remains experimental; this change does not apply to it.
+
+The experimental gate is no longer needed::
+`apicurio.features.experimental.enabled=true` is no longer required for `apicurio.storage.kind=gitops`, and every `apicurio.gitops.*` and `apicurio.polling-storage.*` property.
+Leaving the gate set does no harm.
+If you deploy with the {operator}, it no longer sets `APICURIO_FEATURES_EXPERIMENTAL_ENABLED=true` on GitOps deployments; remove it from `podTemplateSpec` if you added it yourself.
+Before 3.4, that env var silently enabled *every* experimental feature in the pod, not just GitOps -- for example `apicurio.agents.enabled` or `apicurio.search.index.enabled`, if you also set those. A GitOps deployment that relied on that side effect to use another experimental feature, without setting the gate itself, stops enabling it after the upgrade; set the gate explicitly to keep it enabled.
+The gate is still required for `apicurio.storage.kind=kubernetesops`, which remains experimental.
+
+[role="_additional-resources"]
+.Additional resources
+* xref:getting-started/assembly-configuring-gitops-storage.adoc[]
+

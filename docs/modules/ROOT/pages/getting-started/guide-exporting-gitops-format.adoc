@@ -9,9 +9,7 @@ include::{mod-loc}shared/all-attributes.adoc[]
 You can export {registry} data in a format that is directly loadable by a GitOps-configured registry instance.
 This enables a migration path from a SQL-backed registry to GitOps storage: export the data, commit it to a Git repository, and point a new registry instance at the repository.
 
-IMPORTANT: The GitOps export format (`gitops-v0`) is *experimental* and is intended for migrating to GitOps storage.
-The data format (`*-v0`) might change in future releases.
-The export itself does not require the experimental features gate (`apicurio.features.experimental.enabled`) -- it is primarily used to migrate data from a SQL or KafkaSQL registry to GitOps, where enabling the gate on the source would be unnecessary.
+IMPORTANT: The GitOps export format (`gitops-v0`) is intended for migrating to GitOps storage, and might change in a future release.
 The GitOps format *cannot* be imported back through the `/admin/import` endpoint -- that endpoint only reads the default export format.
 For backups that can be restored with `/admin/import`, use the default export format (omit the `format` parameter).
 See https://github.com/Apicurio/apicurio-registry/issues/11184[#11184] for planned import support.

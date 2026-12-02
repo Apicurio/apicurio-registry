@@ -23,8 +23,6 @@ Configure {registry} to use a Git repository as the source of registry data. Wit
 [role="_abstract"]
 GitOps storage is a read-only storage variant that loads registry data from a Git repository. You declare the desired state of the registry in files, and the registry serves that state, so all changes flow through your Git workflow with reviews, history, and rollbacks.
 
-IMPORTANT: GitOps storage is an *experimental* feature. You must enable the experimental features gate (`APICURIO_FEATURES_EXPERIMENTAL_ENABLED=true`) to use it.
-
 *Architecture*
 
 GitOps storage uses a polling-based architecture with blue-green database switching:
@@ -267,7 +265,6 @@ You can configure {registry} to load its data from a single Git repository that 
 ----
 APICURIO_STORAGE_KIND=gitops
 APICURIO_POLLING_STORAGE_ID=main
-APICURIO_FEATURES_EXPERIMENTAL_ENABLED=true
 ----
 . Mount the local clone of the repository into the registry container at `/repos/default`. A read-only mount is sufficient for serving content, because the registry does not write to the repository. If you use dry-run validation, mount the workspace writable instead, because the registry writes validation request files under the workspace directory. The mount path is the workspace directory (`apicurio.gitops.workspace`, default `/repos`) combined with the repository directory name (`apicurio.gitops.repo.dir`, default `default`).
 +
@@ -506,8 +503,6 @@ endif::[]
 
 [role="_abstract"]
 You configure GitOps storage with {registry} configuration properties for the registry and with environment variables for the GitOps sync container.
-
-All GitOps storage properties are experimental and require `apicurio.features.experimental.enabled=true`.
 
 .Registry configuration properties
 [cols="3,2,3", options="header"]

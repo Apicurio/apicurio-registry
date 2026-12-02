@@ -185,6 +185,9 @@ The following existing behaviors change for client applications using {registry}
 Schema resolver cache keys::
 The schema resolver now treats a global ID or content ID of `0` as unset and does not cache lookup results under either ID. For applications that use `0` as a placeholder, lookups now reach the registry instead of potentially returning an unrelated schema cached by a content-ID or content-hash lookup. See https://github.com/Apicurio/apicurio-registry/issues/11193[issue #11193].
 
+Schema resolver cache keys::
+The schema resolver no longer caches results with an unset global ID or content ID (`0`) under that ID. A lookup for ID `0` now reaches the registry instead of potentially returning an unrelated schema cached by a content-ID or content-hash lookup.
+
 Replacing the versions of a branch::
 `+PUT /groups/{groupId}/artifacts/{artifactId}/branches/{branchId}/versions+` returns HTTP 404 when a listed version does not exist, and HTTP 409 when the same version is listed more than once.
 Before 3.4, both requests failed with HTTP 500.

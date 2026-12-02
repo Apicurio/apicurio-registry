@@ -241,6 +241,12 @@ public class SnapshotMarkerSeekTest {
         Assertions.assertFalse(listener.checkRecord(0, 41, true, "snapshot"));
 
         Assertions.assertEquals(0, consumer.position(P0));
+        Assertions.assertNull(marker.get());
+        // A committed offset above the recorded marker, which a missing rewind would resume from.
+        consumer.commitSync(Map.of(P0, new OffsetAndMetadata(45)));
+        consumer.rebalance(List.of());
+        consumer.rebalance(List.of(P0));
+        Assertions.assertEquals(0, consumer.position(P0), "Every later assignment must rewind again");
     }
 
     @Test

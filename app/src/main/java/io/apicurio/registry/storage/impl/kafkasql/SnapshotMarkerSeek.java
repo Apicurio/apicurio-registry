@@ -29,10 +29,10 @@ import java.util.function.BooleanSupplier;
  * <p>
  * When a precondition fails, or the partition offsets cannot be looked up, the listener clears the marker
  * reference and rewinds the consumer, which then reads the whole journal and scans for the marker, as it
- * does for snapshots without a recorded position. When the record at the recorded position turns out not
- * to be the marker, {@link #checkRecord} does the same. In both cases every later assignment repeats the
- * rewind until the marker is found. Runs on the consumer thread: the listener inside poll(),
- * {@link #checkRecord} between polls.
+ * does for snapshots without a recorded position. When the first record read from the marker partition is
+ * not the marker at the recorded offset, {@link #checkRecord} does the same. In both cases every later
+ * assignment repeats the rewind until the marker is found. Runs on the consumer thread: the listener inside
+ * poll(), {@link #checkRecord} between polls.
  */
 final class SnapshotMarkerSeek implements ConsumerRebalanceListener {
 
@@ -142,22 +142,24 @@ final class SnapshotMarkerSeek implements ConsumerRebalanceListener {
      * Checks a record read while scanning for the marker. The first record read from the marker partition
      * after a seek to the recorded position must be the marker itself.
      *
-     * @return {@code false} when that record is not the marker: the consumer is rewound to the beginning
-     *         of the journal, and the caller must drop the rest of the batch it was reading
+     * @return {@code false} when that record is not the marker at the recorded offset: the consumer is
+     *         rewound to the beginning of the journal, and the caller must drop the rest of the batch it
+     *         was reading
      */
     boolean checkRecord(int partition, long offset, boolean isMarker, String snapshotId) {
         JournalPosition marker = unverifiedMarker.get();
         if (marker == null || partition != marker.partition()) {
             return true;
         }
-        unverifiedMarker.set(null);
         if (offset == marker.offset() && isMarker) {
+            unverifiedMarker.set(null);
             return true;
         }
-        log.warn("Journal partition {} offset {} is not the marker of snapshot {}, reading the journal from "
-                + "the beginning instead.", marker.partition(), marker.offset(), snapshotId);
-        rescanPending = true;
-        consumer.seekToBeginning(consumer.assignment());
+        String found = isMarker ? "the marker, at an offset other than the recorded one" : "not the marker";
+        log.warn("Snapshot {} recorded its marker at journal partition {} offset {}, but the first record read "
+                + "from that partition, at offset {}, was {}; reading the journal from the beginning instead.",
+                snapshotId, marker.partition(), marker.offset(), offset, found);
+        scanFromBeginning(consumer.assignment());
         return false;
     }
 }

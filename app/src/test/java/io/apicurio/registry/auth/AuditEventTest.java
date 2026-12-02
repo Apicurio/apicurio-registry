@@ -24,7 +24,6 @@ import java.util.UUID;
 import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -74,20 +73,6 @@ public class AuditEventTest extends AbstractResourceTestBase {
                 """.formatted(artifactId, description, MAPPER.valueToTree(content).toString());
     }
 
-    /**
-     * The single audit line produced by a request, found by the Audit-ID header the response carries.
-     */
-    private JsonNode eventFor(Response response) throws Exception {
-        String auditId = response.getHeader(AuditEventFilter.AUDIT_ID_HEADER);
-        assertNotNull(auditId, "Audit-ID header missing");
-        assertEquals(auditId, UUID.fromString(auditId).toString(), "Audit-ID is a UUID");
-        List<String> lines = capture.lines().stream().filter(l -> l.contains(auditId)).toList();
-        assertEquals(1, lines.size(), "audit lines for " + auditId + ": " + capture.lines());
-        JsonNode event = MAPPER.readTree(lines.get(0));
-        assertEquals(auditId, event.get("auditId").asText());
-        return event;
-    }
-
     @Test
     void allowedMutationRecordsWhoWhatWhereAndWhen() throws Exception {
         String groupId = TestUtils.generateGroupId();
@@ -101,7 +86,7 @@ public class AuditEventTest extends AbstractResourceTestBase {
                 .post("/registry/v3/groups/{groupId}/artifacts", groupId);
         assertEquals(200, response.statusCode());
 
-        JsonNode event = eventFor(response);
+        JsonNode event = capture.eventFor(response);
         assertEquals("audit.registry.apicur.io/v1", event.get("apiVersion").asText());
         assertEquals("Event", event.get("kind").asText());
         assertEquals("Metadata", event.get("level").asText());
@@ -143,7 +128,7 @@ public class AuditEventTest extends AbstractResourceTestBase {
                 .post("/registry/v3/groups/{groupId}/artifacts", groupId);
         assertEquals(403, response.statusCode());
 
-        JsonNode event = eventFor(response);
+        JsonNode event = capture.eventFor(response);
         assertEquals(READER, event.at("/user/username").asText());
         assertEquals("[\"sr-readonly\"]", event.at("/user/groups").toString());
         assertEquals("createArtifact", event.get("operation").asText());
@@ -160,7 +145,7 @@ public class AuditEventTest extends AbstractResourceTestBase {
 
         Response anonymous = given().get("/registry/v3/groups/{groupId}/artifacts", groupId);
         assertEquals(401, anonymous.statusCode());
-        JsonNode event = eventFor(anonymous);
+        JsonNode event = capture.eventFor(anonymous);
         assertEquals("get", event.get("verb").asText());
         assertEquals("listArtifactsInGroup", event.get("operation").asText());
         assertEquals("system:anonymous", event.at("/user/username").asText());
@@ -191,7 +176,7 @@ public class AuditEventTest extends AbstractResourceTestBase {
     void optedInReadIsAudited() throws Exception {
         Response response = as(ADMIN, "sr-admin").get("/registry/v3/admin/export");
         assertEquals(200, response.statusCode());
-        JsonNode event = eventFor(response);
+        JsonNode event = capture.eventFor(response);
         assertEquals("get", event.get("verb").asText());
         assertEquals("exportData", event.get("operation").asText());
         assertEquals("success", event.get("outcome").asText());
@@ -205,7 +190,7 @@ public class AuditEventTest extends AbstractResourceTestBase {
                 .body("{\"id\": \"" + groupId + "\"}")
                 .post("/registry/v2/groups");
         assertEquals(200, v2Group.statusCode());
-        JsonNode event = eventFor(v2Group);
+        JsonNode event = capture.eventFor(v2Group);
         assertEquals("v2", event.get("api").asText());
         assertEquals("createGroup", event.get("operation").asText());
         assertEquals(groupId, event.at("/objectRef/groupId").asText(), "taken from the response");
@@ -216,7 +201,7 @@ public class AuditEventTest extends AbstractResourceTestBase {
                 .body("{\"schema\": \"{\\\"type\\\": \\\"string\\\"}\"}")
                 .post("/ccompat/v8/subjects/{subject}/versions", subject);
         assertEquals(200, v8.statusCode());
-        event = eventFor(v8);
+        event = capture.eventFor(v8);
         assertEquals("ccompat-v8", event.get("api").asText());
         assertEquals("registerSchemaUnderSubject", event.get("operation").asText());
         assertEquals("versions", event.at("/objectRef/resource").asText());
@@ -246,7 +231,7 @@ public class AuditEventTest extends AbstractResourceTestBase {
                 .post("/registry/v3/groups/{groupId}/artifacts", groupId);
         assertEquals(409, conflict.statusCode());
         assertTrue(conflict.asString().contains(marker), "the client error quotes the marker");
-        JsonNode failed = eventFor(conflict);
+        JsonNode failed = capture.eventFor(conflict);
         assertEquals("failure", failed.get("outcome").asText());
         assertEquals("Conflict", failed.at("/responseStatus/reason").asText());
 
@@ -257,7 +242,7 @@ public class AuditEventTest extends AbstractResourceTestBase {
                         + marker + "\"}}")
                 .put("/registry/v3/groups/{groupId}/artifacts/{artifactId}", groupId, "audit-denied");
         assertEquals(403, denied.statusCode());
-        JsonNode deniedEvent = eventFor(denied);
+        JsonNode deniedEvent = capture.eventFor(denied);
         assertEquals("denied", deniedEvent.get("outcome").asText());
 
         for (JsonNode event : List.of(failed, deniedEvent)) {

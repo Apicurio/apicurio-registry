@@ -41,7 +41,8 @@ public class DynamicLogConfigurationService {
 
     @Dynamic(label = "Log level", description = "Set the log level for Apicurio Registry. Valid values: TRACE, DEBUG, INFO, WARN, ERROR, OFF, ALL")
     @ConfigProperty(name = "apicurio.log.level", defaultValue = "INFO")
-    @Info(category = CATEGORY_LOG, description = "Dynamic log level for Apicurio Registry", availableSince = "3.1.0")
+    @Info(category = CATEGORY_LOG, description = "Dynamic log level for Apicurio Registry. The audit event logger, "
+            + "`io.apicurio.registry.audit.events`, keeps its own INFO level and does not follow it.", availableSince = "3.1.0")
     Supplier<String> logLevel;
 
     private Level initialLogLevel;

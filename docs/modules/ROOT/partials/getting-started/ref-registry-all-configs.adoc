@@ -992,7 +992,7 @@ The following {registry} configuration options are available for each component 
 |`string [dynamic]`
 |`INFO`
 |`3.1.0`
-|Dynamic log level for Apicurio Registry
+|Dynamic log level for Apicurio Registry. The audit event logger, `io.apicurio.registry.audit.events`, keeps its own INFO level and does not follow it.
 |===
 
 == mcp

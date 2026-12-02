@@ -1,7 +1,6 @@
 package io.apicurio.registry.logging.audit;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.apicurio.registry.AbstractResourceTestBase;
 import io.apicurio.registry.rest.v3.beans.UpdateConfigurationProperty;
 import io.apicurio.registry.utils.tests.TestUtils;
@@ -12,7 +11,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
-import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -20,7 +18,6 @@ import static io.restassured.RestAssured.given;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
  * The audit stream does not follow {@code apicurio.log.level}: an operator who quiets the registry's own
@@ -31,7 +28,6 @@ public class AuditLogLevelTest extends AbstractResourceTestBase {
 
     private static final String LOG_LEVEL = "apicurio.log.level";
     private static final String APICURIO_LOGGER = "io.apicurio";
-    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @AfterEach
     void restoreLogLevel() {
@@ -52,7 +48,7 @@ public class AuditLogLevelTest extends AbstractResourceTestBase {
             // The scheduled job applies the stored value to the io.apicurio category.
             await().atMost(Duration.ofSeconds(30))
                     .until(() -> Level.WARNING.equals(Logger.getLogger(APICURIO_LOGGER).getLevel()));
-            assertFalse(Logger.getLogger("io.apicurio.registry.services").isLoggable(Level.INFO),
+            assertFalse(Logger.getLogger(APICURIO_LOGGER + ".registry.services").isLoggable(Level.INFO),
                     "apicurio.log.level=WARN quiets the registry's own INFO logs");
 
             String groupId = TestUtils.generateGroupId();
@@ -61,13 +57,8 @@ public class AuditLogLevelTest extends AbstractResourceTestBase {
                     .post("/registry/v3/groups");
             assertEquals(200, response.statusCode());
 
-            String auditId = response.getHeader(AuditEventFilter.AUDIT_ID_HEADER);
-            assertNotNull(auditId, "Audit-ID header missing");
-            // The PUT above is audited too, so pick this request's line by its Audit-ID.
-            List<String> lines = capture.lines().stream().filter(l -> l.contains(auditId)).toList();
-            assertEquals(1, lines.size(), "audit lines for " + auditId + ": " + capture.lines());
-            JsonNode event = MAPPER.readTree(lines.get(0));
-            assertEquals(auditId, event.get("auditId").asText());
+            // The PUT above is audited too; eventFor picks this request's line by its Audit-ID.
+            JsonNode event = capture.eventFor(response);
             assertEquals("post", event.get("verb").asText());
             assertEquals("createGroup", event.get("operation").asText());
             assertEquals("/apis/registry/v3/groups", event.get("requestURI").asText());

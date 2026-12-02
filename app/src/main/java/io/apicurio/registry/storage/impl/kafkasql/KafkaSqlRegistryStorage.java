@@ -171,6 +171,9 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
     private volatile boolean bootstrapped = false;
     private volatile boolean stopped = true;
     private volatile boolean snapshotProcessed = false;
+    // Positions the journal consumer at a restored snapshot's marker and checks what it reads there. Set
+    // before the consumer thread starts, then used only by that thread.
+    private SnapshotMarkerSeek markerSeek;
 
     // Snapshot ids triggered by this replica. A concurrent map prevents lost updates when
     // two API threads call triggerSnapshotCreation concurrently (the old volatile String
@@ -419,10 +422,8 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
         submitter.submitBootstrap(bootstrapId);
 
         final String snapshotId = restoredSnapshot.snapshotId();
-        // Set while the consumer may be positioned at the recorded marker (see SnapshotMarkerSeek) and
-        // the record found there has not been checked yet. Only the consumer thread reads or writes it.
-        final AtomicReference<JournalPosition> unverifiedMarker = new AtomicReference<>(
-                restoredSnapshot.markerPosition());
+        markerSeek = new SnapshotMarkerSeek(consumer, configuration.getTopic(),
+                new AtomicReference<>(restoredSnapshot.markerPosition()), () -> snapshotProcessed);
 
         Runnable runner = () -> {
             try {
@@ -430,16 +431,14 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
                 // Subscribe to the journal topic. When the restored snapshot recorded where its marker
                 // is, start that partition at the marker instead of reading everything before it.
                 Collection<String> topics = Collections.singleton(configuration.getTopic());
-                consumer.subscribe(topics, new SnapshotMarkerSeek(consumer, configuration.getTopic(),
-                        unverifiedMarker, () -> snapshotProcessed));
+                consumer.subscribe(topics, markerSeek);
 
                 // Main consumer loop
                 while (!stopped) {
                     final ConsumerRecords<KafkaSqlMessageKey, KafkaSqlMessage> records = consumer.poll(configuration.getPollTimeout());
                     if (records != null && !records.isEmpty()) {
                         log.debug("Consuming {} journal records.", records.count());
-                        processRecords(records, snapshotId, bootstrapId, bootstrapStart,
-                                consumer, unverifiedMarker);
+                        processRecords(records, snapshotId, bootstrapId, bootstrapStart);
                     }
                 }
             } catch (WakeupException e) {
@@ -466,11 +465,9 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
     }
 
     private void processRecords(ConsumerRecords<KafkaSqlMessageKey, KafkaSqlMessage> records, String snapshotId,
-            String bootstrapId, long bootstrapStart, KafkaConsumer<KafkaSqlMessageKey, KafkaSqlMessage> consumer,
-            AtomicReference<JournalPosition> unverifiedMarker) {
+            String bootstrapId, long bootstrapStart) {
         if (null != snapshotId && !snapshotProcessed) {
-            processRecordsUntilSnapshot(records, snapshotId, bootstrapId, bootstrapStart, consumer,
-                    unverifiedMarker);
+            processRecordsUntilSnapshot(records, snapshotId, bootstrapId, bootstrapStart);
         } else {
             // If there is no snapshot, simply process the existing messages in the kafka
             // topic as usual.
@@ -479,9 +476,7 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
     }
 
     private void processRecordsUntilSnapshot(ConsumerRecords<KafkaSqlMessageKey, KafkaSqlMessage> records,
-            String snapshotId, String bootstrapId, long bootstrapStart,
-            KafkaConsumer<KafkaSqlMessageKey, KafkaSqlMessage> consumer,
-            AtomicReference<JournalPosition> unverifiedMarker) {
+            String snapshotId, String bootstrapId, long bootstrapStart) {
         // If there is a snapshot key present, we process (and discard) all the messages
         // until we find the snapshot marker that corresponds to the snapshot key.
         Iterator<ConsumerRecord<KafkaSqlMessageKey, KafkaSqlMessage>> it = records
@@ -489,18 +484,9 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
         while (it.hasNext() && !snapshotProcessed) {
             ConsumerRecord<KafkaSqlMessageKey, KafkaSqlMessage> record = it.next();
             boolean isMarker = processSnapshot(snapshotId, record);
-            JournalPosition marker = unverifiedMarker.get();
-            if (marker != null && record.partition() == marker.partition()) {
-                unverifiedMarker.set(null);
-                if (record.offset() != marker.offset() || !isMarker) {
-                    // The recorded position does not hold the marker, so fall back
-                    // to scanning the whole journal for it, as without a position.
-                    log.warn("Journal partition {} offset {} is not the marker of snapshot {}, "
-                            + "reading the journal from the beginning instead.",
-                            marker.partition(), marker.offset(), snapshotId);
-                    consumer.seekToBeginning(consumer.assignment());
-                    break;
-                }
+            if (!markerSeek.checkRecord(record.partition(), record.offset(), isMarker, snapshotId)) {
+                // The recorded position does not hold the marker: scan the whole journal for it instead.
+                break;
             }
             if (isMarker) {
                 log.debug(

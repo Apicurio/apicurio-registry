@@ -29,7 +29,10 @@ import java.util.function.BooleanSupplier;
  * <p>
  * Clearing the marker reference makes the consumer read the whole journal and scan for the marker, as
  * it does for snapshots without a recorded position. That is also what happens when the partition
- * offsets cannot be looked up. Runs on the consumer thread, inside poll().
+ * offsets cannot be looked up. When the record at the recorded position turns out not to be the marker,
+ * {@link #checkRecord} rewinds the consumer to the beginning of the journal, and every later assignment
+ * repeats that rewind until the marker is found. Runs on the consumer thread: the listener inside poll(),
+ * {@link #checkRecord} between polls.
  */
 final class SnapshotMarkerSeek implements ConsumerRebalanceListener {
 
@@ -39,6 +42,10 @@ final class SnapshotMarkerSeek implements ConsumerRebalanceListener {
     private final String topic;
     private final AtomicReference<JournalPosition> unverifiedMarker;
     private final BooleanSupplier snapshotProcessed;
+    // Set once the record at the recorded position was not the marker. A rebalance discards the pending
+    // seekToBeginning() of the partitions it reassigns, and with auto-commit the group can already have
+    // committed offsets past the real marker, so each assignment must rewind again until it is found.
+    private boolean rescanPending;
 
     SnapshotMarkerSeek(Consumer<?, ?> consumer, String topic, AtomicReference<JournalPosition> unverifiedMarker,
             BooleanSupplier snapshotProcessed) {
@@ -54,9 +61,19 @@ final class SnapshotMarkerSeek implements ConsumerRebalanceListener {
 
     @Override
     public void onPartitionsAssigned(Collection<TopicPartition> partitions) {
-        JournalPosition marker = unverifiedMarker.get();
         // After the marker is processed, a later rebalance must not rewind the consumer.
-        if (marker == null || snapshotProcessed.getAsBoolean()) {
+        if (snapshotProcessed.getAsBoolean()) {
+            return;
+        }
+        if (rescanPending) {
+            // An empty collection would rewind every assigned partition, retained ones included.
+            if (!partitions.isEmpty()) {
+                consumer.seekToBeginning(partitions);
+            }
+            return;
+        }
+        JournalPosition marker = unverifiedMarker.get();
+        if (marker == null) {
             return;
         }
         TopicPartition markerPartition = new TopicPartition(topic, marker.partition());
@@ -104,5 +121,28 @@ final class SnapshotMarkerSeek implements ConsumerRebalanceListener {
         log.info("Starting journal partition {} at the snapshot marker, offset {}.", marker.partition(),
                 marker.offset());
         consumer.seek(markerPartition, marker.offset());
+    }
+
+    /**
+     * Checks a record read while scanning for the marker. The first record read from the marker partition
+     * after a seek to the recorded position must be the marker itself.
+     *
+     * @return {@code false} when that record is not the marker: the consumer is rewound to the beginning
+     *         of the journal, and the caller must drop the rest of the batch it was reading
+     */
+    boolean checkRecord(int partition, long offset, boolean isMarker, String snapshotId) {
+        JournalPosition marker = unverifiedMarker.get();
+        if (marker == null || partition != marker.partition()) {
+            return true;
+        }
+        unverifiedMarker.set(null);
+        if (offset == marker.offset() && isMarker) {
+            return true;
+        }
+        log.warn("Journal partition {} offset {} is not the marker of snapshot {}, reading the journal from "
+                + "the beginning instead.", marker.partition(), marker.offset(), snapshotId);
+        rescanPending = true;
+        consumer.seekToBeginning(consumer.assignment());
+        return false;
     }
 }

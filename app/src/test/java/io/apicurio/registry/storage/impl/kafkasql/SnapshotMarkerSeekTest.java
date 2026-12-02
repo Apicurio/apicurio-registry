@@ -1,6 +1,7 @@
 package io.apicurio.registry.storage.impl.kafkasql;
 
 import org.apache.kafka.clients.consumer.MockConsumer;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.clients.consumer.OffsetResetStrategy;
 import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.TopicPartition;
@@ -188,6 +189,84 @@ public class SnapshotMarkerSeekTest {
         listener(false).onPartitionsAssigned(List.of(P0));
 
         Assertions.assertEquals(0, consumer.position(P0));
+    }
+
+    @Test
+    void testAcceptsTheMarkerAtTheRecordedPosition() {
+        marker.set(new JournalPosition(0, 40));
+        SnapshotMarkerSeek listener = subscribeAndAssignP0();
+
+        Assertions.assertTrue(listener.checkRecord(0, 40, true, "snapshot"));
+
+        Assertions.assertEquals(40, consumer.position(P0));
+        Assertions.assertNull(marker.get(), "The seek was checked");
+    }
+
+    @Test
+    void testIgnoresRecordsOfOtherPartitions() {
+        SnapshotMarkerSeek listener = listener(false);
+
+        Assertions.assertTrue(listener.checkRecord(0, 3, false, "snapshot"));
+
+        Assertions.assertEquals(new JournalPosition(1, 40), marker.get(), "The seek must still be checked");
+    }
+
+    @Test
+    void testRewindsWhenTheRecordedPositionDoesNotHoldTheMarker() {
+        marker.set(new JournalPosition(0, 40));
+        SnapshotMarkerSeek listener = subscribeAndAssignP0();
+
+        Assertions.assertFalse(listener.checkRecord(0, 40, false, "snapshot"));
+
+        Assertions.assertEquals(0, consumer.position(P0));
+        Assertions.assertNull(marker.get());
+    }
+
+    @Test
+    void testStillRewindsWhenARebalanceLandsBeforeTheNextPoll() {
+        marker.set(new JournalPosition(0, 40));
+        SnapshotMarkerSeek listener = subscribeAndAssignP0();
+        // Auto-commit already committed the position after the record at the recorded offset.
+        consumer.commitSync(Map.of(P0, new OffsetAndMetadata(41)));
+
+        Assertions.assertFalse(listener.checkRecord(0, 40, false, "snapshot"));
+        // An eager rebalance revokes and reassigns the partition, discarding its pending rewind.
+        consumer.rebalance(List.of());
+        consumer.rebalance(List.of(P0));
+
+        Assertions.assertEquals(0, consumer.position(P0),
+                "Resuming from the committed offset would skip a marker below it");
+    }
+
+    @Test
+    void testDoesNotRewindOnARebalanceOnceTheMarkerWasFoundByTheRescan() {
+        marker.set(new JournalPosition(0, 40));
+        boolean[] processed = {false};
+        SnapshotMarkerSeek listener = new SnapshotMarkerSeek(consumer, TOPIC, marker, () -> processed[0]);
+        subscribeAndAssignP0(listener);
+        Assertions.assertFalse(listener.checkRecord(0, 40, false, "snapshot"));
+        consumer.seek(P0, 45);
+        processed[0] = true;
+        consumer.commitSync(Map.of(P0, new OffsetAndMetadata(45)));
+
+        consumer.rebalance(List.of());
+        consumer.rebalance(List.of(P0));
+
+        Assertions.assertEquals(45, consumer.position(P0));
+    }
+
+    private SnapshotMarkerSeek subscribeAndAssignP0() {
+        return subscribeAndAssignP0(listener(false));
+    }
+
+    /** Subscribes with the listener and lets it assign P0, which holds offsets 0 to 49. */
+    private SnapshotMarkerSeek subscribeAndAssignP0(SnapshotMarkerSeek listener) {
+        consumer.subscribe(List.of(TOPIC), listener);
+        consumer.updateBeginningOffsets(Map.of(P0, 0L));
+        consumer.updateEndOffsets(Map.of(P0, 50L));
+        consumer.rebalance(List.of(P0));
+        Assertions.assertEquals(40, consumer.position(P0), "The listener seeks to the recorded marker");
+        return listener;
     }
 
     private SnapshotMarkerSeek listener(boolean snapshotProcessed) {

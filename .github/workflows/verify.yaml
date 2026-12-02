@@ -120,6 +120,11 @@ jobs:
       - name: Test CI helper scripts
         run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
 
+      # Runs on every PR, not only ones touching a Dockerfile: console-plugin uses floating
+      # tags, so its JDK can change without a diff. Pulls three images (~1 min).
+      - name: Check base image JDKs are fixed for CVE-2026-114938
+        run: python3 .github/scripts/check_base_image_jdk.py --engine docker
+
       - name: Test operator catalog automation
         run: |
           curl --fail --silent --show-error --location \

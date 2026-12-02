@@ -13,6 +13,7 @@ import io.apicurio.registry.operator.utils.Utils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Base64;
 
@@ -69,6 +70,14 @@ public class GitOpsValidateHmacSecretResource
     private static String generateKey() {
         var bytes = new byte[KEY_LENGTH_BYTES];
         SECURE_RANDOM.nextBytes(bytes);
-        return Base64.getEncoder().encodeToString(bytes);
+        // Base64-encode twice: a Kubernetes Secret's `data` map already holds base64, decoded once by
+        // the kubelet when injecting it as the env var's value; the 32 raw random bytes it would
+        // otherwise inject can contain a NUL byte, which truncates an env var (env vars are
+        // NUL-terminated C strings), silently handing GitOpsConfig fewer than the 32 bytes it requires
+        // and crashing the pod. One extra encoding first makes the value the kubelet decodes to a
+        // printable, NUL-free base64 string -- which is what GitOpsConfig then uses directly as the
+        // key's bytes, not decoded further.
+        var printableKey = Base64.getEncoder().encodeToString(bytes);
+        return Base64.getEncoder().encodeToString(printableKey.getBytes(StandardCharsets.UTF_8));
     }
 }

@@ -31,7 +31,8 @@ public class AuditLogSink {
     @ConfigProperty(name = "apicurio.audit.log.enabled", defaultValue = "true")
     @Info(category = CATEGORY_LOG, description = """
             Write audit events, one JSON object per line, to the `io.apicurio.registry.audit.events` logger at \
-            INFO level. Has no effect when `apicurio.audit.enabled` is false.""", availableSince = "3.4.0")
+            INFO level. That logger is pinned to INFO and does not follow `apicurio.log.level`. Has no effect \
+            when `apicurio.audit.enabled` is false.""", availableSince = "3.4.0")
     boolean enabled;
 
     void onEvent(@Observes AuditEvent event) {

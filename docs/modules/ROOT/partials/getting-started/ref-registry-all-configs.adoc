@@ -987,7 +987,7 @@ The following {registry} configuration options are available for each component 
 |`boolean`
 |`true`
 |`3.4.0`
-|Write audit events, one JSON object per line, to the `io.apicurio.registry.audit.events` logger at INFO level. Has no effect when `apicurio.audit.enabled` is false.
+|Write audit events, one JSON object per line, to the `io.apicurio.registry.audit.events` logger at INFO level. That logger is pinned to INFO and does not follow `apicurio.log.level`. Has no effect when `apicurio.audit.enabled` is false.
 |`apicurio.log.level`
 |`string [dynamic]`
 |`INFO`

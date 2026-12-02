@@ -41,6 +41,8 @@ A browser client on another origin can read the header only if it is added to th
 [role="_abstract"]
 Events are written at `INFO` level to the `io.apicurio.registry.audit.events` logger.
 With the default configuration that logger writes to the console with the other {registry} log output.
+The level of that category is set to `INFO` on its own, so it does not follow `apicurio.log.level` or the level of the `io.apicurio` category: lowering the {registry} log level to `WARN` does not drop audit events.
+To stop writing the events, set `apicurio.audit.log.enabled` to `false`.
 The log line contains the JSON object as its message.
 
 To send the events to their own destination, configure a handler for the category, for example a file handler:

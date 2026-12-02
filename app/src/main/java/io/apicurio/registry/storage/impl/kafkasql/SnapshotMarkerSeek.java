@@ -27,11 +27,11 @@ import java.util.function.BooleanSupplier;
  * (inclusive) to its end offset (exclusive). Only there is a record that the consumer can check.</li>
  * </ul>
  * <p>
- * Clearing the marker reference makes the consumer read the whole journal and scan for the marker, as
- * it does for snapshots without a recorded position. That is also what happens when the partition
- * offsets cannot be looked up. When the record at the recorded position turns out not to be the marker,
- * {@link #checkRecord} rewinds the consumer to the beginning of the journal, and every later assignment
- * repeats that rewind until the marker is found. Runs on the consumer thread: the listener inside poll(),
+ * When a precondition fails, or the partition offsets cannot be looked up, the listener clears the marker
+ * reference and rewinds the consumer, which then reads the whole journal and scans for the marker, as it
+ * does for snapshots without a recorded position. When the record at the recorded position turns out not
+ * to be the marker, {@link #checkRecord} does the same. In both cases every later assignment repeats the
+ * rewind until the marker is found. Runs on the consumer thread: the listener inside poll(),
  * {@link #checkRecord} between polls.
  */
 final class SnapshotMarkerSeek implements ConsumerRebalanceListener {
@@ -42,9 +42,11 @@ final class SnapshotMarkerSeek implements ConsumerRebalanceListener {
     private final String topic;
     private final AtomicReference<JournalPosition> unverifiedMarker;
     private final BooleanSupplier snapshotProcessed;
-    // Set once the record at the recorded position was not the marker. A rebalance discards the pending
+    // Set once the consumer gives up on the recorded position and rewinds. A rebalance discards the pending
     // seekToBeginning() of the partitions it reassigns, and with auto-commit the group can already have
-    // committed offsets past the real marker, so each assignment must rewind again until it is found.
+    // committed offsets past the real marker, so each assignment must rewind again until it is found. On a
+    // first assignment nothing is committed yet, but the partitions would still start past the beginning if
+    // auto.offset.reset is overridden through the apicurio.kafkasql.consumer.* properties.
     private boolean rescanPending;
 
     SnapshotMarkerSeek(Consumer<?, ?> consumer, String topic, AtomicReference<JournalPosition> unverifiedMarker,
@@ -68,6 +70,8 @@ final class SnapshotMarkerSeek implements ConsumerRebalanceListener {
         if (rescanPending) {
             // An empty collection would rewind every assigned partition, retained ones included.
             if (!partitions.isEmpty()) {
+                log.info("Reading journal partitions {} from the beginning again after a rebalance: the "
+                        + "snapshot marker has not been found yet.", partitions);
                 consumer.seekToBeginning(partitions);
             }
             return;
@@ -124,12 +128,13 @@ final class SnapshotMarkerSeek implements ConsumerRebalanceListener {
     }
 
     /**
-     * Gives up on the recorded marker and rewinds the assigned partitions. On a first assignment the fresh
-     * group starts at the beginning anyway; on a later one the partitions would otherwise resume from the
-     * offsets auto-commit stored after the seek to the marker, past a marker that lies below them.
+     * Gives up on the recorded marker and rewinds the assigned partitions, and every later assignment until
+     * the marker is processed. On a later assignment they would otherwise resume from the offsets auto-commit
+     * stored after the seek to the marker, past a marker that lies below them.
      */
     private void scanFromBeginning(Collection<TopicPartition> partitions) {
         unverifiedMarker.set(null);
+        rescanPending = true;
         consumer.seekToBeginning(partitions);
     }
 

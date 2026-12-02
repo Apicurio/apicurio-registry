@@ -276,6 +276,45 @@ public class SnapshotMarkerSeekTest {
     }
 
     @Test
+    void testStillRewindsWhenASecondRebalanceLandsAfterAFallback() {
+        marker.set(new JournalPosition(0, 40));
+        subscribeAndAssignP0();
+        consumer.commitSync(Map.of(P0, new OffsetAndMetadata(40)));
+        endOffsetsFailure = new TimeoutException("end offsets");
+        consumer.rebalance(List.of());
+        consumer.rebalance(List.of(P0));
+
+        // Another rebalance discards the pending rewind before the next poll applies it. The lookup works
+        // again, so only the fallback itself can rewind this assignment.
+        endOffsetsFailure = null;
+        consumer.rebalance(List.of());
+        consumer.rebalance(List.of(P0));
+
+        Assertions.assertEquals(0, consumer.position(P0),
+                "Resuming from the committed offset would skip a marker below it");
+    }
+
+    @Test
+    void testRewindsWhenAnotherPartitionHoldsRecordsOnAReassignment() {
+        marker.set(new JournalPosition(0, 40));
+        subscribeAndAssignP0();
+        consumer.commitSync(Map.of(P0, new OffsetAndMetadata(40)));
+        consumer.updateBeginningOffsets(Map.of(P1, 0L));
+        consumer.updateEndOffsets(Map.of(P1, 3L));
+
+        consumer.rebalance(List.of());
+        consumer.rebalance(List.of(P0, P1));
+        Assertions.assertNull(marker.get(), "Without a seek there is no position to check");
+
+        // Another rebalance discards the pending rewind before the next poll applies it.
+        consumer.rebalance(List.of());
+        consumer.rebalance(List.of(P0, P1));
+
+        Assertions.assertEquals(0, consumer.position(P0),
+                "Resuming from the committed offset would skip a marker below it");
+    }
+
+    @Test
     void testAnEmptyAssignmentDoesNotRewindTheRetainedPartitions() {
         marker.set(new JournalPosition(0, 40));
         SnapshotMarkerSeek listener = subscribeAndAssignP0();

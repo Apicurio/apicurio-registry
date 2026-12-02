@@ -70,8 +70,8 @@ public class JournalPositionTest {
                 Optional.empty());
     }
 
-    private static void assertRejected(Headers headers) {
-        Assertions.assertThrows(IllegalArgumentException.class, () -> JournalPosition.fromHeaders(headers),
+    private static IllegalArgumentException assertRejected(Headers headers) {
+        return Assertions.assertThrows(IllegalArgumentException.class, () -> JournalPosition.fromHeaders(headers),
                 () -> "Accepted " + headers);
     }
 
@@ -80,9 +80,7 @@ public class JournalPositionTest {
     }
 
     private static void assertRejectedWith(String message, Headers headers) {
-        IllegalArgumentException e = Assertions.assertThrows(IllegalArgumentException.class,
-                () -> JournalPosition.fromHeaders(headers), () -> "Accepted " + headers);
-        Assertions.assertEquals(message, e.getMessage());
+        Assertions.assertEquals(message, assertRejected(headers).getMessage());
     }
 
     private static Headers headers(String partition, String offset) {

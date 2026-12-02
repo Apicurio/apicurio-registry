@@ -30,6 +30,8 @@ class GitOpsGraduatedPropertiesTest {
             "apicurio.gitops.validate.task.ttl.seconds",
             "apicurio.gitops.validate.max-tasks",
             "apicurio.gitops.validate.fetch.timeout.seconds",
+            "apicurio.gitops.validate.hmac-key",
+            "apicurio.gitops.validate.grace-period.seconds",
             "apicurio.polling-storage.id",
             "apicurio.polling-storage.deterministic-ids-enabled",
             "apicurio.polling-storage.poll-period",

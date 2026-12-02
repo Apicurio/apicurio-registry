@@ -42,7 +42,8 @@ A browser client on another origin can read the header only if it is added to th
 Events are written at `INFO` level to the `io.apicurio.registry.audit.events` logger.
 With the default configuration that logger writes to the console with the other {registry} log output.
 The level of that category is set to `INFO` on its own, so it does not follow `apicurio.log.level` or the level of the `io.apicurio` category: lowering the {registry} log level to `WARN` does not drop the JSON audit events.
-Setting the level of the category itself above `INFO`, for example with `quarkus.log.category."io.apicurio.registry.audit.events".level`, does suppress them.
+Setting the level of the category itself above `INFO`, for example with `quarkus.log.category."io.apicurio.registry.audit.events".level` (the environment variable `QUARKUS_LOG_CATEGORY__IO_APICURIO_REGISTRY_AUDIT_EVENTS__LEVEL`), does suppress them.
+A handler level above `INFO` on the handlers the category writes to, for example `quarkus.log.console.level=WARN` with no dedicated audit handler, drops them too, while responses still carry the `Audit-ID` header.
 To stop writing the events, set `apicurio.audit.log.enabled` to `false`.
 The `authz.denied` lines and the earlier `apicurio.audit action=` lines described at the end of this page still follow `apicurio.log.level`.
 The log line contains the JSON object as its message.

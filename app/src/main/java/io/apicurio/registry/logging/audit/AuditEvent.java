@@ -37,7 +37,7 @@ public record AuditEvent(
         Outcome outcome) {
 
     public static final String API_VERSION = "audit.registry.apicur.io/v1";
-    public static final String KIND = "Event";
+    public static final String EVENT_KIND = "Event";
     public static final String LEVEL_METADATA = "Metadata";
     public static final String STAGE_RESPONSE_COMPLETE = "ResponseComplete";
     public static final String ANONYMOUS_USERNAME = "system:anonymous";
@@ -49,7 +49,7 @@ public record AuditEvent(
             String verb, String requestURI, String api, String operation, User user, List<String> sourceIPs,
             String forwardedFor, String userAgent, ObjectRef objectRef, ResponseStatus responseStatus,
             Outcome outcome) {
-        this(API_VERSION, KIND, LEVEL_METADATA, auditId, traceId, STAGE_RESPONSE_COMPLETE,
+        this(API_VERSION, EVENT_KIND, LEVEL_METADATA, auditId, traceId, STAGE_RESPONSE_COMPLETE,
                 requestReceivedTimestamp, stageTimestamp, verb, requestURI, api, operation, user, sourceIPs,
                 forwardedFor, userAgent, objectRef, responseStatus, outcome);
     }

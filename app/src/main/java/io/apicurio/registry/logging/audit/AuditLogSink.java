@@ -36,7 +36,7 @@ public class AuditLogSink {
     boolean enabled;
 
     void onEvent(@Observes AuditEvent event) {
-        if (!enabled) {
+        if (!enabled || !AUDIT.isInfoEnabled()) {
             return;
         }
         try {

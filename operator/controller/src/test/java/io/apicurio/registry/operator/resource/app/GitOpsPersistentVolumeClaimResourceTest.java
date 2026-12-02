@@ -28,6 +28,20 @@ class GitOpsPersistentVolumeClaimResourceTest {
                 .isEqualTo("Gi");
     }
 
+    @Test
+    void testDesiredFallsBackToDefaultSizeWhenUnset() {
+        var registry = deserialize("k8s/examples/gitops/example-push-persistent.yaml");
+        registry.getSpec().getApp().getStorage().getGitops().getPersistence().setSize(null);
+        var resource = new GitOpsPersistentVolumeClaimResource();
+
+        var pvc = resource.desired(registry, null);
+
+        assertThat(pvc.getSpec().getResources().getRequests().get("storage").getAmount())
+                .isEqualTo("1");
+        assertThat(pvc.getSpec().getResources().getRequests().get("storage").getFormat())
+                .isEqualTo("Gi");
+    }
+
     private ApicurioRegistry3 deserialize(String path) {
         return ResourceFactory.deserialize(path, ApicurioRegistry3.class, CLASS_LOADER);
     }

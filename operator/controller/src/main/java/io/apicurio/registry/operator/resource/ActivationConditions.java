@@ -19,7 +19,6 @@ import io.apicurio.registry.operator.resource.app.AppHorizontalPodAutoscalerReso
 import io.apicurio.registry.operator.resource.app.AppIngressResource;
 import io.apicurio.registry.operator.resource.app.GitOpsSshServiceResource;
 import io.apicurio.registry.operator.resource.app.GitOpsValidateHmacSecretResource;
-import io.apicurio.registry.operator.resource.app.GitOpsPersistentVolumeClaimResource;
 import io.apicurio.registry.operator.resource.app.AppNetworkPolicyResource;
 import io.apicurio.registry.operator.resource.app.AppPodDisruptionBudgetResource;
 import io.apicurio.registry.operator.resource.app.AppRoleBindingResource;
@@ -103,7 +102,8 @@ public class ActivationConditions {
                              ApicurioRegistry3 primary, Context<ApicurioRegistry3> context) {
             boolean isManaged = isPodDisruptionBudgetManaged(
                     ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getApp).orElse(null))
-                    && !GitOps.isPushMode(primary);
+                    && !GitOps.isPushMode(primary)
+                    && !GitOps.isPersistenceEnabled(primary);
             if (!isManaged) {
                 ((AppPodDisruptionBudgetResource) resource).delete(primary, context);
             }
@@ -134,7 +134,8 @@ public class ActivationConditions {
             boolean autoscalingEnabled = ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getApp)
                     .map(ComponentSpec::getAutoscaling).map(AutoscalingSpec::getEnabled)
                     .orElse(Boolean.FALSE);
-            boolean isManaged = autoscalingEnabled && !GitOps.isPushMode(primary);
+            boolean isManaged = autoscalingEnabled && !GitOps.isPushMode(primary)
+                    && !GitOps.isPersistenceEnabled(primary);
             if (!isManaged) {
                 ((AppHorizontalPodAutoscalerResource) resource).delete(primary, context);
             }
@@ -216,11 +217,15 @@ public class ActivationConditions {
         @Override
         public boolean isMet(DependentResource<PersistentVolumeClaim, ApicurioRegistry3> resource,
                              ApicurioRegistry3 primary, Context<ApicurioRegistry3> context) {
-            boolean isManaged = GitOps.isOperatorManagedPersistentVolumeClaim(primary);
-            if (!isManaged) {
-                ((GitOpsPersistentVolumeClaimResource) resource).delete(primary, context);
-            }
-            return isManaged;
+            // Unlike every other resource here, deliberately never explicitly deleted when not
+            // managed: the claim holds real data, and deleting it loses it, depending on the storage
+            // class's reclaim policy. This also avoids a sharp edge where switching from an
+            // operator-managed claim (`size`) to `existingClaim` set to that same generated name would
+            // otherwise delete the very claim the volume source still references. An orphaned claim
+            // left behind when `persistence` is removed from the spec is still owned by the CR (it was
+            // created as a CRUDKubernetesDependentResource), so it's garbage-collected if the CR itself
+            // is deleted; see the "Persistent volume for the GitOps repository" docs section.
+            return GitOps.isOperatorManagedPersistentVolumeClaim(primary);
         }
     }
 

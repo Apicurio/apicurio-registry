@@ -3625,12 +3625,13 @@ spec:
                                 description: Name of an existing PersistentVolumeClaim
                                   to use for the GitOps repository volume, instead
                                   of the default emptyDir. Takes precedence over
-                                  `size`/`storageClassName`: when set, the operator
-                                  does not create a PersistentVolumeClaim itself.
-                                  Required for push mode to keep its data when the
-                                  pod is replaced (a rollout, a node drain, or an
-                                  eviction all delete an emptyDir). Only valid with
-                                  a single replica and without autoscaling.
+                                  `size` and `storageClassName`, which are ignored
+                                  when this is set, and the operator does not create
+                                  a PersistentVolumeClaim itself. Recommended for
+                                  push mode to keep its data when the pod is replaced
+                                  (a rollout, a node drain, or an eviction all delete
+                                  an emptyDir). Only valid with a single replica
+                                  and without autoscaling.
                                 type: string
                               size:
                                 description: Size of the PersistentVolumeClaim the

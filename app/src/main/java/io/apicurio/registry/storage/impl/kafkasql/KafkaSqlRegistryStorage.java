@@ -1522,6 +1522,10 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
         var uuid = blockOnResult(submitter.submitMessage(message));
         String snapshotLocation = (String) coordinator.waitForResponse(uuid);
         JournalPosition markerPosition = markerSlot.get();
+        if (markerPosition == null) {
+            log.warn("The journal position of the marker of snapshot {} is unknown, so a restore from this "
+                    + "snapshot will read the journal from the beginning.", snapshotId);
+        }
         // Then we send a new message to the snapshots topic, using the snapshot id as the key of the snapshot
         // message and recording where the marker is, so a restore can start reading the journal there.
         ProducerRecord<String, String> record = new ProducerRecord<>(configuration.getSnapshotsTopic(), 0,

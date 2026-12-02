@@ -45,7 +45,7 @@ class AuditCoverageTest {
      * OpenAPI operation that accepts two media types through two methods counts twice.
      */
     private static final Map<String, Integer> EXPECTED_MUTATING_ENDPOINTS = new TreeMap<>(Map.of(
-            "v3", 68,
+            "v3", 69,
             "v2", 38,
             "ccompat-v7", 21,
             "ccompat-v8", 21,

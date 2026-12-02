@@ -44,14 +44,10 @@ public class JournalPositionTest {
 
     @Test
     void testInvalidPositionIsRejected() {
-        assertRejected(headers("0", null));
-        assertRejected(headers(null, "5"));
         assertRejected(headers("zero", "5"));
         assertRejected(headers("0", "5x"));
         assertRejected(headers("-1", "5"));
         assertRejected(headers("0", "-5"));
-        assertRejected(new RecordHeaders().add("journal-partition", null).add("journal-offset",
-                "5".getBytes(StandardCharsets.UTF_8)));
     }
 
     @Test
@@ -76,7 +72,7 @@ public class JournalPositionTest {
     }
 
     private static String missing(String header) {
-        return "missing " + header + " header";
+        return "missing value for header " + header;
     }
 
     private static void assertRejectedWith(String message, Headers headers) {

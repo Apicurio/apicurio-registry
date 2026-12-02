@@ -1522,6 +1522,8 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
         var uuid = blockOnResult(submitter.submitMessage(message));
         String snapshotLocation = (String) coordinator.waitForResponse(uuid);
         JournalPosition markerPosition = markerSlot.get();
+        // The consumer thread fills the slot before the sink replies, so this only fires if a future change
+        // lets the snapshot response bypass processRecord().
         if (markerPosition == null) {
             log.warn("The journal position of the marker of snapshot {} is unknown, so a restore from this "
                     + "snapshot will read the journal from the beginning.", snapshotId);

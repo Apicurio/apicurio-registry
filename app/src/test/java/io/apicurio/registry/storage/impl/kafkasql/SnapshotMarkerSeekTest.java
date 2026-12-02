@@ -27,6 +27,8 @@ public class SnapshotMarkerSeekTest {
 
     /** Thrown by endOffsets once set; MockConsumer.setOffsetsException only fails beginningOffsets here. */
     private KafkaException endOffsetsFailure;
+    /** KafkaConsumer rewinds every assigned partition for an empty collection; MockConsumer does not. */
+    private int emptySeekToBeginningCalls;
 
     private final MockConsumer<String, String> consumer = new MockConsumer<>(OffsetResetStrategy.EARLIEST) {
         @Override
@@ -35,6 +37,14 @@ public class SnapshotMarkerSeekTest {
                 throw endOffsetsFailure;
             }
             return super.endOffsets(partitions);
+        }
+
+        @Override
+        public synchronized void seekToBeginning(Collection<TopicPartition> partitions) {
+            if (partitions.isEmpty()) {
+                emptySeekToBeginningCalls++;
+            }
+            super.seekToBeginning(partitions);
         }
     };
     private final AtomicReference<JournalPosition> marker = new AtomicReference<>(new JournalPosition(1, 40));
@@ -236,6 +246,18 @@ public class SnapshotMarkerSeekTest {
 
         Assertions.assertEquals(0, consumer.position(P0),
                 "Resuming from the committed offset would skip a marker below it");
+    }
+
+    @Test
+    void testAnEmptyAssignmentDoesNotRewindTheRetainedPartitions() {
+        marker.set(new JournalPosition(0, 40));
+        SnapshotMarkerSeek listener = subscribeAndAssignP0();
+        Assertions.assertFalse(listener.checkRecord(0, 40, false, "snapshot"));
+
+        // A cooperative rebalance that keeps P0 and adds nothing still calls the listener.
+        listener.onPartitionsAssigned(List.of());
+
+        Assertions.assertEquals(0, emptySeekToBeginningCalls);
     }
 
     @Test

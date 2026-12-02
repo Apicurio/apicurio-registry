@@ -47,7 +47,6 @@ import static io.apicurio.registry.utils.StringUtil.sanitizeForLog;
 public class GrantsAccessController extends AbstractAccessController {
 
     private static final Logger LOG = LoggerFactory.getLogger(GrantsAccessController.class);
-    private static final Logger AUDIT = LoggerFactory.getLogger("io.apicurio.registry.audit.authz");
 
     /**
      * Role given to unauthenticated callers, so access rules can allow anonymous access explicitly
@@ -178,6 +177,8 @@ public class GrantsAccessController extends AbstractAccessController {
             LOG.error("Per-resource authorization is enabled but not initialized, denying access.");
             return false;
         }
+        // Canonicalizing looks up each artifact: read them all at once
+        lookups().prefetchArtifacts(storage, resources);
         // One action per distinct stored name: two spellings of one artifact are one decision
         Map<Action, String> actions = new LinkedHashMap<>();
         for (AuthorizedResource resource : resources) {
@@ -266,8 +267,8 @@ public class GrantsAccessController extends AbstractAccessController {
         if (!allowed) {
             // user and resource are not fully registry-controlled (IdP principal name; a resource
             // name embeds group/artifact IDs), so sanitize before writing them to the audit log
-            AUDIT.info("authz.denied user=\"{}\" operation=\"{}\" resource_type=\"{}\" resource=\"{}\"",
-                    sanitizeForLog(getUsername()), operation, resourceType, sanitizeForLog(resource));
+            AuthzAuditLog.denied(sanitizeForLog(getUsername()), operation, resourceType,
+                    sanitizeForLog(resource));
         }
     }
 

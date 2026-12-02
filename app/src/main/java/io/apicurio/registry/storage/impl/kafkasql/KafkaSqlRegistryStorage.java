@@ -18,6 +18,7 @@ import io.apicurio.registry.events.GroupCreated;
 import io.apicurio.registry.events.GroupDeleted;
 import io.apicurio.registry.events.GroupMetadataUpdated;
 import io.apicurio.registry.events.GroupRuleConfigured;
+import io.apicurio.registry.events.ImportEvents;
 import io.apicurio.registry.logging.Logged;
 import io.apicurio.registry.storage.impl.sql.SqlStatements;
 import io.apicurio.registry.metrics.StorageMetricsApply;
@@ -26,6 +27,7 @@ import io.apicurio.registry.metrics.health.readiness.PersistenceTimeoutReadiness
 import io.apicurio.registry.model.BranchId;
 import io.apicurio.registry.model.GA;
 import io.apicurio.registry.model.VersionId;
+import io.apicurio.registry.rules.app.governance.GovernanceLevel;
 import io.apicurio.registry.rules.compatibility.CompatibilityLevel;
 import io.apicurio.registry.rules.integrity.IntegrityLevel;
 import io.apicurio.registry.rules.validity.ValidityLevel;
@@ -314,46 +316,58 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
                         .anyMatch(e -> snapshotsConsumer.position(e.getKey()) < e.getValue()));
 
         if (!snapshots.isEmpty()) {
-            log.info("Found {} total snapshots in the snapshots topic.", snapshots.size());
+            snapshotRecordKey = restoreMostRecentSnapshot(snapshots);
+        }
 
-            // sort snapshots by timestamp
-            snapshots.sort(Comparator.comparingLong(ConsumerRecord::timestamp));
+        return snapshotRecordKey;
+    }
 
-            Path mostRecentSnapshotPath = null;
-            for (ConsumerRecord<String, String> snapshotFound : snapshots) {
-                // Restore database from snapshot
-                try {
-                    String path = snapshotFound.value();
-                    if (null == path || path.isBlank()) {
-                        continue;
-                    }
-                    // Defense-in-depth: the path is read off the internal snapshots topic and drives
-                    // an H2 RUNSCRIPT at startup, so a value pointing outside the configured snapshot
-                    // store (absolute, or via "..") must not be used to load/execute an arbitrary
-                    // local SQL script.
-                    if (!isWithinSnapshotStore(configuration.getSnapshotStoreLocation(), path)) {
-                        log.warn("Snapshot with path {} ignored: it is outside the configured snapshot "
-                                + "store location {}.", path, configuration.getSnapshotStoreLocation());
-                        continue;
-                    }
-                    if (Files.exists(Path.of(path))) {
-                        log.debug("Snapshot with path {} found.", path);
-                        snapshotRecordKey = snapshotFound.key();
-                        mostRecentSnapshotPath = Path.of(path);
-                    }
-                } catch (IllegalArgumentException ex) {
-                    log.warn(
-                            "Snapshot with path {} ignored, the snapshot is likely invalid or cannot be found",
-                            snapshotFound.value());
+    /**
+     * Restores the internal database from the most recent usable snapshot.
+     *
+     * @return the key of the restored snapshot record, or {@code null} if none was usable
+     */
+    private String restoreMostRecentSnapshot(List<ConsumerRecord<String, String>> snapshots) {
+        String snapshotRecordKey = null;
+        log.info("Found {} total snapshots in the snapshots topic.", snapshots.size());
+
+        // sort snapshots by timestamp
+        snapshots.sort(Comparator.comparingLong(ConsumerRecord::timestamp));
+
+        Path mostRecentSnapshotPath = null;
+        for (ConsumerRecord<String, String> snapshotFound : snapshots) {
+            // Restore database from snapshot
+            try {
+                String path = snapshotFound.value();
+                if (null == path || path.isBlank()) {
+                    continue;
                 }
+                // Defense-in-depth: the path is read off the internal snapshots topic and drives
+                // an H2 RUNSCRIPT at startup, so a value pointing outside the configured snapshot
+                // store (absolute, or via "..") must not be used to load/execute an arbitrary
+                // local SQL script.
+                if (!isWithinSnapshotStore(configuration.getSnapshotStoreLocation(), path)) {
+                    log.warn("Snapshot with path {} ignored: it is outside the configured snapshot "
+                            + "store location {}.", path, configuration.getSnapshotStoreLocation());
+                    continue;
+                }
+                if (Files.exists(Path.of(path))) {
+                    log.debug("Snapshot with path {} found.", path);
+                    snapshotRecordKey = snapshotFound.key();
+                    mostRecentSnapshotPath = Path.of(path);
+                }
+            } catch (IllegalArgumentException ex) {
+                log.warn(
+                        "Snapshot with path {} ignored, the snapshot is likely invalid or cannot be found",
+                        snapshotFound.value());
             }
+        }
 
-            // Here we have the most recent snapshot that we can find, try to restore the internal database
-            // from it.
-            if (null != mostRecentSnapshotPath) {
-                log.info("Restoring snapshot {} to the internal database...", mostRecentSnapshotPath);
-                sqlStore.restoreFromSnapshot(mostRecentSnapshotPath.toString());
-            }
+        // Here we have the most recent snapshot that we can find, try to restore the internal database
+        // from it.
+        if (null != mostRecentSnapshotPath) {
+            log.info("Restoring snapshot {} to the internal database...", mostRecentSnapshotPath);
+            sqlStore.restoreFromSnapshot(mostRecentSnapshotPath.toString());
         }
 
         return snapshotRecordKey;
@@ -403,43 +417,7 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
                     final ConsumerRecords<KafkaSqlMessageKey, KafkaSqlMessage> records = consumer.poll(configuration.getPollTimeout());
                     if (records != null && !records.isEmpty()) {
                         log.debug("Consuming {} journal records.", records.count());
-
-                        if (null != snapshotId && !snapshotProcessed) {
-                            // If there is a snapshot key present, we process (and discard) all the messages
-                            // until we find the snapshot marker that corresponds to the snapshot key.
-                            Iterator<ConsumerRecord<KafkaSqlMessageKey, KafkaSqlMessage>> it = records
-                                    .iterator();
-                            while (it.hasNext() && !snapshotProcessed) {
-                                ConsumerRecord<KafkaSqlMessageKey, KafkaSqlMessage> record = it.next();
-                                if (processSnapshot(snapshotId, record)) {
-                                    log.debug(
-                                            "Snapshot marker found {} the new messages will be applied on top of the snapshot data.",
-                                            record.key());
-                                    snapshotProcessed = true;
-                                    break;
-                                } else {
-                                    log.debug(
-                                            "Discarding message with key {} as it was sent before a newer snapshot was created.",
-                                            record.key());
-                                }
-                            }
-
-                            // If the snapshot marker has not been found, continue with message skipping until
-                            // we find it.
-                            if (snapshotProcessed) {
-                                // Once the snapshot marker message has been found, we can process the rest of
-                                // the messages as usual, applying the new changes on top of the existing ones
-                                // in the snapshot.
-                                while (it.hasNext()) {
-                                    ConsumerRecord<KafkaSqlMessageKey, KafkaSqlMessage> record = it.next();
-                                    processRecord(record, bootstrapId, bootstrapStart);
-                                }
-                            }
-                        } else {
-                            // If there is no snapshot, simply process the existing messages in the kafka
-                            // topic as usual.
-                            records.forEach(record -> processRecord(record, bootstrapId, bootstrapStart));
-                        }
+                        processRecords(records, snapshotId, bootstrapId, bootstrapStart);
                     }
                 }
             } catch (WakeupException e) {
@@ -463,6 +441,51 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
         thread.setName("KSQL Kafka Consumer Thread");
         consumerThread = thread;
         thread.start();
+    }
+
+    private void processRecords(ConsumerRecords<KafkaSqlMessageKey, KafkaSqlMessage> records, String snapshotId,
+            String bootstrapId, long bootstrapStart) {
+        if (null != snapshotId && !snapshotProcessed) {
+            processRecordsUntilSnapshot(records, snapshotId, bootstrapId, bootstrapStart);
+        } else {
+            // If there is no snapshot, simply process the existing messages in the kafka
+            // topic as usual.
+            records.forEach(record -> processRecord(record, bootstrapId, bootstrapStart));
+        }
+    }
+
+    private void processRecordsUntilSnapshot(ConsumerRecords<KafkaSqlMessageKey, KafkaSqlMessage> records,
+            String snapshotId, String bootstrapId, long bootstrapStart) {
+        // If there is a snapshot key present, we process (and discard) all the messages
+        // until we find the snapshot marker that corresponds to the snapshot key.
+        Iterator<ConsumerRecord<KafkaSqlMessageKey, KafkaSqlMessage>> it = records
+                .iterator();
+        while (it.hasNext() && !snapshotProcessed) {
+            ConsumerRecord<KafkaSqlMessageKey, KafkaSqlMessage> record = it.next();
+            if (processSnapshot(snapshotId, record)) {
+                log.debug(
+                        "Snapshot marker found {} the new messages will be applied on top of the snapshot data.",
+                        record.key());
+                snapshotProcessed = true;
+                break;
+            } else {
+                log.debug(
+                        "Discarding message with key {} as it was sent before a newer snapshot was created.",
+                        record.key());
+            }
+        }
+
+        // If the snapshot marker has not been found, continue with message skipping until
+        // we find it.
+        if (snapshotProcessed) {
+            // Once the snapshot marker message has been found, we can process the rest of
+            // the messages as usual, applying the new changes on top of the existing ones
+            // in the snapshot.
+            while (it.hasNext()) {
+                ConsumerRecord<KafkaSqlMessageKey, KafkaSqlMessage> record = it.next();
+                processRecord(record, bootstrapId, bootstrapStart);
+            }
+        }
     }
 
     private boolean processSnapshot(String snapshotId,
@@ -592,9 +615,12 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
      */
     @Override
     public void deleteArtifacts(String groupId) throws RegistryStorageException {
+        List<String> artifactIds = sqlStore.getArtifactIdsInGroup(groupId);
         var message = new DeleteArtifacts1Message(groupId);
         var uuid = blockOnResult(submitter.submitMessage(message));
         coordinator.waitForResponse(uuid);
+        artifactIds.forEach(artifactId -> outboxEvent
+                .fire(KafkaSqlOutboxEvent.of(ArtifactDeleted.of(groupId, artifactId))));
     }
 
     @Override
@@ -670,6 +696,14 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
     }
 
     @Override
+    public void mergeArtifactLabels(String groupId, String artifactId,
+            String prefix, Map<String, String> labels, Map<String, String> expected) throws RegistryStorageException {
+        var message = new MergeArtifactLabels5Message(groupId, artifactId, prefix, labels, expected);
+        var uuid = blockOnResult(submitter.submitMessage(message));
+        coordinator.waitForResponse(uuid);
+    }
+
+    @Override
     public void mergeVersionLabels(String groupId, String artifactId, String version,
             String prefix, java.util.Map<String, String> labels) throws RegistryStorageException {
         var message = new io.apicurio.registry.storage.impl.kafkasql.messages
@@ -737,6 +771,9 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
             case INTEGRITY ->
                     outboxEvent.fire(KafkaSqlOutboxEvent.of(ArtifactRuleConfigured.of(groupId, artifactId, rule,
                             RuleConfigurationDto.builder().configuration(IntegrityLevel.NONE.name()).build())));
+            case GOVERNANCE ->
+                    outboxEvent.fire(KafkaSqlOutboxEvent.of(ArtifactRuleConfigured.of(groupId, artifactId, rule,
+                            RuleConfigurationDto.builder().configuration(GovernanceLevel.NONE.name()).build())));
         }
     }
 
@@ -771,6 +808,8 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
                     RuleConfigurationDto.builder().configuration(CompatibilityLevel.NONE.name()).build())));
             case INTEGRITY -> outboxEvent.fire(KafkaSqlOutboxEvent.of(GroupRuleConfigured.of(groupId, rule,
                     RuleConfigurationDto.builder().configuration(IntegrityLevel.NONE.name()).build())));
+            case GOVERNANCE -> outboxEvent.fire(KafkaSqlOutboxEvent.of(GroupRuleConfigured.of(groupId, rule,
+                    RuleConfigurationDto.builder().configuration(GovernanceLevel.NONE.name()).build())));
         }
     }
 
@@ -871,6 +910,23 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
         var uuid = blockOnResult(submitter.submitMessage(message));
         coordinator.waitForResponse(uuid);
         outboxEvent.fire(KafkaSqlOutboxEvent.of(ContractMetadataUpdated.of(groupId, artifactId)));
+    }
+
+    @Override
+    public void updateContractMetadata(String groupId, String artifactId, String prefix,
+            Map<String, String> labels, Map<String, String> expected) throws RegistryStorageException {
+        var message = new UpdateContractMetadata5Message(groupId, artifactId, prefix, labels, expected);
+        var uuid = blockOnResult(submitter.submitMessage(message));
+        coordinator.waitForResponse(uuid);
+        outboxEvent.fire(KafkaSqlOutboxEvent.of(ContractMetadataUpdated.of(groupId, artifactId)));
+    }
+
+    @Override
+    public void compareAndSetArtifactLabels(String groupId, String artifactId, Map<String, String> expected,
+            Map<String, String> labels) throws RegistryStorageException {
+        var message = new CompareAndSetArtifactLabels4Message(groupId, artifactId, expected, labels);
+        var uuid = blockOnResult(submitter.submitMessage(message));
+        coordinator.waitForResponse(uuid);
     }
 
     @Override
@@ -1015,6 +1071,8 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
                     RuleConfigurationDto.builder().configuration(CompatibilityLevel.NONE.name()).build())));
             case INTEGRITY -> outboxEvent.fire(KafkaSqlOutboxEvent.of(GlobalRuleConfigured.of(rule,
                     RuleConfigurationDto.builder().configuration(IntegrityLevel.NONE.name()).build())));
+            case GOVERNANCE -> outboxEvent.fire(KafkaSqlOutboxEvent.of(GlobalRuleConfigured.of(rule,
+                    RuleConfigurationDto.builder().configuration(GovernanceLevel.NONE.name()).build())));
         }
     }
 
@@ -1325,6 +1383,7 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
         var message = new ImportGroup1Message(entity);
         var uuid = blockOnResult(submitter.submitMessage(message));
         coordinator.waitForResponse(uuid);
+        outboxEvent.fire(KafkaSqlOutboxEvent.of(ImportEvents.of(entity)));
     }
 
     /**
@@ -1335,6 +1394,7 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
         var message = new ImportGlobalRule1Message(entity);
         var uuid = blockOnResult(submitter.submitMessage(message));
         coordinator.waitForResponse(uuid);
+        outboxEvent.fire(KafkaSqlOutboxEvent.of(ImportEvents.of(entity)));
     }
 
     /**
@@ -1356,6 +1416,7 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
         var message = new ImportArtifactVersion1Message(entity);
         var uuid = blockOnResult(submitter.submitMessage(message));
         coordinator.waitForResponse(uuid);
+        outboxEvent.fire(KafkaSqlOutboxEvent.of(ImportEvents.of(entity)));
     }
 
     @Override
@@ -1363,6 +1424,7 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
         var message = new ImportArtifact1Message(entity);
         var uuid = blockOnResult(submitter.submitMessage(message));
         coordinator.waitForResponse(uuid);
+        outboxEvent.fire(KafkaSqlOutboxEvent.of(ImportEvents.of(entity)));
     }
 
     /**
@@ -1373,6 +1435,7 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
         var message = new ImportArtifactRule1Message(entity);
         var uuid = blockOnResult(submitter.submitMessage(message));
         coordinator.waitForResponse(uuid);
+        outboxEvent.fire(KafkaSqlOutboxEvent.of(ImportEvents.of(entity)));
     }
 
     @Override
@@ -1380,6 +1443,9 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
         var message = new ImportContractRule1Message(entity);
         var uuid = blockOnResult(submitter.submitMessage(message));
         coordinator.waitForResponse(uuid);
+        String version = entity.globalId == null ? null
+                : sqlStore.getArtifactVersionMetaData(entity.globalId).getVersion();
+        outboxEvent.fire(KafkaSqlOutboxEvent.of(ImportEvents.of(entity, version)));
     }
 
     @Override
@@ -1387,6 +1453,7 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
         var message = new ImportGroupRule1Message(entity);
         var uuid = blockOnResult(submitter.submitMessage(message));
         coordinator.waitForResponse(uuid);
+        outboxEvent.fire(KafkaSqlOutboxEvent.of(ImportEvents.of(entity)));
     }
 
     /**
@@ -1498,7 +1565,7 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
 
     /**
      * Usage writes are best effort and their callers never wait for the result, so they must not register a
-     * latch in the coordinator that nothing would ever remove. A broker outage fails every event of a flush,
+     * pending entry in the coordinator that nothing would ever remove. A broker outage fails every event of a flush,
      * so the failure is logged at WARN at most once a minute and at DEBUG otherwise.
      */
     private void submitWithoutResponse(KafkaSqlMessage message) {

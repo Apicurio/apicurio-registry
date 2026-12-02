@@ -1,8 +1,9 @@
 package io.apicurio.registry.rest.v3.impl;
 
 import io.apicurio.registry.logging.audit.AuditExempt;
-import io.apicurio.registry.rest.v3.beans.McpToolImportResult;
+import io.apicurio.registry.rest.v3.beans.McpToolImportJobStatus;
 import io.apicurio.registry.rest.v3.beans.McpToolImportRequest;
+import io.apicurio.registry.extensions.AgentInventorySyncHandler;
 import io.apicurio.registry.extensions.McpToolImportHandler;
 import io.apicurio.registry.auth.Authorized;
 import io.apicurio.registry.auth.AuthorizedLevel;
@@ -21,17 +22,24 @@ import io.apicurio.registry.contracts.odcs.OdcsProjectionEngine;
 import io.apicurio.registry.contracts.odcs.OdcsProjectionResult;
 import io.apicurio.registry.contracts.odcs.OdcsSchema;
 import io.apicurio.registry.contracts.odcs.OdcsSchemaLocations;
+import io.apicurio.registry.contracts.tags.InlineFieldTagService;
 import io.apicurio.registry.rest.v3.beans.OdcsContractResult;
 import io.apicurio.registry.rest.v3.beans.OdcsContractSummary;
 import io.apicurio.registry.rest.v3.beans.OdcsProjectionSummary;
 import io.apicurio.registry.content.TypedContent;
+import io.apicurio.registry.content.refs.ExternalReference;
+import io.apicurio.registry.content.refs.ReferenceFinder;
+import io.apicurio.registry.content.refs.ReferenceFinderException;
+import io.apicurio.registry.references.auto.ReferenceAutoMatchException;
+import io.apicurio.registry.references.auto.ReferenceMatch;
+import io.apicurio.registry.references.auto.ReferenceMatcher;
 import io.apicurio.registry.logging.Logged;
 import io.apicurio.registry.logging.audit.Audited;
-import io.apicurio.registry.metrics.OTelMetricsProvider;
 import io.apicurio.registry.metrics.health.liveness.ResponseErrorLivenessCheck;
 import io.apicurio.registry.metrics.health.readiness.ResponseTimeoutReadinessCheck;
 import io.apicurio.registry.model.BranchId;
 import io.apicurio.registry.model.GA;
+import io.apicurio.registry.model.GAV;
 import io.apicurio.registry.model.GroupId;
 import io.apicurio.registry.model.VersionExpressionParser;
 import io.apicurio.registry.model.VersionId;
@@ -55,10 +63,12 @@ import io.apicurio.registry.storage.RegistryStorage.RetrievalBehavior;
 import io.apicurio.registry.storage.dto.*;
 import io.apicurio.registry.storage.error.ArtifactAlreadyExistsException;
 import io.apicurio.registry.storage.error.ArtifactNotFoundException;
+import io.apicurio.registry.storage.error.BranchNotFoundException;
 import io.apicurio.registry.storage.error.ContentNotFoundException;
 import io.apicurio.registry.storage.error.GroupNotFoundException;
 import io.apicurio.registry.storage.error.InvalidArtifactIdException;
 import io.apicurio.registry.storage.error.InvalidArtifactTypeException;
+import io.apicurio.registry.storage.error.InvalidContentException;
 import io.apicurio.registry.storage.error.InvalidGroupIdException;
 import io.apicurio.registry.storage.error.VersionNotFoundException;
 import io.apicurio.registry.references.AuthorizingReferenceLoader;
@@ -86,6 +96,7 @@ import jakarta.ws.rs.NotAllowedException;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.UriBuilder;
 import org.apache.commons.lang3.tuple.Pair;
 
 import java.math.BigInteger;
@@ -103,6 +114,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -119,6 +131,8 @@ import static io.apicurio.registry.rest.MethodParameterKeys.MPK_REF_TYPE;
 import static io.apicurio.registry.rest.MethodParameterKeys.MPK_RULE;
 import static io.apicurio.registry.rest.MethodParameterKeys.MPK_RULE_TYPE;
 import static io.apicurio.registry.rest.MethodParameterKeys.MPK_VERSION;
+import static io.apicurio.registry.rest.ParameterValidationUtils.normalizeLimitUnbounded;
+import static io.apicurio.registry.rest.ParameterValidationUtils.normalizeOffset;
 import static io.apicurio.registry.rest.cache.HttpCaching.caching;
 import static io.apicurio.registry.rest.headers.Headers.checkIfDeprecated;
 import static io.apicurio.registry.references.ReferenceResolution.recursivelyResolveReferenceContentIds;
@@ -136,6 +150,12 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
 
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
     private static final String EMPTY_CONTENT_ERROR_MESSAGE = "Empty content is not allowed.";
+    private static final String COMPATIBILITY_GROUP_FIELD = "compatibilityGroup";
+    private static final String RECORD_FIELD = "record";
+    private static final String CONTRACT_ID_PARAM = "contractId";
+    private static final String ARTIFACT_ID_PARAM = "artifactId";
+    private static final String GROUP_ID_PARAM = "groupId";
+    private static final String VERSION_PARAM = "version";
     @SuppressWarnings("unused")
     private static final Integer GET_GROUPS_LIMIT = 1000;
 
@@ -146,10 +166,13 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     Instance<McpToolImportHandler> mcpToolImportHandler;
 
     @Inject
-    OTelMetricsProvider otelMetrics;
+    Instance<AgentInventorySyncHandler> agentInventorySyncHandler;
 
     @Inject
     ArtifactTypeUtilProviderFactory factory;
+
+    @Inject
+    ReferenceMatcher referenceMatcher;
 
     @Inject
     ArtifactIdGenerator idGenerator;
@@ -211,6 +234,9 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     io.apicurio.registry.contracts.audit.ContractAuditService contractAuditService;
 
     @Inject
+    InlineFieldTagService inlineFieldTagService;
+
+    @Inject
     ISearchAuthorizer searchAuthorizer;
 
     @Inject
@@ -256,8 +282,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     public ReferenceGraph getArtifactVersionReferencesGraph(String groupId, String artifactId,
             String versionExpression, ReferenceGraphDirection direction, BigInteger depth) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("versionExpression", versionExpression);
 
         // Check if the artifact exists first to provide the correct exception type
@@ -304,14 +330,15 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         // being served, so each node only has to be read from storage once.
         Map<String, List<ArtifactReferenceDto>> outboundReferences = new HashMap<>();
         Map<String, List<ArtifactReferenceDto>> inboundReferences = new HashMap<>();
-        // Track current path of artifacts for cycle detection (artifact-level)
-        // A cycle exists only if we encounter the same artifact in the current traversal path
+        // Track current path of artifact *versions* for cycle detection (version-level, not just
+        // artifact-level: A@2 -> B@1 -> A@1 is a valid chain, not a cycle, because A@1 and A@2 are
+        // different nodes in the version graph and A@1 has no path back to A@2).
+        // A cycle exists only when the traversal reaches the same artifact version again.
         Set<String> currentPath = new HashSet<>();
         Set<String> cycleNodes = new HashSet<>();
 
         // Create the root node
         String rootNodeId = createNodeId(groupId, artifactId, version);
-        String rootArtifactKey = createArtifactKey(groupId, artifactId);
         ReferenceGraphNode rootNode = ReferenceGraphNode.builder()
                 .id(rootNodeId)
                 .groupId(groupId != null ? groupId : "default")
@@ -328,7 +355,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         List<ReferenceGraphEdge> edges = new java.util.ArrayList<>();
         nodes.add(rootNode);
         expandedAt.put(rootNodeId, 0);
-        currentPath.add(rootArtifactKey);
+        currentPath.add(rootNodeId);
 
         // Track the actual max depth reached
         int[] actualMaxDepth = {0};
@@ -394,16 +421,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         }
 
         try {
-            List<ArtifactReferenceDto> references = outboundReferences.get(sourceNodeId);
-            if (references == null) {
-                StoredArtifactVersionDto content = storage.getArtifactVersionContent(groupId, artifactId,
-                        version);
-                references = content.getReferences();
-                if (references == null) {
-                    references = Collections.emptyList();
-                }
-                outboundReferences.put(sourceNodeId, references);
-            }
+            List<ArtifactReferenceDto> references = loadOutboundReferences(groupId, artifactId, version,
+                    sourceNodeId, outboundReferences);
 
             if (references.isEmpty()) {
                 return;
@@ -416,7 +435,6 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                 String refArtifactId = ref.getArtifactId();
                 String refVersion = ref.getVersion();
                 String targetNodeId = createNodeId(refGroupId, refArtifactId, refVersion);
-                String targetArtifactKey = createArtifactKey(refGroupId, refArtifactId);
                 // The referenced coordinates are part of this (readable) version's content, but
                 // the referenced artifact's metadata and its own references are only shown to
                 // callers who may read it
@@ -430,46 +448,17 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                         .build();
                 edges.add(edge);
 
-                // Check for cycle: same artifact appears in current path (not just visited globally)
-                boolean isArtifactCycle = currentPath.contains(targetArtifactKey);
-                if (isArtifactCycle) {
-                    cycleNodes.add(targetNodeId);
-                    cycleNodes.add(sourceNodeId);
-                }
+                // Check for cycle: same artifact *version* appears in current path (not just
+                // visited globally, and not merely the same artifact at a different version)
+                boolean isCycle = markCycle(currentPath, targetNodeId, cycleNodes, targetNodeId, sourceNodeId);
 
-                // Add the node the first time this exact version is seen (avoid duplicate nodes)
-                if (!expandedAt.containsKey(targetNodeId)) {
-                    expandedAt.put(targetNodeId, Integer.MAX_VALUE);
-                    ArtifactVersionMetaDataDto refMetadata = readable
-                            ? findVersionMetaData(refGroupId, refArtifactId, refVersion) : null;
-                    if (refMetadata != null) {
-                        ReferenceGraphNode node = ReferenceGraphNode.builder()
-                                .id(targetNodeId)
-                                .groupId(refGroupId != null ? refGroupId : "default")
-                                .artifactId(refArtifactId)
-                                .version(refVersion)
-                                .artifactType(refMetadata.getArtifactType())
-                                .name(refMetadata.getName())
-                                .isRoot(false)
-                                .isCycleNode(isArtifactCycle)
-                                .build();
-                        nodes.add(node);
-                    } else {
-                        // Reference does not exist or is not readable: add a placeholder node
-                        ReferenceGraphNode node = ReferenceGraphNode.builder()
-                                .id(targetNodeId)
-                                .groupId(refGroupId != null ? refGroupId : "default")
-                                .artifactId(refArtifactId)
-                                .version(refVersion)
-                                .isRoot(false)
-                                .isCycleNode(isArtifactCycle)
-                                .build();
-                        nodes.add(node);
-                    }
-                }
+                // Add the node the first time this exact version is seen (avoid duplicate nodes).
+                // A reference that does not exist or is not readable gets a placeholder node.
+                addNodeIfNew(nodes, expandedAt, targetNodeId, refGroupId, refArtifactId, refVersion,
+                        isCycle, readable);
 
                 // Don't traverse through a cycle node, or into an artifact the caller may not read
-                if (isArtifactCycle || !readable) {
+                if (isCycle || !readable) {
                     continue;
                 }
 
@@ -482,11 +471,11 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                 expandedAt.put(targetNodeId, currentDepth);
 
                 // Add to current path before recursing, remove after (backtracking)
-                currentPath.add(targetArtifactKey);
+                currentPath.add(targetNodeId);
                 traverseOutboundReferences(refGroupId, refArtifactId, refVersion, targetNodeId,
                         nodes, edges, expandedAt, outboundReferences, currentPath, cycleNodes,
                         currentDepth + 1, maxDepth, actualMaxDepth);
-                currentPath.remove(targetArtifactKey);
+                currentPath.remove(targetNodeId);
             }
         } catch (Exception e) {
             // Artifact content might not be accessible. Remember that, so re-expanding this node
@@ -520,18 +509,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         }
 
         try {
-            List<ArtifactReferenceDto> inboundRefs = inboundReferences.get(targetNodeId);
-            if (inboundRefs == null) {
-                inboundRefs = storage.getInboundArtifactReferences(groupId, artifactId, version);
-                if (inboundRefs == null) {
-                    inboundRefs = Collections.emptyList();
-                }
-                // Inbound references point from other artifacts: only include those the caller may read
-                inboundRefs = inboundRefs.stream()
-                        .filter(ref -> searchAuthorizer.canReadArtifact(ref.getGroupId(), ref.getArtifactId()))
-                        .toList();
-                inboundReferences.put(targetNodeId, inboundRefs);
-            }
+            List<ArtifactReferenceDto> inboundRefs = loadInboundReferences(groupId, artifactId, version,
+                    targetNodeId, inboundReferences);
 
             if (inboundRefs.isEmpty()) {
                 return;
@@ -544,7 +523,6 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                 String refArtifactId = ref.getArtifactId();
                 String refVersion = ref.getVersion();
                 String sourceNodeId = createNodeId(refGroupId, refArtifactId, refVersion);
-                String sourceArtifactKey = createArtifactKey(refGroupId, refArtifactId);
 
                 // Add edge (inbound: source references target)
                 ReferenceGraphEdge edge = ReferenceGraphEdge.builder()
@@ -554,47 +532,17 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                         .build();
                 edges.add(edge);
 
-                // Check for cycle: same artifact appears in current path (not just visited globally)
-                boolean isArtifactCycle = currentPath.contains(sourceArtifactKey);
-                if (isArtifactCycle) {
-                    cycleNodes.add(sourceNodeId);
-                    cycleNodes.add(targetNodeId);
-                }
+                // Check for cycle: same artifact *version* appears in current path (not just
+                // visited globally, and not merely the same artifact at a different version)
+                boolean isCycle = markCycle(currentPath, sourceNodeId, cycleNodes, sourceNodeId, targetNodeId);
 
-                // Add the node the first time this exact version is seen (avoid duplicate nodes)
-                if (!expandedAt.containsKey(sourceNodeId)) {
-                    expandedAt.put(sourceNodeId, Integer.MAX_VALUE);
-                    try {
-                        ArtifactVersionMetaDataDto refMetadata = storage.getArtifactVersionMetaData(
-                                refGroupId, refArtifactId, refVersion);
-
-                        ReferenceGraphNode node = ReferenceGraphNode.builder()
-                                .id(sourceNodeId)
-                                .groupId(refGroupId != null ? refGroupId : "default")
-                                .artifactId(refArtifactId)
-                                .version(refVersion)
-                                .artifactType(refMetadata.getArtifactType())
-                                .name(refMetadata.getName())
-                                .isRoot(false)
-                                .isCycleNode(isArtifactCycle)
-                                .build();
-                        nodes.add(node);
-                    } catch (Exception e) {
-                        // Reference might not exist, add a placeholder node
-                        ReferenceGraphNode node = ReferenceGraphNode.builder()
-                                .id(sourceNodeId)
-                                .groupId(refGroupId != null ? refGroupId : "default")
-                                .artifactId(refArtifactId)
-                                .version(refVersion)
-                                .isRoot(false)
-                                .isCycleNode(isArtifactCycle)
-                                .build();
-                        nodes.add(node);
-                    }
-                }
+                // Add the node the first time this exact version is seen (avoid duplicate nodes).
+                // A reference that might not exist gets a placeholder node.
+                addNodeIfNew(nodes, expandedAt, sourceNodeId, refGroupId, refArtifactId, refVersion,
+                        isCycle, true);
 
                 // Don't traverse through a cycle node
-                if (isArtifactCycle) {
+                if (isCycle) {
                     continue;
                 }
 
@@ -607,16 +555,100 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                 expandedAt.put(sourceNodeId, currentDepth);
 
                 // Add to current path before recursing, remove after (backtracking)
-                currentPath.add(sourceArtifactKey);
+                currentPath.add(sourceNodeId);
                 traverseInboundReferences(refGroupId, refArtifactId, refVersion, sourceNodeId,
                         nodes, edges, expandedAt, inboundReferences, currentPath, cycleNodes,
                         currentDepth + 1, maxDepth, actualMaxDepth);
-                currentPath.remove(sourceArtifactKey);
+                currentPath.remove(sourceNodeId);
             }
         } catch (Exception e) {
             // Inbound references might not be accessible. Remember that, so re-expanding this node
             // does not retry the same failing lookup.
             inboundReferences.putIfAbsent(targetNodeId, Collections.emptyList());
+        }
+    }
+
+    private List<ArtifactReferenceDto> loadOutboundReferences(String groupId, String artifactId,
+            String version, String sourceNodeId, Map<String, List<ArtifactReferenceDto>> outboundReferences) {
+        List<ArtifactReferenceDto> references = outboundReferences.get(sourceNodeId);
+        if (references == null) {
+            StoredArtifactVersionDto content = storage.getArtifactVersionContent(groupId, artifactId,
+                    version);
+            references = content.getReferences();
+            if (references == null) {
+                references = Collections.emptyList();
+            }
+            outboundReferences.put(sourceNodeId, references);
+        }
+        return references;
+    }
+
+    private List<ArtifactReferenceDto> loadInboundReferences(String groupId, String artifactId,
+            String version, String targetNodeId, Map<String, List<ArtifactReferenceDto>> inboundReferences) {
+        List<ArtifactReferenceDto> inboundRefs = inboundReferences.get(targetNodeId);
+        if (inboundRefs == null) {
+            inboundRefs = storage.getInboundArtifactReferences(groupId, artifactId, version);
+            if (inboundRefs == null) {
+                inboundRefs = Collections.emptyList();
+            }
+            // Inbound references point from other artifacts: only include those the caller may read
+            inboundRefs = inboundRefs.stream()
+                    .filter(ref -> searchAuthorizer.canReadArtifact(ref.getGroupId(), ref.getArtifactId()))
+                    .toList();
+            inboundReferences.put(targetNodeId, inboundRefs);
+        }
+        return inboundRefs;
+    }
+
+    /**
+     * Checks for a cycle: the same artifact version appears in the current path (not just visited
+     * globally). When it does, both nodes of the edge are marked as cycle nodes.
+     */
+    private static boolean markCycle(Set<String> currentPath, String nodeId, Set<String> cycleNodes,
+            String firstNodeId, String secondNodeId) {
+        boolean isCycle = currentPath.contains(nodeId);
+        if (isCycle) {
+            cycleNodes.add(firstNodeId);
+            cycleNodes.add(secondNodeId);
+        }
+        return isCycle;
+    }
+
+    /**
+     * Adds a graph node the first time this exact version is seen. When {@code lookUpMetadata} is
+     * {@code false}, or the version metadata cannot be found, a placeholder node is added.
+     */
+    private void addNodeIfNew(List<ReferenceGraphNode> nodes, Map<String, Integer> expandedAt, String nodeId,
+            String refGroupId, String refArtifactId, String refVersion, boolean isCycle,
+            boolean lookUpMetadata) {
+        if (expandedAt.containsKey(nodeId)) {
+            return;
+        }
+        expandedAt.put(nodeId, Integer.MAX_VALUE);
+        ArtifactVersionMetaDataDto refMetadata = lookUpMetadata
+                ? findVersionMetaData(refGroupId, refArtifactId, refVersion) : null;
+        if (refMetadata != null) {
+            ReferenceGraphNode node = ReferenceGraphNode.builder()
+                    .id(nodeId)
+                    .groupId(refGroupId != null ? refGroupId : "default")
+                    .artifactId(refArtifactId)
+                    .version(refVersion)
+                    .artifactType(refMetadata.getArtifactType())
+                    .name(refMetadata.getName())
+                    .isRoot(false)
+                    .isCycleNode(isCycle)
+                    .build();
+            nodes.add(node);
+        } else {
+            ReferenceGraphNode node = ReferenceGraphNode.builder()
+                    .id(nodeId)
+                    .groupId(refGroupId != null ? refGroupId : "default")
+                    .artifactId(refArtifactId)
+                    .version(refVersion)
+                    .isRoot(false)
+                    .isCycleNode(isCycle)
+                    .build();
+            nodes.add(node);
         }
     }
 
@@ -627,16 +659,6 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         // TODO: Use io.apicurio.registry.model.GAV
         String group = (groupId != null) ? groupId : "default";
         return group + ":" + artifactId + ":" + version;
-    }
-
-    /**
-     * Creates a unique artifact key from group and artifact (without version).
-     * Used for detecting circular references at the artifact level.
-     */
-    private String createArtifactKey(String groupId, String artifactId) {
-        // TODO: Use io.apicurio.registry.model.GA
-        String group = (groupId != null) ? groupId : "default";
-        return group + ":" + artifactId;
     }
 
     /**
@@ -652,18 +674,10 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                     (String[]) null);
         }
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
 
-        String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
-        String artifactType = null;
-        try {
-            artifactType = storage.getArtifactMetaData(rawGroupId, artifactId).getArtifactType();
-        } catch (ArtifactNotFoundException e) {
-            // Artifact may already be gone; proceed with delete and record with null type
-        }
-        storage.deleteArtifact(rawGroupId, artifactId);
-        otelMetrics.recordArtifactDeleted(rawGroupId, artifactType);
+        storage.deleteArtifact(new GroupId(groupId).getRawGroupIdWithNull(), artifactId);
     }
 
     /**
@@ -673,8 +687,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Override
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Read)
     public ArtifactMetaData getArtifactMetaData(String groupId, String artifactId) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
 
         ArtifactMetaDataDto dto = storage.getArtifactMetaData(new GroupId(groupId).getRawGroupIdWithNull(),
                 artifactId);
@@ -691,8 +705,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
     public void updateArtifactMetaData(String groupId, String artifactId, EditableArtifactMetaData data) {
         ParameterValidationUtils.requireParameter("body", data);
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
 
         String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
         if (data.getOwner() != null) {
@@ -745,7 +759,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupOnly, level = AuthorizedLevel.Write)
     public void updateGroupById(String groupId, EditableGroupMetaData data) {
         ParameterValidationUtils.requireParameter("body", data);
-        ParameterValidationUtils.requireParameter("groupId", groupId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
 
         String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
         if (data.getOwner() != null) {
@@ -787,7 +801,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         Set<SearchFilter> filters = Collections.emptySet();
 
         GroupSearchResultsDto resultsDto = searchAuthorizer.searchGroups(filters, oBy, oDir,
-                offset.intValue(), limit.intValue());
+                normalizeOffset(offset), normalizeLimitUnbounded(limit));
         return searchResultPermissions.addTo(V3ApiUtil.dtoToSearchResults(resultsDto));
     }
 
@@ -816,7 +830,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Override
     @Authorized(style = AuthorizedStyle.GroupOnly, level = AuthorizedLevel.Read)
     public List<RuleType> listGroupRules(String groupId) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
 
         return storage.getGroupRules(new GroupId(groupId).getRawGroupIdWithNull());
     }
@@ -827,13 +841,14 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupOnly, level = AuthorizedLevel.Write)
     public void createGroupRule(String groupId, CreateRule data) {
         ParameterValidationUtils.requireParameter("body", data);
-        ParameterValidationUtils.requireParameter("groupId", groupId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
         ParameterValidationUtils.requireParameter("ruleType", data.getRuleType());
         ParameterValidationUtils.requireParameter("config", data.getConfig());
 
         if (data.getConfig() == null || data.getConfig().trim().isEmpty()) {
             throw new MissingRequiredParameterException("config");
         }
+        ParameterValidationUtils.validateRuleConfig(data.getRuleType(), data.getConfig());
 
         if (new GroupId(groupId).isDefaultGroup()) {
             throw new NotAllowedException("Default group is not allowed");
@@ -855,13 +870,14 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupOnly, level = AuthorizedLevel.Write)
     public Rule updateGroupRuleConfig(String groupId, RuleType ruleType, Rule data) {
         ParameterValidationUtils.requireParameter("body", data);
-        ParameterValidationUtils.requireParameter("groupId", groupId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
         ParameterValidationUtils.requireParameter("ruleType", ruleType);
         ParameterValidationUtils.requireParameter("config", data.getConfig());
 
         if (data.getConfig() == null || data.getConfig().trim().isEmpty()) {
             throw new MissingRequiredParameterException("config");
         }
+        ParameterValidationUtils.validateRuleConfig(ruleType, data.getConfig());
 
         RuleConfigurationDto dto = new RuleConfigurationDto(data.getConfig());
         storage.updateGroupRule(new GroupId(groupId).getRawGroupIdWithNull(), ruleType, dto);
@@ -876,7 +892,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Audited
     @Authorized(style = AuthorizedStyle.GroupOnly, level = AuthorizedLevel.Write)
     public void deleteGroupRules(String groupId) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
 
         storage.deleteGroupRules(new GroupId(groupId).getRawGroupIdWithNull());
     }
@@ -884,7 +900,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Override
     @Authorized(style = AuthorizedStyle.GroupOnly, level = AuthorizedLevel.Read)
     public Rule getGroupRuleConfig(String groupId, RuleType ruleType) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
         ParameterValidationUtils.requireParameter("ruleType", ruleType);
 
         RuleConfigurationDto dto = storage.getGroupRule(new GroupId(groupId).getRawGroupIdWithNull(),
@@ -900,7 +916,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Audited
     @Authorized(style = AuthorizedStyle.GroupOnly, level = AuthorizedLevel.Write)
     public void deleteGroupRule(String groupId, RuleType rule) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
         ParameterValidationUtils.requireParameter("rule", rule);
 
         storage.deleteGroupRule(new GroupId(groupId).getRawGroupIdWithNull(), rule);
@@ -912,8 +928,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Override
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Read)
     public List<RuleType> listArtifactRules(String groupId, String artifactId) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
 
         return storage.getArtifactRules(new GroupId(groupId).getRawGroupIdWithNull(), artifactId);
     }
@@ -927,14 +943,15 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
     public void createArtifactRule(String groupId, String artifactId, CreateRule data) {
         ParameterValidationUtils.requireParameter("body", data);
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("ruleType", data.getRuleType());
         ParameterValidationUtils.requireParameter("config", data.getConfig());
 
         if (data.getConfig() == null || data.getConfig().trim().isEmpty()) {
             throw new MissingRequiredParameterException("config");
         }
+        ParameterValidationUtils.validateRuleConfig(data.getRuleType(), data.getConfig());
 
         RuleConfigurationDto config = new RuleConfigurationDto();
         config.setConfiguration(data.getConfig());
@@ -956,8 +973,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Audited
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
     public void deleteArtifactRules(String groupId, String artifactId) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
 
         storage.deleteArtifactRules(new GroupId(groupId).getRawGroupIdWithNull(), artifactId);
     }
@@ -969,8 +986,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Override
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Read)
     public Rule getArtifactRuleConfig(String groupId, String artifactId, RuleType ruleType) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("ruleType", ruleType);
 
         RuleConfigurationDto dto = storage.getArtifactRule(new GroupId(groupId).getRawGroupIdWithNull(),
@@ -992,14 +1009,15 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
     public Rule updateArtifactRuleConfig(String groupId, String artifactId, RuleType ruleType, Rule data) {
         ParameterValidationUtils.requireParameter("body", data);
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("ruleType", ruleType);
         ParameterValidationUtils.requireParameter("config", data.getConfig());
 
         if (data.getConfig() == null || data.getConfig().trim().isEmpty()) {
             throw new MissingRequiredParameterException("config");
         }
+        ParameterValidationUtils.validateRuleConfig(ruleType, data.getConfig());
 
         RuleConfigurationDto dto = new RuleConfigurationDto(data.getConfig());
         storage.updateArtifactRule(new GroupId(groupId).getRawGroupIdWithNull(), artifactId, ruleType, dto);
@@ -1018,8 +1036,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Audited
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
     public void deleteArtifactRule(String groupId, String artifactId, RuleType rule) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("rule", rule);
 
         storage.deleteArtifactRule(new GroupId(groupId).getRawGroupIdWithNull(), artifactId, rule);
@@ -1033,8 +1051,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Read)
     public Response getArtifactVersionContent(String groupId, String artifactId, String versionExpression,
             HandleReferencesType references, Boolean canonical) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("versionExpression", versionExpression);
 
         if (references == null) {
@@ -1058,18 +1076,6 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         final var artifactCell = cellWithLoader(() -> storage.getArtifactVersionContent(
                 gav.getRawGroupIdWithNull(), gav.getRawArtifactId(), gav.getRawVersionId()));
 
-        caching(
-                VersionContentCacheStrategy.builder()
-                        .contentId(metaData.getContentId())
-                        .references(references)
-                        .referenceTreeContentIds(() -> recursivelyResolveReferenceContentIds(artifactCell.get(),
-                                ref -> storage.getArtifactVersionContent(ref.getGroupId(), ref.getArtifactId(), ref.getVersion())
-                        ))
-                        .versionExpression(versionExpression)
-                        .versionState(metaData.getState())
-                        .build()
-        ).prepare();
-
         if (ContentTypes.isEmptyContentType(artifactCell.get().getContentType())) {
             throw new ContentNotFoundException(artifactCell.get().getContentId());
         }
@@ -1089,6 +1095,19 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                     contentToReturn, resolvedReferences);
         }
 
+        // After the references are checked, so that a matching ETag cannot answer 304 to a caller who may not
+        // read them
+        caching(
+                VersionContentCacheStrategy.builder()
+                        .contentId(metaData.getContentId())
+                        .references(references)
+                        .referenceTreeContentIds(() -> recursivelyResolveReferenceContentIds(artifactCell.get(),
+                                this::loadReferencedVersion))
+                        .versionExpression(versionExpression)
+                        .versionState(metaData.getState())
+                        .build()
+        ).prepare();
+
         var builder = Response.ok().entity(contentToReturn.getContent())
                 .type(contentToReturn.getContentType())
                 .header(HttpHeaders.CONTENT_DISPOSITION, buildContentDisposition(filename));
@@ -1103,8 +1122,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
     public void updateArtifactVersionContent(String groupId, String artifactId, String versionExpression,
             VersionContent data) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("versionExpression", versionExpression);
 
         if (!restConfig.isArtifactVersionMutabilityEnabled()) {
@@ -1166,9 +1185,9 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                     HttpMethod.GET, (String[]) null);
         }
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
-        ParameterValidationUtils.requireParameter("version", version);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
+        ParameterValidationUtils.requireParameter(VERSION_PARAM, version);
 
         var gav = VersionExpressionParser.parse(new GA(groupId, artifactId), version,
                 (ga, branchId) -> storage.getBranchTip(ga, branchId, RetrievalBehavior.ALL_STATES));
@@ -1184,9 +1203,9 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Override
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Read)
     public VersionMetaData getArtifactVersionMetaData(String groupId, String artifactId, String version) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
-        ParameterValidationUtils.requireParameter("version", version);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
+        ParameterValidationUtils.requireParameter(VERSION_PARAM, version);
 
         var gav = VersionExpressionParser.parse(new GA(groupId, artifactId), version,
                 (ga, branchId) -> storage.getBranchTip(ga, branchId, RetrievalBehavior.SKIP_DISABLED_LATEST));
@@ -1207,8 +1226,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
     public void updateArtifactVersionMetaData(String groupId, String artifactId, String versionExpression,
             EditableVersionMetaData data) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("versionExpression", versionExpression);
 
         var gav = VersionExpressionParser.parse(new GA(groupId, artifactId), versionExpression,
@@ -1226,9 +1245,9 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Read)
     public WrappedVersionState getArtifactVersionState(String groupId, String artifactId,
             String versionExpression) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
-        ParameterValidationUtils.requireParameter("version", versionExpression);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
+        ParameterValidationUtils.requireParameter(VERSION_PARAM, versionExpression);
 
         var gav = VersionExpressionParser.parse(new GA(groupId, artifactId), versionExpression,
                 (ga, branchId) -> storage.getBranchTip(ga, branchId, RetrievalBehavior.ALL_STATES));
@@ -1245,8 +1264,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     public void updateArtifactVersionState(String groupId, String artifactId, String versionExpression,
             Boolean dryRun, WrappedVersionState data) {
         ParameterValidationUtils.requireParameter("body", data);
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("versionExpression", versionExpression);
         ParameterValidationUtils.requireParameter("body.state", data.getState());
 
@@ -1279,9 +1298,14 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                     .referenceDtosToReferences(artifact.getReferences());
 
             TypedContent typedContent = TypedContent.create(artifact.getContent(), artifact.getContentType());
-            rulesService.applyRules(gav.getRawGroupIdWithNull(), gav.getRawArtifactId(),
-                    vmd.getArtifactType(), typedContent, RuleApplicationType.UPDATE, references,
-                    resolvedReferences);
+            // The draft is not DISABLED, so it is among the enabled versions: exclude it, so it is not
+            // compared with itself.
+            List<Long> existingContentIds = new ArrayList<>(storage.getEnabledArtifactContentIds(
+                    gav.getRawGroupIdWithNull(), gav.getRawArtifactId()));
+            existingContentIds.removeIf(id -> id.equals(artifact.getContentId()));
+            rulesService.applyRules(storage, gav.getRawGroupIdWithNull(), gav.getRawArtifactId(),
+                    gav.getRawVersionId(), vmd.getArtifactType(), typedContent, new LazyContentList(storage, existingContentIds),
+                    references, resolvedReferences);
             if (data.getState() != VersionState.DISABLED) {
                 afterPublish = beforePublish(new VersionWriteContext(VersionWriteContext.Operation.PUBLISH_DRAFT,
                         storage, gav, vmd.getArtifactType(), securityIdentity.getPrincipal().getName()),
@@ -1307,8 +1331,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
     public Comment addArtifactVersionComment(String groupId, String artifactId, String versionExpression,
             NewComment data) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("versionExpression", versionExpression);
 
         var gav = VersionExpressionParser.parse(new GA(groupId, artifactId), versionExpression,
@@ -1330,8 +1354,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
     public void deleteArtifactVersionComment(String groupId, String artifactId, String versionExpression,
             String commentId) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("versionExpression", versionExpression);
         ParameterValidationUtils.requireParameter("commentId", commentId);
 
@@ -1349,9 +1373,9 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Override
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Read)
     public List<Comment> getArtifactVersionComments(String groupId, String artifactId, String version) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
-        ParameterValidationUtils.requireParameter("version", version);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
+        ParameterValidationUtils.requireParameter(VERSION_PARAM, version);
 
         var gav = VersionExpressionParser.parse(new GA(groupId, artifactId), version,
                 (ga, branchId) -> storage.getBranchTip(ga, branchId, RetrievalBehavior.ALL_STATES));
@@ -1372,8 +1396,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
     public void updateArtifactVersionComment(String groupId, String artifactId, String versionExpression,
             String commentId, NewComment data) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("versionExpression", versionExpression);
         ParameterValidationUtils.requireParameter("commentId", commentId);
         ParameterValidationUtils.requireParameter("value", data.getValue());
@@ -1389,7 +1413,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupOnly, level = AuthorizedLevel.Read)
     public ArtifactSearchResults listArtifactsInGroup(String groupId, BigInteger limit, BigInteger offset,
             SortOrder order, ArtifactSortBy orderby, Boolean skipCount) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
 
         if (orderby == null) {
             orderby = ArtifactSortBy.name;
@@ -1408,8 +1432,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         Set<SearchFilter> filters = new HashSet<>();
         filters.add(SearchFilter.ofGroupId(new GroupId(groupId).getRawGroupIdWithNull()));
 
-        ArtifactSearchResultsDto resultsDto = searchAuthorizer.searchArtifacts(filters, oBy, oDir, offset.intValue(),
-                limit.intValue(), skipCount != null && skipCount);
+        ArtifactSearchResultsDto resultsDto = searchAuthorizer.searchArtifacts(filters, oBy, oDir,
+                normalizeOffset(offset), normalizeLimitUnbounded(limit), skipCount != null && skipCount);
         return searchResultPermissions.addTo(V3ApiUtil.dtoToSearchResults(resultsDto));
     }
 
@@ -1426,7 +1450,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                     (String[]) null);
         }
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
 
         accessGuard.requireWriteOnAllArtifacts(groupId);
         storage.deleteArtifacts(new GroupId(groupId).getRawGroupIdWithNull());
@@ -1438,42 +1462,9 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupOnly, level = AuthorizedLevel.Write, dryRunParam = 3)
     public CreateArtifactResponse createArtifact(String groupId, IfArtifactExists ifExists, Boolean canonical,
             Boolean dryRun, CreateArtifact data) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
         ParameterValidationUtils.requireParameter("body", data);
-        if (data.getFirstVersion() != null) {
-            boolean contentRequired = true;
-            if (data.getArtifactType() != null) {
-                if (!factory.getAllArtifactTypes().contains(data.getArtifactType())) {
-                    throw new InvalidArtifactTypeException("Invalid or unknown artifact type: " + data.getArtifactType());
-                }
-                Set<String> contentTypes = factory.getArtifactTypeProvider(data.getArtifactType()).getContentTypes();
-                contentRequired = !contentTypes.isEmpty();
-            }
-            if (contentRequired) {
-                ParameterValidationUtils.requireParameter("body.firstVersion.content", data.getFirstVersion().getContent());
-                ParameterValidationUtils.requireParameter("body.firstVersion.content.content",
-                        data.getFirstVersion().getContent().getContent());
-                ParameterValidationUtils.requireParameter("body.firstVersion.content.contentType",
-                        data.getFirstVersion().getContent().getContentType());
-            } else {
-                if (data.getFirstVersion().getContent() == null) {
-                    data.getFirstVersion().setContent(new VersionContent());
-                }
-                if (data.getFirstVersion().getContent().getContent() == null) {
-                    data.getFirstVersion().getContent().setContent("");
-                }
-                if (data.getFirstVersion().getContent().getContentType() == null) {
-                    data.getFirstVersion().getContent().setContentType(ContentTypes.APPLICATION_EMPTY);
-                }
-                ParameterValidationUtils.requireParameterValue("body.firstVersion.content.contentType", ContentTypes.APPLICATION_EMPTY,
-                        data.getFirstVersion().getContent().getContentType());
-            }
-            if (data.getFirstVersion().getBranches() == null) {
-                data.getFirstVersion().setBranches(Collections.emptyList());
-            }
-        } else {
-            ParameterValidationUtils.requireParameter("body.artifactType", data.getArtifactType());
-        }
+        validateCreateArtifactData(data);
 
         if (!ArtifactIdValidator.isGroupIdAllowed(groupId)) {
             throw new InvalidGroupIdException(ArtifactIdValidator.GROUP_ID_ERROR_MESSAGE);
@@ -1510,14 +1501,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
 
         // If a first version is included, the content must not be empty (unless content is not
         // required for the artifact type).
-        if (data.getFirstVersion() != null) {
-            final boolean isEmptyContent = ContentTypes.isEmptyContentType(contentType);
-            if (!isEmptyContent) {
-                if (content == null || content.bytes().length == 0) {
-                    throw new BadRequestException(EMPTY_CONTENT_ERROR_MESSAGE);
-                }
-            }
-        }
+        requireFirstVersionContent(data, contentType, content);
 
         try {
             if (artifactId == null || artifactId.trim().isEmpty()) {
@@ -1573,13 +1557,21 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                 // Convert references to DTOs and merge with auto-extracted references
                 final List<ArtifactReferenceDto> referencesAsDtos = toReferenceDtos(references);
                 referencesAsDtos.addAll(autoReferences);
+                final List<ArtifactReferenceDto> autoMatched = Boolean.TRUE.equals(
+                        data.getFirstVersion().getAutoReferences())
+                        ? autoMatchReferences(groupId, artifactType, effectiveContent, effectiveContentType,
+                                referencesAsDtos)
+                        : List.of();
+                referencesAsDtos.addAll(autoMatched);
 
                 firstVersion = data.getFirstVersion().getVersion();
                 firstVersionContent = ContentWrapperDto.builder().content(effectiveContent).contentType(effectiveContentType)
                         .references(referencesAsDtos).build();
                 firstVersionMetaData = EditableVersionMetaDataDto.builder()
                         .description(data.getFirstVersion().getDescription())
-                        .name(data.getFirstVersion().getName()).labels(data.getFirstVersion().getLabels())
+                        .name(data.getFirstVersion().getName())
+                        .labels(inlineFieldTagService.withInlineTags(artifactType, effectiveContent,
+                                data.getFirstVersion().getLabels()))
                         .build();
                 firstVersionBranches = data.getFirstVersion().getBranches();
                 firstVersionIsDraft = data.getFirstVersion().getIsDraft() != null
@@ -1595,9 +1587,11 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                 // Apply any configured rules unless it is a DRAFT version (unless draft production mode is enabled)
                 TypedContent effectiveTypedContent = TypedContent.create(effectiveContent, effectiveContentType);
                 if (!firstVersionIsDraft || restConfig.isDraftProductionModeEnabled()) {
-                    rulesService.applyRules(new GroupId(groupId).getRawGroupIdWithNull(), artifactId,
-                            artifactType, effectiveTypedContent, RuleApplicationType.CREATE, references,
-                            resolvedReferences);
+                    // A first version without an explicit id is stored as "1".
+                    rulesService.applyRulesForNewVersion(new GroupId(groupId).getRawGroupIdWithNull(), artifactId,
+                            firstVersion != null ? firstVersion : "1", artifactType, effectiveTypedContent,
+                            RuleApplicationType.CREATE,
+                            V3ApiUtil.referenceDtosToReferences(referencesAsDtos), resolvedReferences);
                 }
                 // Let write hooks inspect the content BEFORE the artifact is persisted, so a hook
                 // rejection (e.g. a malformed 'x-agent-card' extension) fails this write exactly like
@@ -1616,15 +1610,10 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
 
             Pair<ArtifactMetaDataDto, ArtifactVersionMetaDataDto> storageResult = storage.createArtifact(
                     new GroupId(groupId).getRawGroupIdWithNull(), artifactId, artifactType, artifactMetaData,
-                    firstVersion, firstVersionContent, firstVersionMetaData, firstVersionBranches,
-                    firstVersionIsDraft, dryRun != null && dryRun, owner);
+                    firstVersion, firstVersionContent, firstVersionMetaData,
+                    firstVersionBranches, firstVersionIsDraft, dryRun != null && dryRun, owner);
 
             if (isNotDryRun(dryRun)) {
-                String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
-                otelMetrics.recordArtifactCreated(rawGroupId, artifactType);
-                if (storageResult.getRight() != null) {
-                    otelMetrics.recordVersionCreated(rawGroupId, artifactType);
-                }
                 afterPublish.forEach(Runnable::run);
             }
 
@@ -1641,12 +1630,67 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         }
     }
 
+    private void validateCreateArtifactData(CreateArtifact data) {
+        if (data.getFirstVersion() != null) {
+            if (isFirstVersionContentRequired(data)) {
+                ParameterValidationUtils.requireParameter("body.firstVersion.content", data.getFirstVersion().getContent());
+                ParameterValidationUtils.requireParameter("body.firstVersion.content.content",
+                        data.getFirstVersion().getContent().getContent());
+                ParameterValidationUtils.requireParameter("body.firstVersion.content.contentType",
+                        data.getFirstVersion().getContent().getContentType());
+            } else {
+                applyEmptyFirstVersionContent(data);
+            }
+            if (data.getFirstVersion().getBranches() == null) {
+                data.getFirstVersion().setBranches(Collections.emptyList());
+            }
+        } else {
+            ParameterValidationUtils.requireParameter("body.artifactType", data.getArtifactType());
+        }
+    }
+
+    private boolean isFirstVersionContentRequired(CreateArtifact data) {
+        if (data.getArtifactType() == null) {
+            return true;
+        }
+        if (!factory.getAllArtifactTypes().contains(data.getArtifactType())) {
+            throw new InvalidArtifactTypeException("Invalid or unknown artifact type: " + data.getArtifactType());
+        }
+        Set<String> contentTypes = factory.getArtifactTypeProvider(data.getArtifactType()).getContentTypes();
+        return !contentTypes.isEmpty();
+    }
+
+    private static void applyEmptyFirstVersionContent(CreateArtifact data) {
+        if (data.getFirstVersion().getContent() == null) {
+            data.getFirstVersion().setContent(new VersionContent());
+        }
+        if (data.getFirstVersion().getContent().getContent() == null) {
+            data.getFirstVersion().getContent().setContent("");
+        }
+        if (data.getFirstVersion().getContent().getContentType() == null) {
+            data.getFirstVersion().getContent().setContentType(ContentTypes.APPLICATION_EMPTY);
+        }
+        ParameterValidationUtils.requireParameterValue("body.firstVersion.content.contentType", ContentTypes.APPLICATION_EMPTY,
+                data.getFirstVersion().getContent().getContentType());
+    }
+
+    private static void requireFirstVersionContent(CreateArtifact data, String contentType, ContentHandle content) {
+        if (data.getFirstVersion() != null) {
+            final boolean isEmptyContent = ContentTypes.isEmptyContentType(contentType);
+            if (!isEmptyContent) {
+                if (content == null || content.bytes().length == 0) {
+                    throw new BadRequestException(EMPTY_CONTENT_ERROR_MESSAGE);
+                }
+            }
+        }
+    }
+
     @Override
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Read)
     public VersionSearchResults listArtifactVersions(String groupId, String artifactId, BigInteger offset,
             BigInteger limit, SortOrder order, VersionSortBy orderby, Boolean skipCount) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         if (orderby == null) {
             orderby = VersionSortBy.createdOn;
         }
@@ -1669,8 +1713,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         Set<SearchFilter> filters = Set.of(
                 SearchFilter.ofGroupId(new GroupId(groupId).getRawGroupIdWithNull()),
                 SearchFilter.ofArtifactId(artifactId));
-        VersionSearchResultsDto resultsDto = searchAuthorizer.searchVersions(filters, oBy, oDir, offset.intValue(),
-                limit.intValue(), skipCount != null && skipCount);
+        VersionSearchResultsDto resultsDto = searchAuthorizer.searchVersions(filters, oBy, oDir,
+                normalizeOffset(offset), normalizeLimitUnbounded(limit), skipCount != null && skipCount);
         return searchResultPermissions.addTo(V3ApiUtil.dtoToSearchResults(resultsDto));
     }
 
@@ -1680,8 +1724,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write, dryRunParam = 2)
     public VersionMetaData createArtifactVersion(String groupId, String artifactId, Boolean dryRun,
             CreateVersion data) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("body", data);
 
         String artifactType = lookupArtifactType(groupId, artifactId);
@@ -1722,11 +1766,16 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         final List<ArtifactReferenceDto> referencesAsDtos = toReferenceDtos(
                 data.getContent().getReferences());
         referencesAsDtos.addAll(autoReferences);
+        final List<ArtifactReferenceDto> autoMatched = Boolean.TRUE.equals(data.getAutoReferences())
+                ? autoMatchReferences(groupId, artifactType, effectiveContent, effectiveContentType,
+                        referencesAsDtos)
+                : List.of();
+        referencesAsDtos.addAll(autoMatched);
 
         // Apply rules unless the version is DRAFT (unless draft production mode is enabled)
         if (!isDraft || restConfig.isDraftProductionModeEnabled()) {
-            applyUpdateRules(groupId, artifactId, artifactType, TypedContent.create(effectiveContent, effectiveContentType),
-                    data.getContent().getReferences(), referencesAsDtos, hookPlan);
+            applyUpdateRules(groupId, artifactId, data.getVersion(), artifactType,
+                    TypedContent.create(effectiveContent, effectiveContentType), referencesAsDtos, hookPlan);
         }
 
         // Let write hooks inspect the content BEFORE the version is persisted, so a hook rejection
@@ -1741,7 +1790,9 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         }
 
         EditableVersionMetaDataDto metaDataDto = EditableVersionMetaDataDto.builder()
-                .description(data.getDescription()).name(data.getName()).labels(data.getLabels()).build();
+                .description(data.getDescription()).name(data.getName())
+                .labels(inlineFieldTagService.withInlineTags(artifactType, effectiveContent, data.getLabels()))
+                .build();
         ContentWrapperDto contentDto = ContentWrapperDto.builder().contentType(effectiveContentType).content(effectiveContent)
                 .references(referencesAsDtos).build();
 
@@ -1750,7 +1801,6 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                 contentDto, metaDataDto, data.getBranches(), isDraft, dryRun != null && dryRun, owner);
 
         if (isNotDryRun(dryRun)) {
-            otelMetrics.recordVersionCreated(new GroupId(groupId).getRawGroupIdWithNull(), artifactType);
             afterPublish.forEach(Runnable::run);
         }
 
@@ -1763,8 +1813,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
     public BranchMetaData createBranch(String groupId, String artifactId, CreateBranch data) {
         ParameterValidationUtils.requireParameter("body", data);
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("branchId", data.getBranchId());
 
         GA ga = new GA(groupId, artifactId);
@@ -1778,8 +1828,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Read)
     public BranchSearchResults listBranches(String groupId, String artifactId, BigInteger offset,
             BigInteger limit) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
 
         if (offset == null) {
             offset = BigInteger.valueOf(0);
@@ -1788,16 +1838,16 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
             limit = BigInteger.valueOf(20);
         }
 
-        BranchSearchResultsDto dto = storage.getBranches(new GA(groupId, artifactId), offset.intValue(),
-                limit.intValue());
+        BranchSearchResultsDto dto = storage.getBranches(new GA(groupId, artifactId), normalizeOffset(offset),
+                normalizeLimitUnbounded(limit));
         return V3ApiUtil.dtoToSearchResults(dto);
     }
 
     @Override
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Read)
     public BranchMetaData getBranchMetaData(String groupId, String artifactId, String branchId) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
 
         BranchMetaDataDto branch = storage.getBranchMetaData(new GA(groupId, artifactId),
                 new BranchId(branchId));
@@ -1810,8 +1860,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
     public void updateBranchMetaData(String groupId, String artifactId, String branchId,
             EditableBranchMetaData data) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("branchId", branchId);
 
         EditableBranchMetaDataDto dto = EditableBranchMetaDataDto.builder().description(data.getDescription())
@@ -1824,8 +1874,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Audited
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
     public void deleteBranch(String groupId, String artifactId, String branchId) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("branchId", branchId);
 
         storage.deleteBranch(new GA(groupId, artifactId), new BranchId(branchId));
@@ -1835,8 +1885,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Read)
     public VersionSearchResults listBranchVersions(String groupId, String artifactId, String branchId,
             BigInteger offset, BigInteger limit) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("branchId", branchId);
 
         if (offset == null) {
@@ -1852,8 +1902,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         // Throw 404 if the artifact or branch does not exist.
         storage.getBranchMetaData(ga, bid);
 
-        VersionSearchResultsDto results = storage.getBranchVersions(ga, bid, offset.intValue(),
-                limit.intValue());
+        VersionSearchResultsDto results = storage.getBranchVersions(ga, bid, normalizeOffset(offset),
+                normalizeLimitUnbounded(limit));
         return searchResultPermissions.addTo(V3ApiUtil.dtoToSearchResults(results));
     }
 
@@ -1863,8 +1913,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
     public void replaceBranchVersions(String groupId, String artifactId, String branchId,
             ReplaceBranchVersions data) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("branchId", branchId);
         ParameterValidationUtils.requireParameter("versions", data.getVersions());
 
@@ -1883,8 +1933,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
     public void addVersionToBranch(String groupId, String artifactId, String branchId,
             AddVersionToBranch data) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("branchId", branchId);
 
         GA ga = new GA(groupId, artifactId);
@@ -1982,9 +2032,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                     prepared.content().getReferences());
             VersionMetaData vmd = V3ApiUtil.dtoToVersionMetaData(vmdDto);
 
-            // Need to also return the artifact metadata
-            ArtifactMetaDataDto amdDto = this.storage.getArtifactMetaData(groupId, artifactId);
-            ArtifactMetaData amd = V3ApiUtil.dtoToArtifactMetaData(amdDto);
+            // Return the artifact metadata from the prepared plan
+            ArtifactMetaData amd = V3ApiUtil.dtoToArtifactMetaData(prepared.artifactMetaData());
 
             return CreateArtifactResponse.builder().artifact(amd).version(vmd).build();
         } catch (ArtifactNotFoundException nfe) {
@@ -2014,26 +2063,36 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         // Transform the given references into dtos and set the contentId, this will also detect if any of the
         // passed references does not exist.
         List<ArtifactReferenceDto> references = toReferenceDtos(theVersion.getContent().getReferences());
+        ArtifactMetaDataDto artifactMetaData = storage.getArtifactMetaData(
+                new GroupId(groupId).getRawGroupIdWithNull(), artifactId);
+        String artifactType = artifactMetaData.getArtifactType();
         VersionWriteContext writeContext = new VersionWriteContext(VersionWriteContext.Operation.CREATE_VERSION,
-                storage, new GA(groupId, artifactId), lookupArtifactType(groupId, artifactId),
-                securityIdentity.getPrincipal().getName());
+                storage, new GA(groupId, artifactId), artifactType, securityIdentity.getPrincipal().getName());
         HookPlan hookPlan = planContent(writeContext, content, contentType, references);
         if (hookPlan.content() != null) {
             content = hookPlan.content().getContent();
             contentType = hookPlan.content().getContentType();
             references.addAll(hookPlan.content().getReferences());
         }
+        List<ArtifactReferenceDto> autoMatched = Boolean.TRUE.equals(theVersion.getAutoReferences())
+                ? autoMatchReferences(groupId, artifactType, content, contentType, references)
+                : List.of();
+        references.addAll(autoMatched);
         ContentWrapperDto merged = ContentWrapperDto.builder().content(content).contentType(contentType)
                 .references(references).build();
-        return new UpdateContentPlan(merged, hookPlan);
+        return new UpdateContentPlan(merged, hookPlan, artifactMetaData);
     }
 
     /**
-     * @param content  the final content, content type and references (submitted plus hook-added) to store
-     * @param hookPlan the write hooks' plan for {@code content}; {@link HookPlan#commit()} must run before
-     *                 persisting a version built from it, and never if {@code content} is discarded instead
+     * Content prepared for a version update.
+     *
+     * @param content          the content, content type and all references to store
+     * @param hookPlan         the write hooks' plan for {@code content}; {@link HookPlan#commit()} must run before
+     *                         persisting a version built from it, and never if {@code content} is discarded instead
+     * @param artifactMetaData the existing artifact metadata snapshot loaded when preparing the content
      */
-    private record UpdateContentPlan(ContentWrapperDto content, HookPlan hookPlan) {
+    private record UpdateContentPlan(ContentWrapperDto content, HookPlan hookPlan,
+            ArtifactMetaDataDto artifactMetaData) {
     }
 
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
@@ -2044,12 +2103,11 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         String description = theVersion.getDescription();
         List<String> branches = theVersion.getBranches();
         Map<String, String> labels = theVersion.getLabels();
-        List<ArtifactReference> references = theVersion.getContent().getReferences();
         String contentType = prepared.content().getContentType();
         ContentHandle content = prepared.content().getContent();
         boolean isDraftVersion = theVersion.getIsDraft() != null && theVersion.getIsDraft();
 
-        String artifactType = lookupArtifactType(groupId, artifactId);
+        String artifactType = prepared.artifactMetaData().getArtifactType();
 
         final String owner = securityIdentity.getPrincipal().getName();
 
@@ -2057,8 +2115,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
 
         // Apply rules only if not a draft version (unless draft production mode is enabled)
         if (!isDraftVersion || restConfig.isDraftProductionModeEnabled()) {
-            applyUpdateRules(groupId, artifactId, artifactType, TypedContent.create(content, contentType),
-                    references, referencesAsDtos, prepared.hookPlan());
+            applyUpdateRules(groupId, artifactId, version, artifactType, TypedContent.create(content, contentType),
+                    referencesAsDtos, prepared.hookPlan());
         }
 
         // Let write hooks inspect the content BEFORE the version is persisted, so a hook rejection
@@ -2074,22 +2132,23 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         }
 
         EditableVersionMetaDataDto metaData = EditableVersionMetaDataDto.builder().name(name)
-                .description(description).labels(labels).build();
+                .description(description)
+                .labels(inlineFieldTagService.withInlineTags(artifactType, content, labels)).build();
         ContentWrapperDto contentDto = ContentWrapperDto.builder().contentType(contentType).content(content)
                 .references(referencesAsDtos).build();
         ArtifactVersionMetaDataDto vmdDto = storage.createArtifactVersion(groupId, artifactId, version,
                 artifactType, contentDto, metaData, branches, isDraftVersion, dryRun != null && dryRun, owner);
 
         if (isNotDryRun(dryRun)) {
-            otelMetrics.recordVersionCreated(new GroupId(groupId).getRawGroupIdWithNull(), artifactType);
             afterPublish.forEach(Runnable::run);
         }
 
         VersionMetaData vmd = V3ApiUtil.dtoToVersionMetaData(vmdDto);
 
-        // Need to also return the artifact metadata
-        ArtifactMetaDataDto amdDto = this.storage.getArtifactMetaData(groupId, artifactId);
-        ArtifactMetaData amd = V3ApiUtil.dtoToArtifactMetaData(amdDto);
+        // Reuse the artifact metadata snapshot loaded in prepareUpdateContent; creating a version
+        // without artifact metadata does not modify artifact-level fields (name, labels, modifiedOn),
+        // though concurrent edits or write hooks updating the artifact in between will not be reflected.
+        ArtifactMetaData amd = V3ApiUtil.dtoToArtifactMetaData(prepared.artifactMetaData());
 
         return CreateArtifactResponse.builder().artifact(amd).version(vmd).build();
     }
@@ -2112,12 +2171,48 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
      * Resolves references (seeing a hook's planned, not-yet-persisted content through {@code hookPlan})
      * and applies the configured rules for a version update.
      */
-    private void applyUpdateRules(String groupId, String artifactId, String artifactType, TypedContent typedContent,
-            List<ArtifactReference> references, List<ArtifactReferenceDto> referencesAsDtos, HookPlan hookPlan) {
+    private void applyUpdateRules(String groupId, String artifactId, String version, String artifactType,
+            TypedContent typedContent, List<ArtifactReferenceDto> referencesAsDtos, HookPlan hookPlan) {
         final Map<String, TypedContent> resolvedReferences = ReferenceResolution.recursivelyResolveReferences(
                 referencesAsDtos, hookPlan.loader(accessGuard.referenceLoader()));
-        rulesService.applyRules(new GroupId(groupId).getRawGroupIdWithNull(), artifactId, artifactType,
-                typedContent, RuleApplicationType.UPDATE, references, resolvedReferences);
+        rulesService.applyRulesForNewVersion(new GroupId(groupId).getRawGroupIdWithNull(), artifactId, version,
+                artifactType, typedContent, RuleApplicationType.UPDATE,
+                V3ApiUtil.referenceDtosToReferences(referencesAsDtos), resolvedReferences);
+    }
+
+    /**
+     * Detects the references in {@code content} and matches them to existing artifacts in {@code groupId}.
+     * References already in {@code existing} are left alone; detected references to a resource that an existing
+     * reference covers are mapped to that reference's target (see {@link ReferenceMatcher#match}).
+     *
+     * @param groupId the group of the artifact being written, as received by the REST method
+     * @param artifactType the (resolved) type of the artifact being written
+     * @param content the content to scan for references
+     * @param contentType the content type of {@code content}
+     * @param existing the references already supplied (explicitly or by write hooks)
+     * @return the matched references, to be added to {@code existing}
+     * @throws ReferenceAutoMatchException if any reference cannot be matched or is ambiguous
+     * @throws InvalidContentException if the content cannot be parsed to detect its references
+     */
+    private List<ArtifactReferenceDto> autoMatchReferences(String groupId, String artifactType,
+            ContentHandle content, String contentType, List<ArtifactReferenceDto> existing) {
+        ReferenceFinder finder = factory.getArtifactTypeProvider(artifactType).getReferenceFinder();
+        Set<ExternalReference> found;
+        try {
+            found = finder.findExternalReferences(TypedContent.create(content, contentType));
+        } catch (ReferenceFinderException e) {
+            // Malformed content is a client error. Keep the parser's message out of the response.
+            log.debug("Unable to detect references for auto-matching", e);
+            throw new InvalidContentException("Unable to detect references: the content could not be parsed as "
+                    + artifactType + ".");
+        }
+        ReferenceMatch match = referenceMatcher.match(groupId, artifactType, found, existing);
+        if (match.hasProblems()) {
+            throw new ReferenceAutoMatchException(match.problems());
+        }
+        // Store the raw group ID, exactly as explicit references are stored (see toReferenceDtos)
+        match.matched().forEach(ref -> ref.setGroupId(new GroupId(ref.getGroupId()).getRawGroupIdWithNull()));
+        return match.matched();
     }
 
     private List<ArtifactReferenceDto> toReferenceDtos(List<ArtifactReference> references) {
@@ -2138,13 +2233,52 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @MethodMetadata(extractParameters = {"0", MPK_GROUP_ID, "1", MPK_ARTIFACT_ID})
     @Audited
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
-    public McpToolImportResult importMcpTools(String groupId, String artifactId, McpToolImportRequest data) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+    public Response importMcpTools(String groupId, String artifactId, McpToolImportRequest data) {
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         if (!mcpToolImportHandler.isResolvable()) {
             throw new ConflictException("Importing tools from MCP servers is not available.");
         }
-        return mcpToolImportHandler.get().importTools(groupId, artifactId, data);
+        if (data != null && Boolean.TRUE.equals(data.getAsync())) {
+            McpToolImportJobStatus status = mcpToolImportHandler.get().startImport(groupId, artifactId, data);
+            return Response.accepted(status)
+                    .location(UriBuilder.fromPath("/apis/registry/v3/groups/{groupId}/artifacts/{artifactId}"
+                            + "/mcp-import/status").build(groupId, artifactId))
+                    .build();
+        }
+        return Response.ok(mcpToolImportHandler.get().importTools(groupId, artifactId, data)).build();
+    }
+
+    /**
+     * @see io.apicurio.registry.rest.v3.GroupsResource#getMcpToolImportStatus(java.lang.String, java.lang.String)
+     */
+    @Override
+    @MethodMetadata(extractParameters = {"0", MPK_GROUP_ID, "1", MPK_ARTIFACT_ID})
+    @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Read)
+    public McpToolImportJobStatus getMcpToolImportStatus(String groupId, String artifactId) {
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
+        if (!mcpToolImportHandler.isResolvable()) {
+            throw new ConflictException("Importing tools from MCP servers is not available.");
+        }
+        return mcpToolImportHandler.get().getImportStatus(groupId, artifactId);
+    }
+
+    /**
+     * @see io.apicurio.registry.rest.v3.GroupsResource#syncAgentInventory(java.lang.String,
+     *      io.apicurio.registry.rest.v3.beans.AgentInventorySyncRequest)
+     */
+    @Override
+    // The request body is not extracted: its headers may carry credentials for the inventory source.
+    @MethodMetadata(extractParameters = {"0", MPK_GROUP_ID})
+    @Audited
+    @Authorized(style = AuthorizedStyle.GroupOnly, level = AuthorizedLevel.Write)
+    public AgentInventorySyncResult syncAgentInventory(String groupId, AgentInventorySyncRequest data) {
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        if (!agentInventorySyncHandler.isResolvable()) {
+            throw new ConflictException("Syncing agent inventories is not available.");
+        }
+        return agentInventorySyncHandler.get().sync(groupId, data);
     }
 
     /**
@@ -2157,8 +2291,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     public RenderPromptResponse renderPromptTemplate(String groupId, String artifactId,
             String versionExpression, RenderPromptRequest data) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("versionExpression", versionExpression);
         ParameterValidationUtils.requireParameter("data", data);
         ParameterValidationUtils.requireParameter("variables", data.getVariables());
@@ -2268,8 +2402,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Override
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Read)
     public Response exportArtifactVersion(String groupId, String artifactId, String versionExpression) {
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("versionExpression", versionExpression);
 
         var gav = VersionExpressionParser.parse(new GA(groupId, artifactId), versionExpression,
@@ -2299,8 +2433,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Read)
     public ContractMetadata getContractMetadata(String groupId, String artifactId) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
 
         ArtifactMetaDataDto dto = storage.getArtifactMetaData(
                 new GroupId(groupId).getRawGroupIdWithNull(), artifactId);
@@ -2314,8 +2448,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     public ContractMetadata updateContractMetadata(String groupId, String artifactId,
             EditableContractMetadata data) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("data", data);
 
         String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
@@ -2336,16 +2470,49 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
 
         contractMetadataValidator.validate(editableDto);
 
-        // Resolve the contract id and the labels to store before handing them to storage. The
-        // merge removes the contract.{id}.id label, so the id has to be read up front, and the
-        // resolved values are what a KafkaSQL journal message carries.
+        // Resolve the contract id and the labels to store before handing them to storage, so that a
+        // KafkaSQL journal message carries the resolved values.
         ArtifactMetaDataDto existing = storage.getArtifactMetaData(rawGroupId, artifactId);
-        String contractId = ContractLabels.findContractId(existing.getLabels());
+        Map<String, String> existingLabels = existing.getLabels() != null ? existing.getLabels() : Map.of();
+        String contractId = ContractLabels.findContractId(existingLabels);
         String prefix = ContractLabels.prefixFor(contractId);
-        Map<String, String> contractLabels = contractMetadataMapper.toLabels(editableDto, prefix);
+        ContractMetadataDto current = contractMetadataMapper.fromLabels(existingLabels, contractId);
 
-        // Persist the metadata and fire the metadata updated event
-        storage.updateContractMetadata(rawGroupId, artifactId, prefix, contractLabels);
+        // The metadata endpoint follows the same lifecycle rules as the status and promote endpoints
+        if (editableDto.getStatus() != null) {
+            contractMetadataValidator.validateStatusTransition(current.getStatus(), editableDto.getStatus());
+        }
+        ContractStatus resultingStatus = editableDto.getStatus() != null ? editableDto.getStatus()
+                : current.getStatus();
+        if (editableDto.getStage() != null && editableDto.getStage() != current.getStage()) {
+            promotionService.validateTransition(current.getStage(), editableDto.getStage(), resultingStatus);
+        }
+
+        // Replace only the editable fields: the contract id, version, SLA, quality and lifecycle
+        // labels stay, so the artifact keeps its link to its ODCS contract. An omitted status or
+        // stage is kept too, so the lifecycle cannot be reset by leaving it out.
+        Map<String, String> contractLabels = new HashMap<>();
+        existingLabels.forEach((key, value) -> {
+            if (key.startsWith(prefix) && !ContractLabels.isEditableMetadataKey(prefix, key)) {
+                contractLabels.put(key, value);
+            }
+        });
+        contractLabels.putAll(contractMetadataMapper.toLabels(editableDto, prefix));
+        if (editableDto.getStatus() != null && editableDto.getStatus() != current.getStatus()) {
+            String today = LocalDate.now(ZoneId.systemDefault()).toString();
+            if (editableDto.getStatus() == ContractStatus.STABLE) {
+                contractLabels.putIfAbsent(prefix + ContractLabels.SUFFIX_STABLE_DATE, today);
+            } else if (editableDto.getStatus() == ContractStatus.DEPRECATED) {
+                contractLabels.putIfAbsent(prefix + ContractLabels.SUFFIX_DEPRECATED_DATE, today);
+            }
+        }
+
+        // Persist the metadata and fire the metadata updated event. The status and stage changes were
+        // validated against their current values, so they only apply if neither changed since.
+        Map<String, String> expected = new HashMap<>();
+        expected.put(prefix + ContractLabels.SUFFIX_STATUS, existingLabels.get(prefix + ContractLabels.SUFFIX_STATUS));
+        expected.put(prefix + ContractLabels.SUFFIX_STAGE, existingLabels.get(prefix + ContractLabels.SUFFIX_STAGE));
+        storage.updateContractMetadata(rawGroupId, artifactId, prefix, contractLabels, expected);
 
         // Audit log
         contractAuditService.recordAction(rawGroupId, artifactId, null,
@@ -2362,8 +2529,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Read)
     public ContractRuleSet getArtifactContractRuleset(String groupId, String artifactId) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
 
         ContractRuleSetDto dto = storage.getArtifactContractRuleset(
                 new GroupId(groupId).getRawGroupIdWithNull(), artifactId);
@@ -2376,12 +2543,14 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     public ContractRuleSet setArtifactContractRuleset(String groupId, String artifactId,
             ContractRuleSet data) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
 
         ContractRuleSetDto dto = toContractRuleSetDto(data);
-        storage.setArtifactContractRuleset(
-                new GroupId(groupId).getRawGroupIdWithNull(), artifactId, dto);
+        String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
+        storage.setArtifactContractRuleset(rawGroupId, artifactId, dto);
+        contractAuditService.recordAction(rawGroupId, artifactId, null, "RULESET_CONFIGURED",
+                securityIdentity.getPrincipal().getName(), describeRuleset(dto));
         return data;
     }
 
@@ -2390,11 +2559,13 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
     public void deleteArtifactContractRuleset(String groupId, String artifactId) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
 
-        storage.deleteArtifactContractRuleset(
-                new GroupId(groupId).getRawGroupIdWithNull(), artifactId);
+        String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
+        storage.deleteArtifactContractRuleset(rawGroupId, artifactId);
+        contractAuditService.recordAction(rawGroupId, artifactId, null, "RULESET_DELETED",
+                securityIdentity.getPrincipal().getName(), null);
     }
 
     @Override
@@ -2402,8 +2573,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     public ContractRuleSet getVersionContractRuleset(String groupId, String artifactId,
             String versionExpression) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("versionExpression", versionExpression);
 
         var gav = VersionExpressionParser.parse(new GA(groupId, artifactId), versionExpression,
@@ -2420,8 +2591,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     public ContractRuleSet setVersionContractRuleset(String groupId, String artifactId,
             String versionExpression, ContractRuleSet data) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("versionExpression", versionExpression);
 
         var gav = VersionExpressionParser.parse(new GA(groupId, artifactId), versionExpression,
@@ -2430,6 +2601,9 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         ContractRuleSetDto dto = toContractRuleSetDto(data);
         storage.setVersionContractRuleset(
                 gav.getRawGroupIdWithNull(), gav.getRawArtifactId(), gav.getRawVersionId(), dto);
+        contractAuditService.recordAction(gav.getRawGroupIdWithNull(), gav.getRawArtifactId(),
+                gav.getRawVersionId(), "RULESET_CONFIGURED", securityIdentity.getPrincipal().getName(),
+                describeRuleset(dto));
         return data;
     }
 
@@ -2439,8 +2613,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     public void deleteVersionContractRuleset(String groupId, String artifactId,
             String versionExpression) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("versionExpression", versionExpression);
 
         var gav = VersionExpressionParser.parse(new GA(groupId, artifactId), versionExpression,
@@ -2448,6 +2622,14 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
 
         storage.deleteVersionContractRuleset(
                 gav.getRawGroupIdWithNull(), gav.getRawArtifactId(), gav.getRawVersionId());
+        contractAuditService.recordAction(gav.getRawGroupIdWithNull(), gav.getRawArtifactId(),
+                gav.getRawVersionId(), "RULESET_DELETED", securityIdentity.getPrincipal().getName(), null);
+    }
+
+    private static String describeRuleset(ContractRuleSetDto dto) {
+        int domain = dto.getDomainRules() != null ? dto.getDomainRules().size() : 0;
+        int migration = dto.getMigrationRules() != null ? dto.getMigrationRules().size() : 0;
+        return domain + " domain rule(s), " + migration + " migration rule(s)";
     }
 
     @Override
@@ -2456,8 +2638,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     public ContractMetadata transitionContractStatus(String groupId, String artifactId,
             ContractStatusTransition data) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
         ParameterValidationUtils.requireParameter("data", data);
         ParameterValidationUtils.requireParameter("status", data.getStatus());
 
@@ -2598,7 +2780,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupOnly, level = AuthorizedLevel.Write)
     public OdcsContractResult submitContract(String groupId, String data) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
         ParameterValidationUtils.requireParameter("data", data);
 
         OdcsContract contract;
@@ -2618,9 +2800,13 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
 
         String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
         String version = contract.getInfo() != null ? contract.getInfo().getVersion() : null;
+        ProjectionPlan plan = planProjection(contract, latestStoredContract(rawGroupId, contractId),
+                contractId, rawGroupId);
 
+        boolean createdArtifact = false;
+        String createdVersion;
         try {
-            storage.createArtifact(rawGroupId, contractId, ArtifactType.ODCS_CONTRACT,
+            createdVersion = storage.createArtifact(rawGroupId, contractId, ArtifactType.ODCS_CONTRACT,
                     EditableArtifactMetaDataDto.builder()
                             .name(contract.getInfo() != null ? contract.getInfo().getTitle() : contractId)
                             .description(
@@ -2632,27 +2818,14 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                             .content(ContentHandle.create(data))
                             .build(),
                     EditableVersionMetaDataDto.builder().build(),
-                    List.of(), false, false, null);
+                    List.of(), false, false, null).getRight().getVersion();
+            createdArtifact = true;
         } catch (ArtifactAlreadyExistsException e) {
-            storage.createArtifactVersion(rawGroupId, contractId, version,
-                    ArtifactType.ODCS_CONTRACT,
-                    ContentWrapperDto.builder()
-                            .contentType(ContentTypes.APPLICATION_YAML)
-                            .content(ContentHandle.create(data))
-                            .build(),
-                    EditableVersionMetaDataDto.builder().build(),
-                    List.of(), false, false, null);
+            createdVersion = createContractVersion(rawGroupId, contractId, version, data);
         }
 
-        OdcsProjectionResult projection;
-        try {
-            projection = projectOdcsContract(contract, contractId, rawGroupId);
-        } catch (Exception e) {
-            storage.deleteArtifact(rawGroupId, contractId);
-            throw new BadRequestException(
-                    "Contract created but projection failed — rolled back: "
-                            + e.getMessage());
-        }
+        OdcsProjectionResult projection = applyContract(contract, plan, contractId, rawGroupId,
+                createdArtifact, createdVersion);
         return toOdcsContractResult(contractId, contract, projection);
     }
 
@@ -2661,10 +2834,13 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     public List<OdcsContractSummary> listContracts(String groupId, Integer limit,
             Integer offset) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
 
-        int effectiveLimit = limit != null ? Math.min(limit, 500) : 20;
-        int effectiveOffset = offset != null ? offset : 0;
+        int effectiveLimit = 20;
+        if (limit != null) {
+            effectiveLimit = limit < 0 ? 1 : Math.min(limit, 500);
+        }
+        int effectiveOffset = offset != null ? Math.max(0, offset) : 0;
 
         String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
         Set<SearchFilter> filters = Set.of(
@@ -2689,8 +2865,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Read)
     public String getContract(String groupId, String contractId) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("contractId", contractId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(CONTRACT_ID_PARAM, contractId);
 
         String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
         var gav = VersionExpressionParser.parse(new GA(rawGroupId, contractId), "branch=latest",
@@ -2705,8 +2881,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
     public OdcsContractResult updateContract(String groupId, String contractId, String data) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("contractId", contractId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(CONTRACT_ID_PARAM, contractId);
         ParameterValidationUtils.requireParameter("data", data);
 
         OdcsContract contract;
@@ -2718,16 +2894,12 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
 
         String version = contract.getInfo() != null ? contract.getInfo().getVersion() : null;
-        storage.createArtifactVersion(rawGroupId, contractId, version,
-                ArtifactType.ODCS_CONTRACT,
-                ContentWrapperDto.builder()
-                        .contentType(ContentTypes.APPLICATION_YAML)
-                        .content(ContentHandle.create(data))
-                        .build(),
-                EditableVersionMetaDataDto.builder().build(),
-                List.of(), false, false, null);
+        ProjectionPlan plan = planProjection(contract, latestStoredContract(rawGroupId, contractId),
+                contractId, rawGroupId);
+        String createdVersion = createContractVersion(rawGroupId, contractId, version, data);
 
-        OdcsProjectionResult projection = projectOdcsContract(contract, contractId, rawGroupId);
+        OdcsProjectionResult projection = applyContract(contract, plan, contractId, rawGroupId,
+                false, createdVersion);
         return toOdcsContractResult(contractId, contract, projection);
     }
 
@@ -2736,10 +2908,171 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Write)
     public void deleteContract(String groupId, String contractId) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("contractId", contractId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(CONTRACT_ID_PARAM, contractId);
 
-        storage.deleteArtifact(new GroupId(groupId).getRawGroupIdWithNull(), contractId);
+        String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
+        // Remove the projection first, from every schema any version of the contract targeted:
+        // if that fails, the contract still exists and the delete can be retried.
+        Set<GA> targets = new LinkedHashSet<>();
+        for (String version : storage.getArtifactVersions(rawGroupId, contractId, Set.of())) {
+            OdcsContract stored = storedContract(rawGroupId, contractId, version);
+            if (stored != null) {
+                targets.addAll(projectionTargets(stored, rawGroupId));
+            }
+        }
+        removeProjection(contractId, targets);
+        storage.deleteArtifact(rawGroupId, contractId);
+    }
+
+    /**
+     * What applying a new contract version will touch, worked out before anything is stored: the
+     * schema artifacts it targets, those the previous version targeted and it does not, and a
+     * snapshot of the contract's current projection on all of them, to restore if projection fails.
+     */
+    private record ProjectionPlan(Set<GA> targets, Set<GA> dropped,
+            List<OdcsProjectionEngine.Snapshot> snapshots) {
+    }
+
+    private ProjectionPlan planProjection(OdcsContract contract, OdcsContract previous, String contractId,
+            String rawGroupId) {
+        Set<GA> targets = projectionTargets(contract, rawGroupId);
+        Set<GA> dropped = previous != null ? projectionTargets(previous, rawGroupId) : new LinkedHashSet<>();
+        dropped.removeAll(targets);
+        List<OdcsProjectionEngine.Snapshot> snapshots = new ArrayList<>();
+        for (GA target : union(targets, dropped)) {
+            if (artifactExists(target)) {
+                snapshots.add(odcsProjectionEngine.snapshot(contractId, target.getRawGroupIdWithNull(),
+                        target.getRawArtifactId()));
+            }
+        }
+        return new ProjectionPlan(targets, dropped, snapshots);
+    }
+
+    private static Set<GA> union(Set<GA> first, Set<GA> second) {
+        Set<GA> all = new LinkedHashSet<>(first);
+        all.addAll(second);
+        return all;
+    }
+
+    /**
+     * Projects a newly stored contract version, then removes the projection from the schemas the
+     * previous version targeted and this one does not. If anything fails, the new version (or the
+     * new contract artifact) is deleted and every affected schema is put back exactly as it was.
+     */
+    private OdcsProjectionResult applyContract(OdcsContract contract, ProjectionPlan plan,
+            String contractId, String rawGroupId, boolean createdArtifact, String createdVersion) {
+        OdcsProjectionResult projection;
+        try {
+            projection = projectOdcsContract(contract, contractId, rawGroupId);
+            removeProjection(contractId, plan.dropped());
+        } catch (RuntimeException e) {
+            log.warn("Projection of ODCS contract {} failed; rolling back", contractId, e);
+            if (createdArtifact) {
+                storage.deleteArtifact(rawGroupId, contractId);
+            } else {
+                storage.deleteArtifactVersion(rawGroupId, contractId, createdVersion);
+            }
+            restoreSnapshots(contractId, plan.snapshots());
+            // The cause is logged above; it can carry storage details that clients must not see
+            throw new BadRequestException("The contract could not be projected onto its schemas and was not"
+                    + " saved. See the server log for details.");
+        }
+        String details = contractId + " " + (contract.getInfo() != null ? contract.getInfo().getVersion() : "");
+        for (GA target : plan.targets()) {
+            if (artifactExists(target)) {
+                contractAuditService.recordAction(target.getRawGroupIdWithNull(), target.getRawArtifactId(),
+                        null, "CONTRACT_PROJECTED", securityIdentity.getPrincipal().getName(), details.trim());
+            }
+        }
+        return projection;
+    }
+
+    private void restoreSnapshots(String contractId, List<OdcsProjectionEngine.Snapshot> snapshots) {
+        for (OdcsProjectionEngine.Snapshot snapshot : snapshots) {
+            try {
+                odcsProjectionEngine.restore(contractId, snapshot);
+            } catch (RuntimeException restoreError) {
+                log.error("Could not restore the projection of ODCS contract {} on {}/{}; re-submit the"
+                        + " contract", contractId, snapshot.groupId(), snapshot.artifactId(), restoreError);
+            }
+        }
+    }
+
+    /**
+     * Removes the contract's projection from the given schema artifacts, skipping those that no
+     * longer exist, and records it in each artifact's contract audit log.
+     */
+    private void removeProjection(String contractId, Set<GA> targets) {
+        for (GA target : targets) {
+            if (!artifactExists(target)) {
+                continue;
+            }
+            odcsProjectionEngine.remove(contractId, target.getRawGroupIdWithNull(), target.getRawArtifactId());
+            contractAuditService.recordAction(target.getRawGroupIdWithNull(), target.getRawArtifactId(), null,
+                    "CONTRACT_REMOVED", securityIdentity.getPrincipal().getName(), contractId);
+        }
+    }
+
+    private boolean artifactExists(GA ga) {
+        try {
+            storage.getArtifactMetaData(ga.getRawGroupIdWithNull(), ga.getRawArtifactId());
+            return true;
+        } catch (ArtifactNotFoundException e) {
+            return false;
+        }
+    }
+
+    /** The schema artifacts the contract's valid {@code schemas[].location} entries point at. */
+    private static Set<GA> projectionTargets(OdcsContract contract, String rawGroupId) {
+        Set<GA> targets = new LinkedHashSet<>();
+        if (contract.getSchemas() == null) {
+            return targets;
+        }
+        for (OdcsSchema schema : contract.getSchemas()) {
+            if (schema.getLocation() == null || schema.getLocation().isBlank()) {
+                continue;
+            }
+            String[] parsed = OdcsSchemaLocations.parse(schema.getLocation(), rawGroupId);
+            if (OdcsSchemaLocations.isValid(parsed)) {
+                targets.add(new GA(parsed[0], parsed[1]));
+            }
+        }
+        return targets;
+    }
+
+    private String createContractVersion(String rawGroupId, String contractId, String version, String data) {
+        return storage.createArtifactVersion(rawGroupId, contractId, version,
+                ArtifactType.ODCS_CONTRACT,
+                ContentWrapperDto.builder()
+                        .contentType(ContentTypes.APPLICATION_YAML)
+                        .content(ContentHandle.create(data))
+                        .build(),
+                EditableVersionMetaDataDto.builder().build(),
+                List.of(), false, false, null).getVersion();
+    }
+
+    /** The latest stored version of a contract, or {@code null} if the contract does not exist. */
+    private OdcsContract latestStoredContract(String rawGroupId, String contractId) {
+        GAV latest;
+        try {
+            // The order of getArtifactVersions is not defined: resolve the latest version explicitly
+            latest = storage.getBranchTip(new GA(rawGroupId, contractId), BranchId.LATEST,
+                    RetrievalBehavior.SKIP_DISABLED_LATEST);
+        } catch (ArtifactNotFoundException | BranchNotFoundException | VersionNotFoundException e) {
+            return null;
+        }
+        return storedContract(rawGroupId, contractId, latest.getRawVersionId());
+    }
+
+    private OdcsContract storedContract(String rawGroupId, String contractId, String version) {
+        try {
+            return odcsParser.parse(
+                    storage.getArtifactVersionContent(rawGroupId, contractId, version).getContent().content());
+        } catch (OdcsParseException e) {
+            log.warn("Stored version {} of ODCS contract {} cannot be parsed", version, contractId, e);
+            return null;
+        }
     }
 
     private OdcsProjectionResult projectOdcsContract(OdcsContract contract,
@@ -2762,21 +3095,18 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                 continue;
             }
 
-            try {
-                storage.getArtifactMetaData(parsed[0], parsed[1]);
-                OdcsProjectionResult r = odcsProjectionEngine.project(
-                        contract, contractId, parsed[0], parsed[1]);
-                combined.setRulesApplied(
-                        combined.getRulesApplied() + r.getRulesApplied());
-                combined.setLabelsApplied(
-                        combined.getLabelsApplied() + r.getLabelsApplied());
-                combined.setTagsApplied(
-                        combined.getTagsApplied() + r.getTagsApplied());
-                combined.getWarnings().addAll(r.getWarnings());
-            } catch (Exception e) {
+            if (!artifactExists(new GA(parsed[0], parsed[1]))) {
                 combined.addWarning("Schema artifact not found: " + parsed[0]
                         + "/" + parsed[1] + ". Projection skipped.");
+                continue;
             }
+            // Any other failure propagates, so that the caller rolls the contract back
+            OdcsProjectionResult r = odcsProjectionEngine.project(
+                    contract, contractId, parsed[0], parsed[1]);
+            combined.setRulesApplied(combined.getRulesApplied() + r.getRulesApplied());
+            combined.setLabelsApplied(combined.getLabelsApplied() + r.getLabelsApplied());
+            combined.setTagsApplied(combined.getTagsApplied() + r.getTagsApplied());
+            combined.getWarnings().addAll(r.getWarnings());
         }
         return combined;
     }
@@ -2800,8 +3130,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Authorized(style = AuthorizedStyle.GroupAndArtifact, level = AuthorizedLevel.Read)
     public String exportContractAsOdcs(String groupId, String artifactId) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
 
         String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
         var meta = storage.getArtifactMetaData(rawGroupId, artifactId);
@@ -2821,8 +3151,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     public Response promoteContract(String groupId, String artifactId,
             InputStream data) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
 
         JsonNode json;
         try {
@@ -2830,12 +3160,12 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         } catch (Exception e) {
             throw new BadRequestException("Invalid JSON: " + e.getMessage());
         }
-        if (json == null || !json.has("contractId") || !json.has("targetStage")) {
+        if (json == null || !json.has(CONTRACT_ID_PARAM) || !json.has("targetStage")) {
             throw new BadRequestException(
                     "Request must include contractId and targetStage");
         }
 
-        String contractId = json.get("contractId").asText();
+        String contractId = json.get(CONTRACT_ID_PARAM).asText();
         String targetStageStr = json.get("targetStage").asText();
         PromotionStage targetStage;
         try {
@@ -2847,8 +3177,12 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         }
 
         String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
+        PromotionStage previousStage = promotionService.currentStage(rawGroupId, artifactId, contractId);
         var result = promotionService.promote(rawGroupId, artifactId,
                 contractId, targetStage);
+        contractAuditService.recordAction(rawGroupId, artifactId, null, "PROMOTED",
+                securityIdentity.getPrincipal().getName(),
+                contractId + ": " + (previousStage != null ? previousStage.name() : "none") + " -> " + result.name());
         return Response.ok(Map.of("stage", result.name())).build();
     }
 
@@ -2857,9 +3191,9 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     public Response getContractQuality(String groupId, String artifactId,
             String contractId) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
-        ParameterValidationUtils.requireParameter("contractId", contractId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
+        ParameterValidationUtils.requireParameter(CONTRACT_ID_PARAM, contractId);
 
         String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
         var score = qualityScoreCalculator.calculate(rawGroupId, artifactId,
@@ -2878,8 +3212,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     public Response executeContractRules(String groupId, String artifactId,
             String versionExpression, InputStream data) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
 
         JsonNode json;
         try {
@@ -2887,14 +3221,14 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         } catch (Exception e) {
             throw new BadRequestException("Invalid JSON: " + e.getMessage());
         }
-        if (json == null || !json.has("mode") || !json.has("record")) {
+        if (json == null || !json.has("mode") || !json.has(RECORD_FIELD)) {
             throw new BadRequestException(
                     "Request must include mode and record");
         }
 
         String mode = json.get("mode").asText();
         Map<String, Object> record = JSON_MAPPER.convertValue(
-                json.get("record"), Map.class);
+                json.get(RECORD_FIELD), Map.class);
 
         String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
         var gav = VersionExpressionParser.parse(
@@ -2923,11 +3257,11 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     public Response getContractAuditLog(String groupId, String artifactId,
             BigInteger offset, BigInteger limit) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
 
-        int off = offset != null ? offset.intValue() : 0;
-        int lim = limit != null ? Math.min(limit.intValue(), 500) : 20;
+        int off = offset != null ? normalizeOffset(offset) : 0;
+        int lim = limit != null ? Math.min(normalizeLimitUnbounded(limit), 500) : 20;
 
         String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
         var entries = contractAuditService.getAuditLog(rawGroupId, artifactId, off, lim);
@@ -2935,9 +3269,9 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         var result = entries.stream().map(e -> {
             var map = new LinkedHashMap<String, Object>();
             map.put("auditId", e.getAuditId());
-            map.put("groupId", e.getGroupId());
-            map.put("artifactId", e.getArtifactId());
-            map.put("version", e.getVersion());
+            map.put(GROUP_ID_PARAM, e.getGroupId());
+            map.put(ARTIFACT_ID_PARAM, e.getArtifactId());
+            map.put(VERSION_PARAM, e.getVersion());
             map.put("action", e.getAction());
             map.put("principal", e.getPrincipal());
             map.put("details", e.getDetails());
@@ -2957,8 +3291,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     public Response migrateContractRecord(String groupId, String artifactId,
             InputStream data) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
 
         JsonNode json;
         try {
@@ -2967,7 +3301,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
             throw new BadRequestException("Invalid JSON: " + e.getMessage());
         }
         if (json == null || !json.has("fromVersion") || !json.has("toVersion")
-                || !json.has("record")) {
+                || !json.has(RECORD_FIELD)) {
             throw new BadRequestException(
                     "Request must include fromVersion, toVersion, and record");
         }
@@ -2975,7 +3309,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         String fromVersion = json.get("fromVersion").asText();
         String toVersion = json.get("toVersion").asText();
         Map<String, Object> record = JSON_MAPPER.convertValue(
-                json.get("record"), Map.class);
+                json.get(RECORD_FIELD), Map.class);
 
         String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
 
@@ -3000,16 +3334,16 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     public Response getCompatibilityGroup(String groupId, String artifactId,
             String contractId) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
-        ParameterValidationUtils.requireParameter("contractId", contractId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
+        ParameterValidationUtils.requireParameter(CONTRACT_ID_PARAM, contractId);
 
         String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
         String group = compatibilityGroupService.getCompatibilityGroup(
                 rawGroupId, artifactId, contractId);
 
         var responseMap = new LinkedHashMap<String, Object>();
-        responseMap.put("compatibilityGroup", group);
+        responseMap.put(COMPATIBILITY_GROUP_FIELD, group);
         return Response.ok(responseMap).build();
     }
 
@@ -3020,8 +3354,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     public void setCompatibilityGroup(String groupId, String artifactId,
             InputStream data) {
 
-        ParameterValidationUtils.requireParameter("groupId", groupId);
-        ParameterValidationUtils.requireParameter("artifactId", artifactId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        ParameterValidationUtils.requireParameter(ARTIFACT_ID_PARAM, artifactId);
 
         JsonNode json;
         try {
@@ -3029,16 +3363,18 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         } catch (Exception e) {
             throw new BadRequestException("Invalid JSON: " + e.getMessage());
         }
-        if (json == null || !json.has("contractId") || !json.has("compatibilityGroup")) {
+        if (json == null || !json.has(CONTRACT_ID_PARAM) || !json.has(COMPATIBILITY_GROUP_FIELD)) {
             throw new BadRequestException(
                     "Request must include contractId and compatibilityGroup");
         }
 
-        String contractId = json.get("contractId").asText();
-        String compatGroup = json.get("compatibilityGroup").asText();
+        String contractId = json.get(CONTRACT_ID_PARAM).asText();
+        String compatGroup = json.get(COMPATIBILITY_GROUP_FIELD).asText();
         String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
 
         compatibilityGroupService.setCompatibilityGroup(
                 rawGroupId, artifactId, contractId, compatGroup);
+        contractAuditService.recordAction(rawGroupId, artifactId, null, "COMPATIBILITY_GROUP_SET",
+                securityIdentity.getPrincipal().getName(), contractId + ": " + compatGroup);
     }
 }

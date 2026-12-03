@@ -14,6 +14,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.Logger;
 
+import io.apicurio.registry.storage.impl.polling.format.FormatVersion;
 import io.apicurio.registry.storage.impl.polling.sql.BlueSqlStorage;
 import io.apicurio.registry.storage.impl.polling.sql.GreenSqlStorage;
 
@@ -132,7 +133,7 @@ class AbstractPollingRegistryStorageTest {
                 .thenReturn(changesResult)
                 .thenReturn(PollingResult.noChanges(new TestMarker()));
         when(pollingDataSourceManager.process(any(), any()))
-                .thenReturn(PollingProcessingResult.failure(List.of(loadError)));
+                .thenReturn(PollingProcessingResult.failure(List.of(loadError), List.of()));
 
         // Poll #1: changes detected, load fails with data error
         storage.refresh();
@@ -150,39 +151,107 @@ class AbstractPollingRegistryStorageTest {
     }
 
     @Test
-    void loadErrorSurvivesPollFailureAndRecovery() throws Exception {
+    void loadErrorAndWarningsSurvivePollFailureAndRecovery() throws Exception {
         final var changesResult = PollingResult.withChanges(
                 new TestMarker(), List.of(), () -> { });
         final var loadError = new PollingError("artifact.yaml: invalid content");
+        final var warning = new DeprecatedFormatWarning("repo-a", FormatVersion.V0, 1, "artifact.yaml");
 
         when(pollingDataSourceManager.poll())
                 .thenReturn(changesResult)
                 .thenThrow(new RuntimeException("network"))
                 .thenReturn(PollingResult.noChanges(new TestMarker()));
         when(pollingDataSourceManager.process(any(), any()))
-                .thenReturn(PollingProcessingResult.failure(List.of(loadError)));
+                .thenReturn(PollingProcessingResult.failure(List.of(loadError), List.of(warning)));
 
-        // Poll #1: changes detected, load fails with data error
+        // Poll #1: changes detected, load fails with data error; its warning is reported with it
         storage.refresh();
 
         assertEquals(PollingStorageStatus.SyncState.ERROR, storage.status().getSyncState());
         assertEquals(1, storage.status().getErrors().size());
         assertEquals("artifact.yaml: invalid content", storage.status().getErrors().get(0).detail());
+        assertEquals(List.of(warning), storage.status().getWarnings());
 
-        // Poll #2: poll itself fails — load error preserved alongside poll error
+        // Poll #2: poll itself fails — load error preserved alongside poll error; no files were
+        // processed, so the warning stays
         storage.refresh();
 
         assertEquals(PollingStorageStatus.SyncState.ERROR, storage.status().getSyncState());
         assertEquals(2, storage.status().getErrors().size());
         assertEquals("artifact.yaml: invalid content", storage.status().getErrors().get(0).detail());
         assertTrue(storage.status().getErrors().get(1).detail().contains("Poll failed"));
+        assertEquals(List.of(warning), storage.status().getWarnings());
 
-        // Poll #3: poll recovers — must stay ERROR with load error, not IDLE
+        // Poll #3: poll recovers — must stay ERROR with load error, not IDLE, still with its warning
         storage.refresh();
 
         assertEquals(PollingStorageStatus.SyncState.ERROR, storage.status().getSyncState());
         assertEquals(1, storage.status().getErrors().size());
         assertEquals("artifact.yaml: invalid content", storage.status().getErrors().get(0).detail());
+        assertEquals(List.of(warning), storage.status().getWarnings());
+    }
+
+    @Test
+    void transientLoadFailureLeavesWarningsOfTheLastProcessedLoad() throws Exception {
+        final var rejectedChanges = PollingResult.withChanges(
+                new TestMarker(), List.of(), () -> { });
+        final var retriedChanges = PollingResult.withChanges(
+                new TestMarker(), List.of(), () -> { });
+        final var loadError = new PollingError("artifact.yaml: invalid content");
+        final var warning = new DeprecatedFormatWarning("repo-a", FormatVersion.V0, 1, "artifact.yaml");
+
+        when(pollingDataSourceManager.poll())
+                .thenReturn(rejectedChanges)
+                .thenReturn(retriedChanges);
+        when(pollingDataSourceManager.process(any(), any()))
+                .thenReturn(PollingProcessingResult.failure(List.of(loadError), List.of(warning)))
+                .thenThrow(new RuntimeException("database unavailable"));
+
+        storage.refresh();
+        storage.refresh();
+
+        // The transient error replaces the load error, but no files were processed, so the warning stays
+        assertEquals(PollingStorageStatus.SyncState.ERROR, storage.status().getSyncState());
+        assertEquals(List.of(new PollingError("Transient error: database unavailable")), storage.status().getErrors());
+        assertEquals(List.of(warning), storage.status().getWarnings());
+    }
+
+    @Test
+    void successfulLoadReplacesWarningsOnlyWhenItIsPublished() throws Exception {
+        final var rejectedChanges = PollingResult.withChanges(
+                new TestMarker(), List.of(), () -> { });
+        final var publishedChanges = PollingResult.withChanges(
+                new TestMarker(), List.of(), () -> { });
+        final var rejectedError = new PollingError("artifact.yaml: invalid content");
+        final var rejectedWarning = new DeprecatedFormatWarning("repo-a", FormatVersion.V0, 2, "a.yaml");
+        final var publishedWarning = new DeprecatedFormatWarning("repo-a", FormatVersion.V0, 1, "b.yaml");
+
+        when(pollingDataSourceManager.poll())
+                .thenReturn(rejectedChanges)
+                .thenReturn(publishedChanges);
+        when(pollingDataSourceManager.process(any(), any()))
+                .thenReturn(PollingProcessingResult.failure(List.of(rejectedError), List.of(rejectedWarning)))
+                .thenReturn(PollingProcessingResult.success(1, 1, 1, List.of(publishedWarning)));
+
+        // Refresh #1: the first load is rejected
+        storage.refresh();
+
+        assertEquals(List.of(rejectedError), storage.status().getErrors());
+        assertEquals(List.of(rejectedWarning), storage.status().getWarnings());
+
+        // Refresh #2: the second load succeeds; it is published on the next refresh, so the status
+        // still describes the rejected load
+        storage.refresh();
+
+        assertEquals(List.of(rejectedError), storage.status().getErrors());
+        assertEquals(List.of(rejectedWarning), storage.status().getWarnings());
+
+        // Refresh #3: the second load is published, clearing the error and replacing the warning
+        storage.refresh();
+
+        assertEquals(PollingStorageStatus.SyncState.IDLE, storage.status().getSyncState());
+        assertEquals(List.of(), storage.status().getErrors());
+        assertEquals(List.of(publishedWarning), storage.status().getWarnings());
     }
 
     private static class TestStorage extends AbstractPollingRegistryStorage<TestMarker> {

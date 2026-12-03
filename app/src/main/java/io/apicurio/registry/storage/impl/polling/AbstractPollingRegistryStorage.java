@@ -172,6 +172,7 @@ public abstract class AbstractPollingRegistryStorage<MARKER extends SourceMarker
                     .artifactCount(completedResult.getArtifactCount())
                     .versionCount(completedResult.getVersionCount())
                     .errors(Collections.emptyList())
+                    .warnings(completedResult.getWarnings())
                     .build();
             if (!isReady) {
                 isReady = true;
@@ -286,6 +287,7 @@ public abstract class AbstractPollingRegistryStorage<MARKER extends SourceMarker
                 status = status.toBuilder()
                         .syncState(PollingStorageStatus.SyncState.ERROR)
                         .errors(loadErrors)
+                        .warnings(result.getWarnings())
                         .build();
             }
         } catch (Exception e) {

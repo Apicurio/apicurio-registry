@@ -69,6 +69,11 @@ public class PollingStorageStatus {
      *  empty if last load was successful. */
     private final List<PollingError> errors;
 
+    /** Warnings from the last rejected or published load, for example deprecated data format versions in
+     *  use. A failed poll or a transient load error reads no files and leaves them unchanged. */
+    @Builder.Default
+    private final List<DeprecatedFormatWarning> warnings = List.of();
+
     /** Per-source identifiers (source ID -> short marker string, e.g., abbreviated commit SHA). */
     private final Map<String, String> sources;
 

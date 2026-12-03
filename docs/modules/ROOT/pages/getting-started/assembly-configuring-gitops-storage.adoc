@@ -210,7 +210,7 @@ The data format of GitOps and KubernetesOps metadata files is versioned. The ver
 
 | `v0`
 | Deprecated
-| Read. A load that contains `v0` files logs one warning with the number of files and an example path. `v1` has the same fields as `v0`, so only the `$type` values differ.
+| Read. A load that contains `v0` files logs a warning with the number of files and an example path. `v1` has the same fields as `v0`, so only the `$type` values differ.
 |===
 
 The registry reads at most two versions: the current one and at most one deprecated one. A deprecated version stays readable for at least two minor releases after the release that deprecated it, or until the next major release. A newer version of the data format is introduced only together with the removal of the oldest one.
@@ -245,6 +245,8 @@ Before you convert, check which registry instances read the repository:
 * Convert only after every registry instance that reads the repository runs {registry} 3.4 or later. {registry} 3.3 and earlier skip `v1` files, so the converted artifacts disappear from those instances.
 * If you convert file by file, convert the registry configuration file first. With the default `apicurio.polling-storage.require-registry-config=true`, a registry that can't read it rejects the whole load and keeps serving its last data, instead of serving data without the converted files. With that property set to `false`, the registry instead logs a warning and loads without the registry file.
 * To roll back to a {registry} release that doesn't read `v1`, revert the conversion commit.
+
+To check whether any `v0` files remain, xref:validating-gitops-changes_{context}[validate the conversion branch with a dry run] before you merge it, or read the `warnings` field of the `/admin/gitops/status` response once its `sources` field shows the converted commit. The conversion is complete when `warnings` is empty.
 
 
 [id="configuring-gitops-storage-single-repository_{context}"]
@@ -426,7 +428,7 @@ $ curl http://localhost:8080/apis/registry/v3/admin/gitops/validate/_TASK_ID_
 ----
 +
 The task moves through the states `pending`, `submitted`, `fetching`, and `validating` to `completed` or `failed`.
-. Check the outcome of a completed task in the `result` field, which is `success` or `failure`. A successful task reports group, artifact, and version counts. A failed validation reports structured errors with a `detail` message and, where available, the `source` repository and the `context` file path.
+. Check the outcome of a completed task in the `result` field, which is `success` or `failure`. A successful task reports group, artifact, and version counts. A failed validation reports structured errors with a `detail` message and, where available, the `source` repository and the `context` file path. The `warnings` field of a completed task has one warning for each deprecated data format version in use, with the same fields as in the status. Warnings do not change the `result`.
 . Optional: Delete a task that you no longer need:
 +
 [source,bash,subs="+quotes"]
@@ -728,6 +730,9 @@ The status response contains the following fields:
 
 | `errors`
 | Structured errors from the last failed load and the last failed poll. Each load error has a `detail` message and, where available, a `source` repository identifier and a `context` file path. A poll error has only a `detail` message that starts with `Poll failed:`. Load errors stay listed through later successful polls until a load succeeds.
+
+| `warnings`
+| Warnings that do not fail a load, one for each repository and deprecated data format version in use. Each warning has a `detail` message, the `source` repository identifier, the `count` of metadata files in that repository that use the version, and the `examplePath` of one of those files. The warnings come from the last load that the registry rejected or published, so a failed poll or a transient load error leaves them unchanged. After a rejected load, they describe the rejected commit, not the commit in `sources`.
 
 | `sources`
 | Map of repository identifiers to the abbreviated commit currently loaded from each repository.

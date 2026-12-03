@@ -1,0 +1,9 @@
+$type: artifact-v0
+registryIds: [test]
+groupId: beta
+artifactId: gizmo
+artifactType: JSON
+versions:
+  - version: "1"
+    state: ENABLED
+    content: ./content/gizmo.json

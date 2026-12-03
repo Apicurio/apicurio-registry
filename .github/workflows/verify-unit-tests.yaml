@@ -263,8 +263,8 @@ jobs:
         run: |
           ./mvnw verify \
             --no-transfer-progress -s ${{ github.workspace }}/.github/ci-settings.xml \
-            -Pprod -pl app -am -Dfull -DcliSkipNative \
-            -Dtest='HttpSslConfigTest,HttpSslPostQuantumKeyExchangeTest' \
+            -Pprod -pl app,java-sdk/common,java-sdk/adapter-jdk,java-sdk/adapter-vertx -am -Dfull -DcliSkipNative \
+            -Dtest='HttpSslConfigTest,HttpSslPostQuantumKeyExchangeTest,SdkClientPostQuantumKeyExchangeTest,PemSupportTest,JdkSslContextFactoryTest,VertxAdapterPemKeyCertTest' \
             -Dapicurio.test.pqc.required=true \
             -Dsurefire.failIfNoSpecifiedTests=false \
             -DskipCommitIdPlugin=true \

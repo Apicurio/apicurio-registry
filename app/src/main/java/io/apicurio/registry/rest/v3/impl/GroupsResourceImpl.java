@@ -1157,6 +1157,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
             if (content.bytes().length == 0) {
                 throw new BadRequestException(EMPTY_CONTENT_ERROR_MESSAGE);
             }
+            ArtifactIdBinding.verify(artifactTypeProvider, gav.getRawArtifactId(), content);
         }
 
         // Transform the given references into dtos
@@ -1297,6 +1298,9 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
             final List<ArtifactReference> references = V3ApiUtil
                     .referenceDtosToReferences(artifact.getReferences());
 
+            // Drafts written before the artifact ID rule was checked on draft updates are caught here.
+            ArtifactIdBinding.verify(factory.getArtifactTypeProvider(vmd.getArtifactType()), gav.getRawArtifactId(),
+                    artifact.getContent());
             TypedContent typedContent = TypedContent.create(artifact.getContent(), artifact.getContentType());
             // The draft is not DISABLED, so it is among the enabled versions: exclude it, so it is not
             // compared with itself.

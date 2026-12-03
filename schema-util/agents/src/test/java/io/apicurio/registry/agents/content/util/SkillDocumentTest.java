@@ -3,6 +3,9 @@ package io.apicurio.registry.agents.content.util;
 import io.apicurio.registry.agents.content.util.SkillDocument.SkillParseException;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+import java.util.Set;
+
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -100,7 +103,7 @@ class SkillDocumentTest {
     }
 
     @Test
-    void testAliasesAreNotExpanded() throws SkillParseException {
+    void testAliasesAreNotExpandedAndAnchorsAreReported() throws SkillParseException {
         // A "billion laughs" style document must not be expanded into a huge tree.
         StringBuilder yaml = new StringBuilder("---\nname: my-skill\ndescription: d\nmetadata:\n  a: &a x\n");
         for (int i = 0; i < 20; i++) {
@@ -109,8 +112,26 @@ class SkillDocumentTest {
         yaml.append("---\n");
         SkillDocument skill = SkillDocument.parse(yaml.toString());
         assertEquals(21, skill.getFields().get(SkillDocument.METADATA).size());
-        // The YAML parser reports an alias as the anchor name rather than copying the anchored value.
-        assertEquals("a", skill.getFields().get(SkillDocument.METADATA).get("b0").asText());
+        assertEquals(Set.of(SkillDocument.METADATA), skill.getAnchorFields());
+    }
+
+    @Test
+    void testAnchorAndAliasFieldsAreReported() throws SkillParseException {
+        SkillDocument skill = SkillDocument.parse(
+                "---\nname: &n my-skill\ndescription: *n\nlicense: MIT\nmetadata: &m {a: b}\n---\n");
+        assertEquals(List.of(SkillDocument.NAME, SkillDocument.DESCRIPTION, SkillDocument.METADATA),
+                List.copyOf(skill.getAnchorFields()));
+        assertEquals(Set.of(""), SkillDocument.parse("---\n&root\nname: s\ndescription: d\n---\n")
+                .getAnchorFields());
+    }
+
+    @Test
+    void testStarsAndAmpersandsInValuesAreNotAnchors() throws SkillParseException {
+        SkillDocument skill = SkillDocument.parse("---\nname: s\ndescription: \"Use *bold* & more; a&b *c\"\n"
+                + "license: R&D *internal*\nallowed-tools: Bash(git:*) Read\nmetadata:\n  k: \"&x *y\"\n---\n"
+                + "Body with &anchor and *alias\n");
+        assertEquals(Set.of(), skill.getAnchorFields());
+        assertEquals("R&D *internal*", skill.getText(SkillDocument.LICENSE));
     }
 
     @Test

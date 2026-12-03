@@ -1,0 +1,102 @@
+include::{mod-loc}shared/all-attributes.adoc[]
+
+[id="registry-post-quantum-readiness_{context}"]
+= Post-quantum cryptography readiness
+
+:_mod-docs-content-type: ASSEMBLY
+
+[role="_abstract"]
+A sufficiently capable quantum computer can break RSA and elliptic-curve cryptography (ECDH, ECDSA,
+EdDSA, X25519). Attackers can record encrypted traffic today and decrypt it later
+(_harvest now, decrypt later_), so the key exchange used by TLS is the most urgent part to migrate.
+NIST has standardized ML-KEM (FIPS 203) for key exchange and ML-DSA (FIPS 204) and SLH-DSA (FIPS 205)
+for signatures.
+
+{registry} does not implement RSA or elliptic-curve cryptography itself. It uses the TLS
+implementation of the Java runtime, Quarkus, the OpenID Connect (OIDC) provider, Kafka, and the
+database drivers. This guide explains how to make each of these connections use post-quantum hybrid
+key exchange.
+
+[id="registry-pqc-key-exchange_{context}"]
+== Hybrid post-quantum TLS key exchange
+
+The `X25519MLKEM768` TLS 1.3 key exchange group combines ML-KEM with X25519. A connection that uses it
+stays secure as long as either algorithm is unbroken. Peers that do not support the group fall back to
+a classical group automatically.
+
+The {registry} container images enable `X25519MLKEM768` by default and prefer it over classical
+groups:
+
+[cols="2,3",options="header"]
+|===
+|Image |TLS provider
+|{registry} server, MCP server, {operator}, and console plug-in
+|Red Hat build of OpenJDK 25.0.5 or later. Hybrid key exchange for TLS 1.3 (JEP 527) is available
+in OpenJDK 25.0.5 and later, and in OpenJDK 27 and later.
+|{registry} web console
+|OpenSSL 3.5 in UBI 10, enabled by the default system crypto policy.
+|===
+
+Because the Java runtime provides all TLS for the {registry} server, the hybrid group applies to every
+connection that the server accepts or opens: HTTPS, the OIDC provider, Kafka (KafkaSQL storage), the
+database (SQL storage), the {kubernetes} API, and remote MCP servers.
+
+At startup, {registry} logs whether hybrid key exchange is enabled, for example:
+
+[source,text]
+----
+Post-quantum hybrid TLS key exchange enabled: [X25519MLKEM768]
+----
+
+If you run {registry} on your own Java runtime and the log reports that hybrid key exchange is not
+enabled, upgrade to OpenJDK 25.0.5 or later.
+
+NOTE: The JVM disables hybrid key exchange in FIPS mode until ML-KEM hybrids are approved for FIPS.
+
+.Procedure
+. Use TLS 1.3. Hybrid key exchange is not available in TLS 1.2:
++
+[source,bash]
+----
+APICURIO_HTTP_SSL_PROTOCOLS=TLSv1.3
+----
+
+. Optional: to require hybrid key exchange and refuse classical-only clients, restrict the JVM
+named groups. Classical-only clients then cannot connect, and this setting also applies to the
+connections that {registry} opens:
++
+[source,bash]
+----
+JAVA_OPTS_APPEND=-Djdk.tls.namedGroups=X25519MLKEM768
+----
++
+With the {operator}, set the variable in `spec.app.env`. The Operator merges it with the options
+that it manages:
++
+[source,yaml]
+----
+spec:
+  app:
+    env:
+      - name: JAVA_OPTS_APPEND
+        value: "-Djdk.tls.namedGroups=X25519MLKEM768"
+----
+
+. Make sure that every other TLS endpoint in the path also supports hybrid key exchange. Otherwise
+the connection silently falls back to classical key exchange:
++
+* *Edge:* OpenShift routes, {kubernetes} ingress controllers, load balancers, and service meshes that
+terminate TLS. OpenSSL 3.5 and later supports `X25519MLKEM768`.
+* *Browsers:* current versions of Chrome, Edge, Firefox, and Safari support `X25519MLKEM768`.
+* *OIDC provider:* {keycloak} and other Java-based providers need OpenJDK 25.0.5 or later.
+* *Kafka brokers* (KafkaSQL storage): OpenJDK 25.0.5 or later.
+* *Databases* (SQL storage): PostgreSQL, MySQL, or SQL Server built with OpenSSL 3.5 or later.
+
+.Verification
+* Check the startup log for `Post-quantum hybrid TLS key exchange enabled`.
+* Connect with a client that offers only the hybrid group. The handshake must succeed:
++
+[source,bash]
+----
+openssl s_client -connect <registry-host>:443 -tls1_3 -groups X25519MLKEM768
+----

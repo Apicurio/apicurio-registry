@@ -38,6 +38,8 @@ import static io.apicurio.registry.cli.utils.Mapper.MAPPER;
 
 final class GitOpsUtil {
 
+    private static final String NONE = "(none)";
+
     // Sync state values from the GitOps status API. Defined here because the SDK has no enum for them.
     static final String SYNC_STATE_IDLE = "IDLE";
     static final String SYNC_STATE_ERROR = "ERROR";
@@ -183,7 +185,7 @@ final class GitOpsUtil {
 
     static String formatSources(final GitOpsStatusSources sources) {
         if (sources == null || sources.getAdditionalData() == null || sources.getAdditionalData().isEmpty()) {
-            return "(none)";
+            return NONE;
         }
         final var joiner = new StringJoiner(", ");
         for (final Map.Entry<String, Object> entry : sources.getAdditionalData().entrySet()) {
@@ -194,7 +196,7 @@ final class GitOpsUtil {
 
     static String formatErrors(final List<GitOpsError> errors) {
         if (errors == null || errors.isEmpty()) {
-            return "(none)";
+            return NONE;
         }
         final var sb = new StringBuilder();
         for (int i = 0; i < errors.size(); i++) {
@@ -215,7 +217,7 @@ final class GitOpsUtil {
 
     static String formatWarnings(final List<GitOpsWarning> warnings) {
         if (warnings == null || warnings.isEmpty()) {
-            return "(none)";
+            return NONE;
         }
         final var joiner = new StringJoiner("\n");
         for (final var warning : warnings) {

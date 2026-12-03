@@ -110,7 +110,7 @@ export const ExplorePageToolbar: FunctionComponent<ExplorePageToolbarProps> = (p
 
     useEffect(() => {
         const exportDefault = (): void => props.onExport();
-        const exportGitOps = (): void => props.onExport("gitops-v0");
+        const exportGitOps = (): void => props.onExport("gitops-v1");
         const adminActions: ActionType[] = config.featureReadOnly() ? [
             { label: "Export all (as .ZIP)", callback: exportDefault },
             { label: "Export all (GitOps .ZIP, for migrating to GitOps)", callback: exportGitOps }

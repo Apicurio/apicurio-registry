@@ -2,7 +2,6 @@ package io.apicurio.registry.auth.grants;
 
 import io.apicurio.registry.AbstractResourceTestBase;
 import io.apicurio.registry.client.RegistryClientFactory;
-import io.apicurio.registry.client.common.RegistryClientOptions;
 import io.apicurio.registry.rest.client.RegistryClient;
 import io.apicurio.registry.utils.tests.ApicurioTestTags;
 import io.quarkus.test.junit.QuarkusTest;
@@ -23,7 +22,9 @@ import java.util.Map;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.anyOf;
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -107,8 +108,8 @@ public class GrantsIndirectAccessTest extends AbstractResourceTestBase {
 
     @Override
     protected RegistryClient createRestClientV3(Vertx vertx) {
-        return RegistryClientFactory.create(RegistryClientOptions.create()
-                .registryUrl(registryV3ApiUrl).vertx(vertx).basicAuth("alice", "alice"));
+        return RegistryClientFactory.create(
+                boundedClientOptions(registryV3ApiUrl, vertx).basicAuth("alice", "alice"));
     }
 
     private static RequestSpecification alice() {
@@ -176,6 +177,9 @@ public class GrantsIndirectAccessTest extends AbstractResourceTestBase {
         bob().get(content + "?references=DEREFERENCE").then().statusCode(403);
         bob().get(content + "?canonical=true").then().statusCode(403);
         bob().get("/registry/v3/ids/globalIds/" + globalId + "?references=DEREFERENCE").then().statusCode(403);
+        bob().get("/registry/v3/ids/contentIds/" + contentId + "?references=DEREFERENCE").then().statusCode(403);
+        bob().get("/registry/v3/ids/contentIds/" + contentId).then().statusCode(200)
+                .body(not(containsString("CONFIDENTIAL-MARKER")));
         bob().get("/registry/v2/groups/" + GROUP + "/artifacts/public-wrapper?dereference=true")
                 .then().statusCode(403);
         bob().get("/ccompat/v7/schemas/ids/" + contentId + "?format=resolved").then().statusCode(403);
@@ -184,6 +188,8 @@ public class GrantsIndirectAccessTest extends AbstractResourceTestBase {
 
         // The admin can dereference it: the denial comes from the grants, not from the content
         alice().get(content + "?references=DEREFERENCE").then().statusCode(200)
+                .body(containsString("CONFIDENTIAL-MARKER"));
+        alice().get("/registry/v3/ids/contentIds/" + contentId + "?references=DEREFERENCE").then().statusCode(200)
                 .body(containsString("CONFIDENTIAL-MARKER"));
     }
 
@@ -202,6 +208,68 @@ public class GrantsIndirectAccessTest extends AbstractResourceTestBase {
         bob().get(path(GROUP, "outer") + "/versions/1/content").then().statusCode(200);
         bob().get(path(GROUP, "middle") + "/versions/1/content?references=DEREFERENCE").then().statusCode(403);
         bob().get(path(GROUP, "outer") + "/versions/1/content?references=DEREFERENCE").then().statusCode(403);
+    }
+
+    /**
+     * References at one level are authorized together: one unreadable reference among readable ones
+     * still fails the whole resolution, on every path that resolves references, and none of its content
+     * is returned.
+     */
+    @Test
+    public void anUnreadableReferenceAmongReadableOnesFailsTheWholeResolution() {
+        create(alice(), "open-sibling-1", "AVRO", OPEN_AVRO.replace("Open", "Open1"), List.of(), 200);
+        create(alice(), "private-sibling", "AVRO", PRIVATE_AVRO.replace("Secret", "Hidden"), List.of(), 200);
+        create(alice(), "open-sibling-2", "AVRO", OPEN_AVRO.replace("Open", "Open2"), List.of(), 200);
+        String fields = "[{\"name\":\"a\",\"type\":\"Open1\"},{\"name\":\"b\",\"type\":\"Hidden\"},"
+                + "{\"name\":\"c\",\"type\":\"Open2\"}]";
+        create(alice(), "mixed-wrapper", "AVRO", "{\"type\":\"record\",\"name\":\"Mixed\",\"fields\":" + fields + "}",
+                List.of(reference("open-sibling-1", "Open1"), reference("private-sibling", "Hidden"),
+                        reference("open-sibling-2", "Open2")), 200);
+        long globalId = versionMetaData("mixed-wrapper", "globalId");
+        long contentId = versionMetaData("mixed-wrapper", "contentId");
+        String content = path(GROUP, "mixed-wrapper") + "/versions/1/content";
+
+        bob().get(content + "?references=DEREFERENCE").then().statusCode(403);
+        bob().get(content + "?canonical=true").then().statusCode(403);
+        bob().get("/registry/v3/ids/globalIds/" + globalId + "?references=DEREFERENCE").then().statusCode(403);
+        bob().get("/registry/v2/groups/" + GROUP + "/artifacts/mixed-wrapper?dereference=true").then().statusCode(403);
+        bob().get("/ccompat/v7/schemas/ids/" + contentId + "?format=resolved").then().statusCode(403);
+        // Registering content with the same references is refused, and creates nothing
+        create(bob(), "mixed-copy", "AVRO", "{\"type\":\"record\",\"name\":\"Copy\",\"fields\":" + fields + "}",
+                List.of(reference("open-sibling-1", "Open1"), reference("private-sibling", "Hidden"),
+                        reference("open-sibling-2", "Open2")), 403);
+        alice().get(path(GROUP, "mixed-copy")).then().statusCode(404);
+
+        // Without the unreadable one, every sibling is resolved
+        create(alice(), "open-wrapper-2", "AVRO", "{\"type\":\"record\",\"name\":\"Both\",\"fields\":"
+                + "[{\"name\":\"a\",\"type\":\"Open1\"},{\"name\":\"c\",\"type\":\"Open2\"}]}",
+                List.of(reference("open-sibling-1", "Open1"), reference("open-sibling-2", "Open2")), 200);
+        bob().get(path(GROUP, "open-wrapper-2") + "/versions/1/content?references=DEREFERENCE").then()
+                .statusCode(200).body(containsString("Open1")).body(containsString("Open2"))
+                .body(not(containsString("CONFIDENTIAL-MARKER")));
+    }
+
+    private static void createProto(String artifactId, String content, List<Map<String, Object>> references) {
+        alice().contentType(CT_JSON).body(Map.of("artifactId", artifactId, "artifactType", "PROTOBUF", "firstVersion",
+                Map.of("version", "1", "content", Map.of("content", content, "contentType", "application/x-protobuf",
+                        "references", references))))
+                .post("/registry/v3/groups/" + GROUP + "/artifacts").then().statusCode(200);
+    }
+
+    @Test
+    public void protobufExportRequiresReadOnEveryImportedFile() {
+        createProto("open-proto", "syntax = \"proto3\";\npackage open;\nmessage Open { string v = 1; }\n", List.of());
+        createProto("private-proto", "syntax = \"proto3\";\npackage secret;\nmessage Secret { string salary = 1; }\n",
+                List.of());
+        createProto("mixed-proto", "syntax = \"proto3\";\npackage wrap;\nimport \"open.proto\";\n"
+                + "import \"secret.proto\";\nmessage W { open.Open o = 1; secret.Secret s = 2; }\n",
+                List.of(reference("open-proto", "open.proto"), reference("private-proto", "secret.proto")));
+        createProto("open-only-proto", "syntax = \"proto3\";\npackage wrap2;\nimport \"open.proto\";\n"
+                + "message W2 { open.Open o = 1; }\n", List.of(reference("open-proto", "open.proto")));
+
+        bob().get(path(GROUP, "mixed-proto") + "/versions/1/export").then().statusCode(403);
+        bob().get(path(GROUP, "open-only-proto") + "/versions/1/export").then().statusCode(200);
+        alice().get(path(GROUP, "mixed-proto") + "/versions/1/export").then().statusCode(200);
     }
 
     @Test
@@ -413,9 +481,10 @@ public class GrantsIndirectAccessTest extends AbstractResourceTestBase {
 
     @Test
     public void icebergRenameRequiresWriteOnTheDestinationNamespace() {
+        // The namespaces may already exist, created by the view rename test
         for (String namespace : List.of(ICEBERG_SOURCE, LOCKED_GROUP)) {
             alice().contentType(CT_JSON).body(Map.of("namespace", List.of(namespace)))
-                    .post("/iceberg/v1/default/namespaces").then().statusCode(200);
+                    .post("/iceberg/v1/default/namespaces").then().statusCode(anyOf(is(200), is(409)));
         }
         alice().contentType(CT_JSON).body(Map.of("name", "table", "schema", Map.of("type", "struct",
                 "schema-id", 0, "fields", List.of(Map.of("id", 1, "name", "id", "required", true, "type", "long")))))
@@ -430,6 +499,37 @@ public class GrantsIndirectAccessTest extends AbstractResourceTestBase {
         bob().contentType(CT_JSON).body(rename(ICEBERG_SOURCE, "renamed"))
                 .post("/iceberg/v1/default/tables/rename").then().statusCode(204);
         alice().get(path(ICEBERG_SOURCE, "renamed")).then().statusCode(200);
+    }
+
+    @Test
+    public void icebergViewRenameRequiresWriteOnTheDestinationNamespace() {
+        // The namespaces may already exist, created by the table rename test
+        for (String namespace : List.of(ICEBERG_SOURCE, LOCKED_GROUP)) {
+            alice().contentType(CT_JSON).body(Map.of("namespace", List.of(namespace)))
+                    .post("/iceberg/v1/default/namespaces").then().statusCode(anyOf(is(200), is(409)));
+        }
+        Map<String, Object> viewVersion = Map.of("version-id", 1, "schema-id", 0,
+                "timestamp-ms", System.currentTimeMillis(),
+                "representations", List.of(Map.of("type", "sql", "sql", "SELECT 1", "dialect", "spark")));
+        alice().contentType(CT_JSON).body(Map.of("name", "view", "view-version", viewVersion, "properties", Map.of(),
+                "schema", Map.of("type", "struct", "schema-id", 0,
+                        "fields", List.of(Map.of("id", 1, "name", "id", "required", true, "type", "long")))))
+                .post("/iceberg/v1/default/namespaces/" + ICEBERG_SOURCE + "/views").then().statusCode(200);
+
+        bob().contentType(CT_JSON).body(renameView(LOCKED_GROUP, "renamed-view"))
+                .post("/iceberg/v1/default/views/rename").then().statusCode(403)
+                .body("error.code", equalTo(403)).body("error.type", equalTo("ForbiddenException"));
+        alice().get(path(ICEBERG_SOURCE, "view")).then().statusCode(200);
+        alice().get(path(LOCKED_GROUP, "renamed-view")).then().statusCode(404);
+
+        bob().contentType(CT_JSON).body(renameView(ICEBERG_SOURCE, "renamed-view"))
+                .post("/iceberg/v1/default/views/rename").then().statusCode(204);
+        alice().get(path(ICEBERG_SOURCE, "renamed-view")).then().statusCode(200);
+    }
+
+    private static Map<String, Object> renameView(String destinationNamespace, String destinationName) {
+        return Map.of("source", Map.of("namespace", List.of(ICEBERG_SOURCE), "name", "view"),
+                "destination", Map.of("namespace", List.of(destinationNamespace), "name", destinationName));
     }
 
     private static Map<String, Object> rename(String destinationNamespace, String destinationName) {

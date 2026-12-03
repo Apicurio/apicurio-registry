@@ -9,6 +9,8 @@ import io.apicurio.registry.rest.v3.beans.ArdExploreRequest;
 import io.apicurio.registry.rest.v3.beans.ArdExploreResponse;
 import io.apicurio.registry.rest.v3.beans.ArdSearchRequest;
 import io.apicurio.registry.rest.v3.beans.ArdSearchResponse;
+import io.apicurio.registry.rest.v3.beans.McpCompatibleToolsResults;
+import io.apicurio.registry.rest.v3.beans.McpToolCompatibilityResults;
 import io.apicurio.registry.rest.v3.beans.McpToolSearchResults;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -41,10 +43,10 @@ public class V3WellKnownResource implements WellResource {
     @Override
     public AgentSearchResults searchAgents(BigInteger offset, BigInteger limit,
             String name, List<String> skill, List<String> capability,
-            List<String> inputMode, List<String> outputMode) {
+            List<String> inputMode, List<String> outputMode, Boolean publicOnly) {
         int off = offset != null ? offset.intValue() : 0;
         int lim = limit != null ? limit.intValue() : 20;
-        return delegate.searchAgents(name, skill, capability, inputMode, outputMode, off, lim);
+        return delegate.searchAgents(name, skill, capability, inputMode, outputMode, off, lim, publicOnly);
     }
 
     @Override
@@ -63,6 +65,18 @@ public class V3WellKnownResource implements WellResource {
     @Override
     public Response getRegisteredMcpTool(String groupId, String artifactId, String version) {
         return delegate.getRegisteredMcpTool(groupId, artifactId, version);
+    }
+
+    @Override
+    public McpCompatibleToolsResults findCompatibleTools(String groupId, String artifactId,
+            String version, BigInteger offset, BigInteger limit) {
+        return delegate.findCompatibleTools(groupId, artifactId, version, offset, limit);
+    }
+
+    @Override
+    public McpToolCompatibilityResults getToolCompatibility(String groupId, String artifactId,
+            String version, List<String> verdict, BigInteger offset, BigInteger limit) {
+        return delegate.getToolCompatibility(groupId, artifactId, version, verdict, offset, limit);
     }
 
     @Override

@@ -61,8 +61,12 @@ import org.slf4j.LoggerFactory;
 public class AiCatalogDiscovery {
 
     private static final Logger log = LoggerFactory.getLogger(AiCatalogDiscovery.class);
+    private static final String PUBLISHER = "publisher";
 
     static final ObjectMapper mapper = new ObjectMapper();
+
+    private static final Runnable NO_CHECKPOINT = () -> {
+    };
 
     static final int MAX_VISIBILITY_FILTER_RESULTS = 10000;
 
@@ -73,13 +77,13 @@ public class AiCatalogDiscovery {
      * results in a 400 response.
      */
     private static final Set<String> SUPPORTED_ARD_FILTER_KEYS = Set.of(
-            "type", "tags", "capabilities", "publisher");
+            "type", "tags", "capabilities", PUBLISHER);
 
     /**
      * Supported ARD {@code POST /explore} facet field names. Any other field results in a
      * 400 response.
      */
-    private static final Set<String> SUPPORTED_ARD_FACET_FIELDS = Set.of("type", "publisher");
+    private static final Set<String> SUPPORTED_ARD_FACET_FIELDS = Set.of("type", PUBLISHER);
 
     /**
      * The set of media types this registry actually emits in AI Catalog / ARD entries. Used
@@ -299,7 +303,7 @@ public class AiCatalogDiscovery {
 
     private AiCatalog buildAiCatalog(String publisherDomain, List<AiCatalogEntry> entries) {
         return AiCatalog.builder()
-                .specVersion(aiCatalogConfig.getSpecVersion())
+                .specVersion(AiCatalogConfig.SPEC_VERSION)
                 .host(AiCatalogHost.builder()
                         .displayName(aiCatalogConfig.getHostName())
                         .identifier(publisherDomain)
@@ -312,9 +316,10 @@ public class AiCatalogDiscovery {
      * Collects AI Catalog entries for all visible {@code AGENT_CARD} and {@code MCP_TOOL}
      * artifacts, optionally narrowed by a partial-name text filter applied at the storage
      * layer. Agent Card visibility labels are respected (this is the sole visibility-filtering
-     * implementation in this class, also backing {@code searchAgents}); MCP tools carry no
-     * visibility label, so read-level authorization is the sole gate (mirroring
-     * {@code searchMcpTools}).
+     * implementation in this class, also backing {@code searchAgents}). MCP tool artifacts can
+     * still carry an {@code apicurio.agent.visibility} label, but it is not applied here: that
+     * discovery filter is agents-only by design. Tool entries are returned under the same
+     * authorization as {@code searchMcpTools} / {@code /apis/registry/v3/search}.
      */
     List<AiCatalogCandidate> collectAiCatalogCandidates(String baseUrl, String publisherDomain,
             String textFilter) {
@@ -323,6 +328,37 @@ public class AiCatalogDiscovery {
 
     List<AiCatalogCandidate> collectAiCatalogCandidates(String baseUrl, String publisherDomain,
             String textFilter, Set<SearchFilter> structureFilters) {
+        return collectAiCatalogCandidates(baseUrl, publisherDomain, textFilter, structureFilters, false,
+                NO_CHECKPOINT);
+    }
+
+    List<AiCatalogCandidate> collectAiCatalogCandidates(String baseUrl, String publisherDomain,
+            String textFilter, Set<SearchFilter> structureFilters, boolean publicOnly, Runnable checkpoint) {
+        List<AiCatalogCandidate> candidates = collectAgentCandidates(baseUrl, publisherDomain, textFilter,
+                structureFilters, publicOnly, checkpoint);
+
+        Set<SearchFilter> toolFilters = new HashSet<>();
+        toolFilters.add(SearchFilter.ofArtifactType(ArtifactType.MCP_TOOL));
+        if (!StringUtil.isEmpty(textFilter)) {
+            toolFilters.add(SearchFilter.ofPartialName(textFilter));
+        }
+        ArtifactSearchResultsDto toolResults = searchAuthorizer.searchArtifacts(
+                toolFilters, OrderBy.createdOn, OrderDirection.desc, 0, MAX_VISIBILITY_FILTER_RESULTS, false);
+        warnIfTruncated(toolResults);
+        for (SearchedArtifactDto artifact : toolResults.getArtifacts()) {
+            checkpoint.run();
+            candidates.add(buildToolCandidate(artifact, baseUrl, publisherDomain));
+        }
+
+        return candidates;
+    }
+
+    /**
+     * The Agent Card candidates only. Agent searches use this, so they do not read and parse the
+     * content of every MCP tool just to discard it.
+     */
+    List<AiCatalogCandidate> collectAgentCandidates(String baseUrl, String publisherDomain,
+            String textFilter, Set<SearchFilter> structureFilters, boolean publicOnly, Runnable checkpoint) {
         List<AiCatalogCandidate> candidates = new ArrayList<>();
 
         Set<SearchFilter> agentFilters = new HashSet<>();
@@ -334,20 +370,12 @@ public class AiCatalogDiscovery {
         ArtifactSearchResultsDto agentResults = searchAuthorizer.searchArtifacts(
                 agentFilters, OrderBy.createdOn, OrderDirection.desc, 0, MAX_VISIBILITY_FILTER_RESULTS, false);
         warnIfTruncated(agentResults);
-        for (SearchedArtifactDto artifact : agentVisibilityFilter.filterDtosByVisibility(agentResults.getArtifacts())) {
+        List<SearchedArtifactDto> visibleAgents = publicOnly
+                ? agentVisibilityFilter.filterDtosToPublic(agentResults.getArtifacts())
+                : agentVisibilityFilter.filterDtosByVisibility(agentResults.getArtifacts());
+        for (SearchedArtifactDto artifact : visibleAgents) {
+            checkpoint.run();
             candidates.add(buildAgentCandidate(artifact, baseUrl, publisherDomain));
-        }
-
-        Set<SearchFilter> toolFilters = new HashSet<>();
-        toolFilters.add(SearchFilter.ofArtifactType(ArtifactType.MCP_TOOL));
-        if (!StringUtil.isEmpty(textFilter)) {
-            toolFilters.add(SearchFilter.ofPartialName(textFilter));
-        }
-        ArtifactSearchResultsDto toolResults = searchAuthorizer.searchArtifacts(
-                toolFilters, OrderBy.createdOn, OrderDirection.desc, 0, MAX_VISIBILITY_FILTER_RESULTS, false);
-        warnIfTruncated(toolResults);
-        for (SearchedArtifactDto artifact : toolResults.getArtifacts()) {
-            candidates.add(buildToolCandidate(artifact, baseUrl, publisherDomain));
         }
 
         return candidates;
@@ -374,7 +402,7 @@ public class AiCatalogDiscovery {
                 .tags(formatTags(artifact.getLabels()))
                 .representativeQueries(representativeQueries)
                 .build();
-        return new AiCatalogCandidate(entry, artifact.getLabels(), artifact);
+        return new AiCatalogCandidate(entry, artifact.getLabels(), artifact, root);
     }
 
     private AiCatalogCandidate buildToolCandidate(SearchedArtifactDto artifact, String baseUrl,
@@ -395,7 +423,7 @@ public class AiCatalogDiscovery {
                 .updatedAt(formatUpdatedAt(artifact))
                 .tags(formatTags(artifact.getLabels()))
                 .build();
-        return new AiCatalogCandidate(entry, artifact.getLabels(), artifact);
+        return new AiCatalogCandidate(entry, artifact.getLabels(), artifact, root);
     }
 
     /**
@@ -438,20 +466,31 @@ public class AiCatalogDiscovery {
         JsonNode skillsNode = root.path("skills");
         if (skillsNode.isArray()) {
             for (JsonNode skill : skillsNode) {
-                JsonNode examplesNode = skill.path("examples");
-                if (examplesNode.isArray()) {
-                    for (JsonNode example : examplesNode) {
-                        if (example.isTextual()) {
-                            queries.add(example.asText());
-                            if (queries.size() >= MAX_REPRESENTATIVE_QUERIES) {
-                                return queries;
-                            }
-                        }
-                    }
+                if (addExampleQueries(skill.path("examples"), queries)) {
+                    return queries;
                 }
             }
         }
         return queries.isEmpty() ? null : queries;
+    }
+
+    /**
+     * Adds the textual examples to {@code queries}.
+     *
+     * @return {@code true} once {@value #MAX_REPRESENTATIVE_QUERIES} queries have been collected
+     */
+    private static boolean addExampleQueries(JsonNode examplesNode, List<String> queries) {
+        if (examplesNode.isArray()) {
+            for (JsonNode example : examplesNode) {
+                if (example.isTextual()) {
+                    queries.add(example.asText());
+                    if (queries.size() >= MAX_REPRESENTATIVE_QUERIES) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -593,7 +632,7 @@ public class AiCatalogDiscovery {
             case "type":
                 return values.stream().anyMatch(value -> candidate.entry.getType() != null
                         && candidate.entry.getType().contains(value));
-            case "publisher":
+            case PUBLISHER:
                 return values.stream()
                         .anyMatch(value -> value.equals(publisherOf(candidate.entry.getIdentifier())));
             case "capabilities":
@@ -725,7 +764,7 @@ public class AiCatalogDiscovery {
         if ("type".equals(field)) {
             return candidate.entry.getType();
         }
-        if ("publisher".equals(field)) {
+        if (PUBLISHER.equals(field)) {
             return publisherOf(candidate.entry.getIdentifier());
         }
         return null;
@@ -748,12 +787,15 @@ public class AiCatalogDiscovery {
         final AiCatalogEntry entry;
         final Map<String, String> labels;
         final SearchedArtifactDto artifact;
+        /** The latest version's parsed content, read once, or a missing node if it could not be read. */
+        final JsonNode content;
 
         private AiCatalogCandidate(AiCatalogEntry entry, Map<String, String> labels,
-                SearchedArtifactDto artifact) {
+                SearchedArtifactDto artifact, JsonNode content) {
             this.entry = entry;
             this.labels = labels;
             this.artifact = artifact;
+            this.content = content;
         }
     }
 }

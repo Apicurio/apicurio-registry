@@ -1,6 +1,5 @@
 package io.apicurio.registry.noprofile.storage;
 
-import io.apicurio.authz.SearchFilterData;
 import io.apicurio.registry.AbstractResourceTestBase;
 import io.apicurio.registry.cdi.Current;
 import io.apicurio.registry.content.ContentHandle;
@@ -17,6 +16,7 @@ import io.apicurio.registry.storage.dto.SearchFilter;
 import io.apicurio.registry.storage.error.GroupAlreadyExistsException;
 import io.apicurio.registry.types.ArtifactType;
 import io.apicurio.registry.types.ContentTypes;
+import io.apicurio.scope.ResourceScope;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.BeforeEach;
@@ -141,8 +141,8 @@ public class AuthorizationFilterStorageTest extends AbstractResourceTestBase {
     }
 
     private void assertArtifactsMatchReference(AuthorizationFilter filter) {
-        SearchFilterData reference = new SearchFilterData(filter.allowAll(), filter.allowExact(),
-                filter.allowPrefix(), filter.denyExact(), filter.denyPrefix());
+        ResourceScope reference = ResourceScope.of(filter.allowAll(), filter.allowExact(),
+                filter.allowPrefix(), Set.of(), filter.denyExact(), filter.denyPrefix(), Set.of());
         Set<String> expected = allKeys().stream()
                 .filter(k -> reference.matches(grantsName(k)) || (OWNER.equals(filter.owner()) && ownedByCarol(k)))
                 .collect(Collectors.toSet());
@@ -257,6 +257,29 @@ public class AuthorizationFilterStorageTest extends AbstractResourceTestBase {
                 OWNER.toUpperCase(Locale.ROOT));
 
         assertEquals(Set.of(), searchArtifacts(filter));
+    }
+
+    /**
+     * No stored ID can contain a non-ASCII character on MySQL, whose ID columns are ASCII: a rule naming
+     * one matches nothing, instead of failing the query.
+     */
+    @Test
+    void nonAsciiRuleNamesMatchNothing() {
+        AuthorizationFilter allowExact = allow(Set.of(P + "a/\u00e9"), Set.of());
+        AuthorizationFilter allowPrefix = allow(Set.of(), Set.of(P + "\u00e9/"));
+        AuthorizationFilter denyExact = new AuthorizationFilter(false, Set.of(), Set.of(P + "a/"),
+                Set.of(P + "a/\u00e9"), Set.of(), null);
+        AuthorizationFilter denyPrefix = new AuthorizationFilter(false, Set.of(), Set.of(P + "a/"), Set.of(),
+                Set.of(P + "\u00e9"), null);
+
+        for (AuthorizationFilter filter : List.of(allowExact, allowPrefix, denyExact, denyPrefix)) {
+            assertArtifactsMatchReference(filter);
+        }
+        assertEquals(Set.of(), searchArtifacts(allowExact));
+        assertEquals(Set.of(), searchArtifacts(allowPrefix));
+        Set<String> groupA = Set.of(key(P + "a", "x"), key(P + "a", "secret-1"), key(P + "a", "b/c"));
+        assertEquals(groupA, searchArtifacts(denyExact));
+        assertEquals(groupA, searchArtifacts(denyPrefix));
     }
 
     @Test

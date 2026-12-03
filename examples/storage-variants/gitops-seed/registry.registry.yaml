@@ -1,0 +1,6 @@
+$type: registry-v1
+registryId: demo
+globalRules:
+  - ruleType: VALIDITY
+    config: FULL
+properties: []

@@ -15,6 +15,7 @@ import io.apicurio.registry.storage.error.VersionNotFoundException;
 import io.quarkus.security.ForbiddenException;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
@@ -24,15 +25,15 @@ import jakarta.ws.rs.core.Response;
  * Maps storage exceptions to Iceberg-formatted error responses.
  */
 @ApplicationScoped
-public class IcebergExceptionMapperService {
+public class IcebergExceptionMapperService implements ExceptionMapperService {
 
     @Inject
     IcebergMetricsService metricsService;
 
     public Response mapException(Throwable t) {
-        if (t instanceof NotFoundException) {
-            return buildErrorResponse(404, "NotFoundException",
-                    t.getMessage() != null ? t.getMessage() : "Not found");
+        Response standardError = mapStandardException(t);
+        if (standardError != null) {
+            return standardError;
         }
 
         if (t instanceof GroupNotFoundException) {
@@ -76,18 +77,28 @@ public class IcebergExceptionMapperService {
                     "Version already exists: " + ((VersionAlreadyExistsException) t).getVersion());
         }
 
+        // Default to internal server error
+        return buildErrorResponse(500, "InternalServerError",
+                t.getMessage() != null ? t.getMessage() : "An unexpected error occurred");
+    }
+
+    private Response mapStandardException(Throwable t) {
+        if (t instanceof BadRequestException) {
+            return buildErrorResponse(400, "BadRequestException",
+                    t.getMessage() != null ? t.getMessage() : "Bad request");
+        }
+        if (t instanceof NotFoundException) {
+            return buildErrorResponse(404, "NotFoundException",
+                    t.getMessage() != null ? t.getMessage() : "Not found");
+        }
         if (t instanceof ForbiddenException) {
             // Generic message: never reveal which resource or rule denied the request
             return buildErrorResponse(403, "ForbiddenException", AuthorizedInterceptor.FORBIDDEN_MESSAGE);
         }
-
         if (t instanceof IllegalArgumentException) {
             return buildErrorResponse(400, "BadRequestException", t.getMessage());
         }
-
-        // Default to internal server error
-        return buildErrorResponse(500, "InternalServerError",
-                t.getMessage() != null ? t.getMessage() : "An unexpected error occurred");
+        return null;
     }
 
     private Response buildErrorResponse(int code, String type, String message) {

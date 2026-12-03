@@ -80,7 +80,7 @@ Full contribution guidelines are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Before writing code
 - [ ] **One PR at a time.** Do not open a second PR until your first one is merged. Maintainers will close additional PRs with "one PR at a time" — no exceptions, even if the work is ready.
-- [ ] The linked issue has **maintainer approval** (a comment from a project maintainer). Implementing an unapproved feature request wastes everyone's time. Issues with zero maintainer comments are not approved.
+- [ ] **Larger features are agreed with the maintainers first.** Bug fixes and minor issues the maintainers already know about need no discussion. For a new feature or a significant change in behaviour, describe it in the issue and wait for a maintainer to agree before writing code, so the work doesn't go to a low-priority item or to a feature that doesn't fit the project's direction. If unsure, ask in the issue. See [Choosing what to work on](CONTRIBUTING.md#choosing-what-to-work-on).
 - [ ] Check for **overlapping PRs** — search open PRs for your issue number and keywords. Duplicate work gets the later PR closed.
 - [ ] Check the [Tried & Rejected list](https://github.com/Apicurio/apicurio-registry/discussions/8364) — some optimizations have already been evaluated and rejected with evidence. Don't re-implement them.
 
@@ -100,6 +100,7 @@ Full contribution guidelines are in [CONTRIBUTING.md](CONTRIBUTING.md).
 - [ ] **Don't assume APIs exist** — before proposing a system property, annotation parameter, or config mechanism, verify it actually works by checking the library source. Hallucinated flags (e.g., `-Dawaitility.defaultTimeout`) waste review cycles.
 - [ ] **No redundant guards** — don't add null checks for methods that already handle null (e.g., `Boolean.parseBoolean(null)` returns `false`). Don't call the same method twice when caching the result suffices.
 - [ ] Don't change default config values unless that is the explicit goal of the PR.
+- [ ] **Upgrade impact** — if users who upgrade will notice the change (REST or serdes behavior, CRD fields, deprecated properties or changed defaults, database upgrades that change data or add constraints, abstract methods on SPIs implemented outside Registry, stricter limits or validation), add an entry to the version's upgrade page (e.g. `assembly-upgrading-to-3-4.adoc`) in the same PR. See `docs/dev/compatibility.md` and `.claude/rules/upgrade-impact.md`.
 - [ ] Use Fabric8 Kubernetes client API idiomatically (`ex.getStatus().getReason()`, not `ex.getMessage().contains(...)`).
 - [ ] No `synchronized` in reactive/async code paths (`Uni<>`, Mutiny) — use `AtomicReference` + CAS or framework-provided mechanisms.
 

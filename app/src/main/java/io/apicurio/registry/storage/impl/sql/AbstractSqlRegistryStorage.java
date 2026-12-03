@@ -14,6 +14,7 @@ import io.apicurio.registry.contracts.ContractLabels;
 import io.apicurio.registry.events.ContractMetadataUpdated;
 import io.apicurio.registry.events.ContractRulesetConfigured;
 import io.apicurio.registry.events.ContractStatusChanged;
+import io.apicurio.registry.events.ImportEvents;
 import io.apicurio.registry.model.BranchId;
 import io.apicurio.registry.model.GA;
 import io.apicurio.registry.model.GAV;
@@ -28,6 +29,7 @@ import io.apicurio.registry.storage.StorageEventType;
 import io.apicurio.registry.storage.dto.*;
 import io.apicurio.registry.storage.error.ArtifactAlreadyExistsException;
 import io.apicurio.registry.storage.error.ArtifactNotFoundException;
+import io.apicurio.registry.storage.error.ContractStateConflictException;
 import io.apicurio.registry.storage.error.CommitFailedException;
 import io.apicurio.registry.storage.error.ContentNotFoundException;
 import io.apicurio.registry.storage.error.GroupAlreadyExistsException;
@@ -72,10 +74,12 @@ import org.slf4j.Logger;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.HashMap;
 import java.util.Optional;
 import java.util.Set;
@@ -102,6 +106,10 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
 
     private static final int DB_VERSION = Integer
             .parseInt(IoUtil.toString(AbstractSqlRegistryStorage.class.getResourceAsStream("db-version")));
+
+    static int getDbVersion() {
+        return DB_VERSION;
+    }
 
     private static final ObjectMapper mapper = new ObjectMapper();
 
@@ -354,7 +362,7 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
     /**
      * @return true if the database has already been initialized
      */
-    private boolean isDatabaseCurrentRaw(Handle handle) {
+    protected boolean isDatabaseCurrentRaw(Handle handle) {
         log.info("Checking to see if the DB is up-to-date.");
         log.info("Build's DB version is {}", DB_VERSION);
         int version = this.getDatabaseVersionRaw(handle);
@@ -367,6 +375,18 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
             log.error("--------------------------");
             throw new RuntimeException(message);
         }
+
+        // Fast-fail if we try to run an older Registry against a newer database schema.
+        if (version > DB_VERSION) {
+            String message = String.format(
+                    "Detected database schema version '%d' which is newer than the build's database version '%d'. Starting an older version of the registry against a newer database schema is not supported.",
+                    version, DB_VERSION);
+            log.error("--------------------------");
+            log.error(message);
+            log.error("--------------------------");
+            throw new RuntimeException(message);
+        }
+
         return version == DB_VERSION;
     }
 
@@ -387,11 +407,21 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
     /**
      * Upgrades the database by executing a number of DDL statements found in DB-specific DDL upgrade scripts.
      */
-    private void upgradeDatabaseRaw(Handle handle) {
+    protected void upgradeDatabaseRaw(Handle handle) {
         log.info("Upgrading the Apicurio Hub API database.");
 
         int fromVersion = this.getDatabaseVersionRaw(handle);
         int toVersion = DB_VERSION;
+
+        if (fromVersion > toVersion) {
+            String message = String.format(
+                    "Detected database schema version '%d' which is newer than the build's database version '%d'. Starting an older version of the registry against a newer database schema is not supported.",
+                    fromVersion, toVersion);
+            log.error("--------------------------");
+            log.error(message);
+            log.error("--------------------------");
+            throw new RuntimeException(message);
+        }
 
         log.info("\tDatabase type: {}", this.sqlStatements.dbType());
         log.info("\tFrom Version:  {}", fromVersion);
@@ -433,7 +463,7 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
     /**
      * Reuturns the current DB version by selecting the value in the 'apicurio' table.
      */
-    private int getDatabaseVersionRaw(Handle handle) {
+    protected int getDatabaseVersionRaw(Handle handle) {
         try {
             int version = handle.createQuery(this.sqlStatements.getDatabaseVersion()).bind(0, "db_version")
                     .mapTo(Integer.class).one();
@@ -534,15 +564,7 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
             ? EditableArtifactMetaDataDto.builder().build() : artifactMetaData;
 
         // Create the group if it doesn't exist yet.
-        if (groupId != null && !isGroupExists(groupId)) {
-            if (enableAutomaticGroupCreation) {
-                // Only create group metadata for non-default groups.
-                ensureGroup(GroupMetaDataDto.builder().groupId(groupId).createdOn(createdOn.getTime())
-                        .modifiedOn(createdOn.getTime()).owner(owner).modifiedBy(owner).build());
-            } else {
-                throw new GroupNotFoundException(groupId);
-            }
-        }
+        ensureGroupForNewArtifact(groupId, createdOn, owner);
 
         // Ensure the content exists. If this is a dryRun, or if the create fails, this
         // could result in orphaned content. That's OK because we have an async process
@@ -573,14 +595,7 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
                         .bind(8, limitStr(amd.getDescription(), 1024, true)).bind(9, labelsStr).execute();
 
                 // Insert labels into the "artifact_labels" table
-                if (labels != null && !labels.isEmpty()) {
-                    labels.forEach((k, v) -> {
-                        handle.createUpdate(sqlStatements.insertArtifactLabel())
-                                .bind(0, normalizeGroupId(groupId)).bind(1, artifactId)
-                                .bind(2, limitStr(asLowerCase(k), 256))
-                                .bind(3, limitStr(asLowerCase(v), 512)).execute();
-                    });
-                }
+                insertNewArtifactLabelsRaw(handle, groupId, artifactId, labels);
 
                 // Return an artifact metadata dto
                 ArtifactMetaDataDto amdDto = ArtifactMetaDataDto.builder().groupId(groupId)
@@ -588,13 +603,17 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
                         .createdOn(createdOn.getTime()).owner(owner).modifiedOn(createdOn.getTime())
                         .modifiedBy(owner).artifactType(artifactType).labels(labels).build();
 
+                // Fired before the first version is created, so ARTIFACT_CREATED precedes
+                // ARTIFACT_VERSION_CREATED in the outbox, as on the other storage variants.
+                outboxEvent.fire(SqlOutboxEvent.of(ArtifactCreated.of(amdDto)));
+
                 // The artifact was successfully created! Create the version as well, if one was included.
                 ImmutablePair<ArtifactMetaDataDto, ArtifactVersionMetaDataDto> pair;
                 if (versionContent != null) {
-                    // Index the structured content BEFORE creating the version: createArtifactVersionRaw
-                    // locks the shared globalId sequence row until commit, so any work after it
-                    // serializes every concurrent create in the registry. For a new artifact the
-                    // result is identical to refreshing afterwards: its first version is the 'latest'
+                    // Index the structured content BEFORE creating the version. This ordering used to
+                    // keep work out of the legacy globalId sequence-row lock; native ID sequences no
+                    // longer hold a lock until commit, so the order is retained only because it is
+                    // equivalent. For a new artifact the result is identical to refreshing afterwards: its first version is the 'latest'
                     // branch head and is ENABLED unless it is a draft (in which case nothing is
                     // indexed), its content is exactly versionContent, and there are no prior rows.
                     if (!versionIsDraft) {
@@ -609,8 +628,6 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
                     pair = ImmutablePair.of(amdDto, null);
                 }
 
-                outboxEvent.fire(SqlOutboxEvent.of(ArtifactCreated.of(amdDto)));
-
                 return pair;
             });
         } catch (Exception ex) {
@@ -618,6 +635,30 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
                 throw new ArtifactAlreadyExistsException(groupId, artifactId);
             }
             throw ex;
+        }
+    }
+
+    private void ensureGroupForNewArtifact(String groupId, Date createdOn, String owner) {
+        if (groupId != null && !isGroupExists(groupId)) {
+            if (enableAutomaticGroupCreation) {
+                // Only create group metadata for non-default groups.
+                ensureGroup(GroupMetaDataDto.builder().groupId(groupId).createdOn(createdOn.getTime())
+                        .modifiedOn(createdOn.getTime()).owner(owner).modifiedBy(owner).build());
+            } else {
+                throw new GroupNotFoundException(groupId);
+            }
+        }
+    }
+
+    private void insertNewArtifactLabelsRaw(Handle handle, String groupId, String artifactId,
+            Map<String, String> labels) {
+        if (labels != null && !labels.isEmpty()) {
+            labels.forEach((k, v) -> {
+                handle.createUpdate(sqlStatements.insertArtifactLabel())
+                        .bind(0, normalizeGroupId(groupId)).bind(1, artifactId)
+                        .bind(2, limitStr(asLowerCase(k), 256))
+                        .bind(3, limitStr(asLowerCase(v), 512)).execute();
+            });
         }
     }
 
@@ -769,6 +810,13 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
         artifactRepository.deleteArtifacts(groupId);
     }
 
+    /**
+     * @return the ids of the artifacts in the given group (null for the default group)
+     */
+    public List<String> getArtifactIdsInGroup(String groupId) {
+        return artifactRepository.getArtifactIdsInGroup(groupId);
+    }
+
     @Override
     public ArtifactVersionMetaDataDto createArtifactVersion(String groupId, String artifactId, String version,
             String artifactType, ContentWrapperDto content, EditableVersionMetaDataDto metaData,
@@ -886,8 +934,8 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
 
     /**
      * Updates the structured-content index for a version that is about to be created on an existing,
-     * already-locked artifact. Must run BEFORE createArtifactVersionRaw, which locks the shared globalId
-     * sequence row until commit (every concurrent create in the registry queues on it). Equivalent to
+     * already-locked artifact. Runs BEFORE createArtifactVersionRaw (originally to stay outside the legacy
+     * globalId sequence-row lock; native ID sequences no longer lock until commit). Equivalent to
      * refreshing afterwards: a non-draft version is appended to the end of the 'latest' branch as an
      * ENABLED version, so it becomes the indexed tip with exactly this content; a draft version is only
      * added to the 'drafts' branch and leaves the index unchanged. The stored artifact type is used,
@@ -931,6 +979,11 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
             throws ArtifactNotFoundException, RegistryStorageException {
 
         return artifactRepository.getArtifactMetaData(groupId, artifactId);
+    }
+
+    @Override
+    public List<ArtifactMetaDataDto> getArtifactsMetaData(Collection<GA> artifacts) throws RegistryStorageException {
+        return artifactRepository.getArtifactsMetaData(artifacts);
     }
 
     /**
@@ -1043,17 +1096,25 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
     @Override
     public void setArtifactContractRuleset(String groupId, String artifactId,
             ContractRuleSetDto ruleset) throws RegistryStorageException {
-        contractRuleRepository.setArtifactContractRuleset(groupId, artifactId, ruleset);
-        outboxEvent.fire(SqlOutboxEvent.of(ContractRulesetConfigured.of(
-                groupId, artifactId, null, ContractRulesetConfigured.Action.SET)));
+        // Fired in the same transaction, so the outbox row commits or rolls back with the ruleset.
+        handles.withHandleNoException(handle -> {
+            contractRuleRepository.setArtifactContractRuleset(groupId, artifactId, ruleset);
+            outboxEvent.fire(SqlOutboxEvent.of(ContractRulesetConfigured.of(
+                    groupId, artifactId, null, ContractRulesetConfigured.Action.SET)));
+            return null;
+        });
     }
 
     @Override
     public void deleteArtifactContractRuleset(String groupId, String artifactId)
             throws RegistryStorageException {
-        contractRuleRepository.deleteArtifactContractRuleset(groupId, artifactId);
-        outboxEvent.fire(SqlOutboxEvent.of(ContractRulesetConfigured.of(
-                groupId, artifactId, null, ContractRulesetConfigured.Action.DELETE)));
+        // Fired in the same transaction, so the outbox row commits or rolls back with the ruleset.
+        handles.withHandleNoException(handle -> {
+            contractRuleRepository.deleteArtifactContractRuleset(groupId, artifactId);
+            outboxEvent.fire(SqlOutboxEvent.of(ContractRulesetConfigured.of(
+                    groupId, artifactId, null, ContractRulesetConfigured.Action.DELETE)));
+            return null;
+        });
     }
 
     @Override
@@ -1065,17 +1126,25 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
     @Override
     public void setVersionContractRuleset(String groupId, String artifactId, String version,
             ContractRuleSetDto ruleset) throws VersionNotFoundException, RegistryStorageException {
-        contractRuleRepository.setVersionContractRuleset(groupId, artifactId, version, ruleset);
-        outboxEvent.fire(SqlOutboxEvent.of(ContractRulesetConfigured.of(
-                groupId, artifactId, version, ContractRulesetConfigured.Action.SET)));
+        // Fired in the same transaction, so the outbox row commits or rolls back with the ruleset.
+        handles.withHandleNoException(handle -> {
+            contractRuleRepository.setVersionContractRuleset(groupId, artifactId, version, ruleset);
+            outboxEvent.fire(SqlOutboxEvent.of(ContractRulesetConfigured.of(
+                    groupId, artifactId, version, ContractRulesetConfigured.Action.SET)));
+            return null;
+        });
     }
 
     @Override
     public void deleteVersionContractRuleset(String groupId, String artifactId, String version)
             throws VersionNotFoundException, RegistryStorageException {
-        contractRuleRepository.deleteVersionContractRuleset(groupId, artifactId, version);
-        outboxEvent.fire(SqlOutboxEvent.of(ContractRulesetConfigured.of(
-                groupId, artifactId, version, ContractRulesetConfigured.Action.DELETE)));
+        // Fired in the same transaction, so the outbox row commits or rolls back with the ruleset.
+        handles.withHandleNoException(handle -> {
+            contractRuleRepository.deleteVersionContractRuleset(groupId, artifactId, version);
+            outboxEvent.fire(SqlOutboxEvent.of(ContractRulesetConfigured.of(
+                    groupId, artifactId, version, ContractRulesetConfigured.Action.DELETE)));
+            return null;
+        });
     }
 
     @Override
@@ -1085,16 +1154,24 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
 
     @Override
     public void setGlobalContractRuleset(ContractRuleSetDto ruleset) throws RegistryStorageException {
-        contractRuleRepository.setGlobalContractRuleset(ruleset);
-        outboxEvent.fire(SqlOutboxEvent
-                .of(ContractRulesetConfigured.ofGlobal(ContractRulesetConfigured.Action.SET)));
+        // Fired in the same transaction, so the outbox row commits or rolls back with the ruleset.
+        handles.withHandleNoException(handle -> {
+            contractRuleRepository.setGlobalContractRuleset(ruleset);
+            outboxEvent.fire(SqlOutboxEvent
+                    .of(ContractRulesetConfigured.ofGlobal(ContractRulesetConfigured.Action.SET)));
+            return null;
+        });
     }
 
     @Override
     public void deleteGlobalContractRuleset() throws RegistryStorageException {
-        contractRuleRepository.deleteGlobalContractRuleset();
-        outboxEvent.fire(SqlOutboxEvent
-                .of(ContractRulesetConfigured.ofGlobal(ContractRulesetConfigured.Action.DELETE)));
+        // Fired in the same transaction, so the outbox row commits or rolls back with the ruleset.
+        handles.withHandleNoException(handle -> {
+            contractRuleRepository.deleteGlobalContractRuleset();
+            outboxEvent.fire(SqlOutboxEvent
+                    .of(ContractRulesetConfigured.ofGlobal(ContractRulesetConfigured.Action.DELETE)));
+            return null;
+        });
     }
 
     @Override
@@ -1117,6 +1194,28 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
     @Override
     public void mergeArtifactLabels(String groupId, String artifactId, String prefix,
             Map<String, String> labels) throws RegistryStorageException {
+        mergeArtifactLabelsIfMatch(groupId, artifactId, prefix, labels, Map.of());
+    }
+
+    @Override
+    public void mergeArtifactLabels(String groupId, String artifactId, String prefix,
+            Map<String, String> labels, Map<String, String> expected) throws RegistryStorageException {
+        mergeArtifactLabelsIfMatch(groupId, artifactId, prefix, labels, expected);
+    }
+
+    @Override
+    public void compareAndSetArtifactLabels(String groupId, String artifactId, Map<String, String> expected,
+            Map<String, String> labels) throws RegistryStorageException {
+        mergeArtifactLabelsIfMatch(groupId, artifactId, null, labels, expected);
+    }
+
+    /**
+     * Merges labels into an artifact under its row lock: checks that each expected label still has its
+     * expected value (a {@code null} value meaning absent), deletes the labels matching the prefix (if
+     * any), then sets the given labels.
+     */
+    private void mergeArtifactLabelsIfMatch(String groupId, String artifactId, String prefix,
+            Map<String, String> labels, Map<String, String> expected) throws RegistryStorageException {
         String normalizedGroup = normalizeGroupId(groupId);
         handles.withHandleNoException(handle -> {
             // An UPDATE locks the canonical row on every supported SQL dialect, including SQL Server.
@@ -1128,7 +1227,14 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
             }
             var existing = artifactRepository.getArtifactMetaData(groupId, artifactId).getLabels();
             Map<String, String> merged = existing == null ? new HashMap<>() : new HashMap<>(existing);
-            merged.keySet().removeIf(key -> key.startsWith(prefix));
+            expected.forEach((key, value) -> {
+                if (!Objects.equals(value, merged.get(key))) {
+                    throw new ContractStateConflictException(groupId, artifactId);
+                }
+            });
+            if (prefix != null) {
+                merged.keySet().removeIf(key -> key.startsWith(prefix));
+            }
             merged.putAll(labels);
             artifactRepository.updateArtifactMetaData(groupId, artifactId,
                     EditableArtifactMetaDataDto.builder().labels(merged).build());
@@ -1146,23 +1252,30 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
     }
 
     @Override
+    public void updateContractMetadata(String groupId, String artifactId, String prefix,
+            Map<String, String> labels, Map<String, String> expected) throws RegistryStorageException {
+        mergeArtifactLabelsIfMatch(groupId, artifactId, prefix, labels, expected);
+
+        outboxEvent.fire(SqlOutboxEvent.of(ContractMetadataUpdated.of(groupId, artifactId)));
+    }
+
+    @Override
     public void transitionContractStatus(String groupId, String artifactId, String fromStatus,
             String toStatus, String prefix, String effectiveDate) throws RegistryStorageException {
-        // Each merge is scoped to a single label key so that the other contract labels
-        // are left untouched.
+        // A single compare-and-set on the status and lifecycle date labels: the transition was
+        // validated against fromStatus, so it only applies if the status has not changed since.
         String statusKey = prefix + ContractLabels.SUFFIX_STATUS;
-        mergeArtifactLabels(groupId, artifactId, statusKey, Map.of(statusKey, toStatus));
-
+        Map<String, String> expected = new HashMap<>();
+        expected.put(statusKey, fromStatus);
+        Map<String, String> labels = new HashMap<>();
+        labels.put(statusKey, toStatus);
         if (ContractStatus.STABLE.name().equals(toStatus)) {
-            String stableDateKey = prefix + ContractLabels.SUFFIX_STABLE_DATE;
-            mergeArtifactLabels(groupId, artifactId, stableDateKey,
-                    Map.of(stableDateKey, effectiveDate));
+            labels.put(prefix + ContractLabels.SUFFIX_STABLE_DATE, effectiveDate);
         }
         if (ContractStatus.DEPRECATED.name().equals(toStatus)) {
-            String deprecatedDateKey = prefix + ContractLabels.SUFFIX_DEPRECATED_DATE;
-            mergeArtifactLabels(groupId, artifactId, deprecatedDateKey,
-                    Map.of(deprecatedDateKey, effectiveDate));
+            labels.put(prefix + ContractLabels.SUFFIX_DEPRECATED_DATE, effectiveDate);
         }
+        mergeArtifactLabelsIfMatch(groupId, artifactId, null, labels, expected);
 
         outboxEvent.fire(SqlOutboxEvent
                 .of(ContractStatusChanged.of(groupId, artifactId, fromStatus, toStatus)));
@@ -1171,42 +1284,30 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
     @Override
     public void mergeVersionLabels(String groupId, String artifactId, String version,
             String prefix, Map<String, String> labels) throws RegistryStorageException {
+        for (String key : labels.keySet()) {
+            if (key.length() > SqlVersionRepository.MAX_LABEL_KEY_LENGTH) {
+                throw new RegistryStorageException("Label key exceeds maximum length ("
+                        + SqlVersionRepository.MAX_LABEL_KEY_LENGTH + "): " + key);
+            }
+        }
         String normalizedGroup = normalizeGroupId(groupId);
-        var versionMeta = versionRepository.getArtifactVersionMetaData(
-                normalizedGroup, artifactId, version);
-        long globalId = versionMeta.getGlobalId();
-        handles.withHandleNoException(
-                (io.apicurio.registry.storage.impl.sql.jdb.HandleAction<RegistryStorageException>) handle -> {
-                    handle.createUpdate(sqlStatements.deleteVersionLabelsByPrefix())
-                            .bind(0, globalId).bind(1, prefix + "%").execute();
-                    for (Map.Entry<String, String> entry : labels.entrySet()) {
-                        String key = entry.getKey().toLowerCase(java.util.Locale.ROOT);
-                        if (key.length() > 256) {
-                            throw new RegistryStorageException(
-                                    "Label key exceeds maximum length (256): " + key);
-                        }
-                        handle.createUpdate(sqlStatements.insertVersionLabel())
-                                .bind(0, globalId)
-                                .bind(1, key)
-                                .bind(2, limitStr(entry.getValue(), 512)).execute();
-                    }
-                    handle.createUpdate(sqlStatements.updateVersionLabels())
-                            .bind(0, RegistryContentUtils.serializeLabels(
-                                    rebuildVersionLabels(handle, globalId)))
-                            .bind(1, globalId).execute();
-                });
-    }
-
-    private Map<String, String> rebuildVersionLabels(
-            io.apicurio.registry.storage.impl.sql.jdb.Handle handle, long globalId) {
-        Map<String, String> result = new java.util.LinkedHashMap<>();
-        handle.createQuery(sqlStatements.selectVersionLabels())
-                .bind(0, globalId)
-                .map(rs -> {
-                    result.put(rs.getString("labelKey"), rs.getString("labelValue"));
-                    return null;
-                }).list();
-        return result;
+        long globalId = versionRepository.getArtifactVersionMetaData(normalizedGroup, artifactId, version)
+                .getGlobalId();
+        handles.withHandleNoException(handle -> {
+            // Lock the version row first, as mergeArtifactLabels does for the artifact row, so that
+            // concurrent label writers cannot clobber unrelated keys. Then merge into the stored
+            // labels, which keep the case of their keys (only the search index is lower-cased).
+            handle.createUpdate("UPDATE versions SET modifiedOn = modifiedOn WHERE globalId = ?")
+                    .bind(0, globalId).execute();
+            var existing = versionRepository.getArtifactVersionMetaData(normalizedGroup, artifactId, version)
+                    .getLabels();
+            Map<String, String> merged = existing == null ? new HashMap<>() : new HashMap<>(existing);
+            merged.keySet().removeIf(key -> key.startsWith(prefix));
+            merged.putAll(labels);
+            versionRepository.updateArtifactVersionMetaData(groupId, artifactId, version,
+                    EditableVersionMetaDataDto.builder().labels(merged).build());
+            return null;
+        });
     }
 
     @Override
@@ -1292,6 +1393,12 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
             throws VersionNotFoundException, RegistryStorageException {
 
         return versionRepository.getArtifactVersionMetaData(globalId);
+    }
+
+    @Override
+    public VersionWithArtifactMetaDataDto getArtifactVersionWithArtifactMetaData(Long globalId)
+            throws VersionNotFoundException, RegistryStorageException {
+        return versionRepository.getArtifactVersionWithArtifactMetaData(globalId);
     }
 
     @Override
@@ -1746,6 +1853,15 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
         downloadRepository.deleteAllExpiredDownloads();
     }
 
+    /**
+     * Removes consumed MySQL sequence ticket rows. No-op for other databases or before initialization.
+     */
+    public void pruneSequenceTickets() {
+        if (sequenceRepository != null) {
+            sequenceRepository.pruneSequenceTickets();
+        }
+    }
+
     @Override
     public void deleteAllOrphanedContent() throws RegistryStorageException {
 
@@ -1840,25 +1956,40 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
 
     @Override
     public void importGroupRule(GroupRuleEntity entity) {
-
-        ruleRepository.importGroupRule(entity);
+        handles.withHandleNoException(handle -> {
+            ruleRepository.importGroupRule(entity);
+            outboxEvent.fire(SqlOutboxEvent.of(ImportEvents.of(entity)));
+            return null;
+        });
     }
 
     @Override
     public void importArtifactRule(ArtifactRuleEntity entity) {
-
-        ruleRepository.importArtifactRule(entity);
+        handles.withHandleNoException(handle -> {
+            ruleRepository.importArtifactRule(entity);
+            outboxEvent.fire(SqlOutboxEvent.of(ImportEvents.of(entity)));
+            return null;
+        });
     }
 
     @Override
     public void importContractRule(ContractRuleEntity entity) {
-
-        contractRuleRepository.importContractRule(entity);
+        handles.withHandleNoException(handle -> {
+            contractRuleRepository.importContractRule(entity);
+            String version = entity.globalId == null ? null
+                    : versionRepository.getArtifactVersionMetaData(entity.globalId).getVersion();
+            outboxEvent.fire(SqlOutboxEvent.of(ImportEvents.of(entity, version)));
+            return null;
+        });
     }
 
     @Override
     public void importArtifact(ArtifactEntity entity) {
-        artifactRepository.importArtifact(entity);
+        handles.withHandleNoException(handle -> {
+            artifactRepository.importArtifact(entity);
+            outboxEvent.fire(SqlOutboxEvent.of(ImportEvents.of(entity)));
+            return null;
+        });
     }
 
     @Override
@@ -1867,6 +1998,7 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
             lockArtifactForVersionWrite(handle, entity.groupId, entity.artifactId);
             versionRepository.importArtifactVersion(entity);
             refreshStructuredContentRaw(handle, entity.groupId, entity.artifactId);
+            outboxEvent.fire(SqlOutboxEvent.of(ImportEvents.of(entity)));
             return null;
         });
     }
@@ -1879,14 +2011,20 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
 
     @Override
     public void importGlobalRule(GlobalRuleEntity entity) {
-
-        ruleRepository.importGlobalRule(entity);
+        handles.withHandleNoException(handle -> {
+            ruleRepository.importGlobalRule(entity);
+            outboxEvent.fire(SqlOutboxEvent.of(ImportEvents.of(entity)));
+            return null;
+        });
     }
 
     @Override
     public void importGroup(GroupEntity entity) {
-
-        groupRepository.importGroup(entity);
+        handles.withHandleNoException(handle -> {
+            groupRepository.importGroup(entity);
+            outboxEvent.fire(SqlOutboxEvent.of(ImportEvents.of(entity)));
+            return null;
+        });
     }
 
     @Override

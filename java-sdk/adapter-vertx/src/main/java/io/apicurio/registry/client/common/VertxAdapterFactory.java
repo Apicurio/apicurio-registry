@@ -12,6 +12,7 @@ import io.vertx.core.net.PfxOptions;
 import io.vertx.core.net.ProxyOptions;
 import io.vertx.ext.web.client.WebClient;
 import io.vertx.ext.web.client.WebClientOptions;
+import io.vertx.ext.web.client.WebClientSession;
 
 import java.lang.annotation.Annotation;
 import java.util.logging.Level;
@@ -56,11 +57,21 @@ public final class VertxAdapterFactory {
                 webClient = createVertxOAuth2(options.getTokenEndpoint(), options.getClientId(),
                         options.getClientSecret(), options.getScope(), vertxToUse, webClientOptions);
                 break;
+            case BEARER:
+                webClient = VertXAuthFactory.buildBearerAuthWebClient(vertxToUse, webClientOptions,
+                        options.getBearerToken());
+                break;
             case CUSTOM_WEBCLIENT:
                 webClient = createVertxCustomWebClient(options);
                 break;
             default:
                 throw new IllegalArgumentException("Unsupported authentication type: " + options.getAuthType());
+        }
+
+        // Skip a client that already is a WebClientSession (basic auth, or such a custom client):
+        // Vert.x throws if a second session interceptor is added.
+        if (options.isCookiesEnabled() && !(webClient instanceof WebClientSession)) {
+            webClient = WebClientSession.create(webClient);
         }
 
         // Added last, so that headers contributed by the auth clients above are logged too. With
@@ -165,6 +176,18 @@ public final class VertxAdapterFactory {
 
         webClientOptions.setVerifyHost(options.isVerifyHost());
 
+        configureTrustOptions(options, webClientOptions);
+
+        configureKeyCertOptions(options, webClientOptions);
+
+        if (hasProxyConfig) {
+            webClientOptions.setProxyOptions(buildProxyOptions(options));
+        }
+
+        return webClientOptions;
+    }
+
+    private static void configureTrustOptions(RegistryClientOptions options, WebClientOptions webClientOptions) {
         switch (options.getTrustStoreType()) {
             case JKS:
                 JksOptions jksOptions = new JksOptions()
@@ -193,7 +216,9 @@ public final class VertxAdapterFactory {
             case NONE:
                 break;
         }
+    }
 
+    private static void configureKeyCertOptions(RegistryClientOptions options, WebClientOptions webClientOptions) {
         switch (options.getKeyStoreType()) {
             case JKS:
                 JksOptions jksKeyStoreOptions = new JksOptions()
@@ -223,22 +248,20 @@ public final class VertxAdapterFactory {
             case NONE:
                 break;
         }
+    }
 
-        if (hasProxyConfig) {
-            ProxyOptions proxyOptions = new ProxyOptions()
-                    .setHost(options.getProxyHost())
-                    .setPort(options.getProxyPort());
+    private static ProxyOptions buildProxyOptions(RegistryClientOptions options) {
+        ProxyOptions proxyOptions = new ProxyOptions()
+                .setHost(options.getProxyHost())
+                .setPort(options.getProxyPort());
 
-            if (options.getProxyUsername() != null && !options.getProxyUsername().isEmpty()) {
-                proxyOptions.setUsername(options.getProxyUsername());
-                if (options.getProxyPassword() != null) {
-                    proxyOptions.setPassword(options.getProxyPassword());
-                }
+        if (options.getProxyUsername() != null && !options.getProxyUsername().isEmpty()) {
+            proxyOptions.setUsername(options.getProxyUsername());
+            if (options.getProxyPassword() != null) {
+                proxyOptions.setPassword(options.getProxyPassword());
             }
-
-            webClientOptions.setProxyOptions(proxyOptions);
         }
 
-        return webClientOptions;
+        return proxyOptions;
     }
 }

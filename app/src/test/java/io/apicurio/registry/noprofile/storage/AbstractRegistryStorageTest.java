@@ -28,13 +28,16 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBase {
 
@@ -144,6 +147,53 @@ public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBa
         List<String> versions = storage().getArtifactVersions(GROUP_ID, artifactId);
         Assertions.assertNotNull(versions);
         Assertions.assertEquals("1", versions.iterator().next());
+    }
+
+    /**
+     * The version and artifact read together for authorization match what each read returns on its
+     * own, and the batch read returns the artifacts that exist.
+     */
+    @Test
+    public void testVersionWithArtifactMetaDataAndBatchArtifactMetaData() throws Exception {
+        String artifactId = "testVersionWithArtifactMetaData-1";
+        ContentWrapperDto content = ContentWrapperDto.builder().contentType(ContentTypes.APPLICATION_JSON)
+                .content(ContentHandle.create(OPENAPI_CONTENT)).build();
+        ArtifactVersionMetaDataDto created = storage().createArtifact(GROUP_ID, artifactId, ArtifactType.OPENAPI,
+                EditableArtifactMetaDataDto.builder().name("The artifact").description("Artifact description")
+                        .labels(Map.of("team", "a")).build(),
+                null, content, EditableVersionMetaDataDto.builder().name("The version").build(),
+                Collections.emptyList(), false, false, null).getValue();
+        storage().createArtifact(GROUP_ID, artifactId + "-other", ArtifactType.OPENAPI, null, null, content, null,
+                Collections.emptyList(), false, false, null);
+
+        VersionWithArtifactMetaDataDto read = storage().getArtifactVersionWithArtifactMetaData(created.getGlobalId());
+        ArtifactVersionMetaDataDto version = storage().getArtifactVersionMetaData(created.getGlobalId());
+        ArtifactMetaDataDto artifact = storage().getArtifactMetaData(GROUP_ID, artifactId);
+        Assertions.assertEquals(version, read.version());
+        Assertions.assertEquals(artifact, read.artifact());
+        Assertions.assertEquals("The version", read.version().getName());
+        Assertions.assertEquals("The artifact", read.artifact().getName());
+        Assertions.assertEquals(Map.of("team", "a"), read.artifact().getLabels());
+        Assertions.assertThrows(VersionNotFoundException.class,
+                () -> storage().getArtifactVersionWithArtifactMetaData(Long.MAX_VALUE));
+
+        List<ArtifactMetaDataDto> batch = storage().getArtifactsMetaData(List.of(new GA(GROUP_ID, artifactId),
+                new GA(GROUP_ID, artifactId + "-other"), new GA(GROUP_ID, artifactId + "-missing"),
+                new GA(GROUP_ID, artifactId)));
+        Assertions.assertEquals(Set.of(artifactId, artifactId + "-other"),
+                batch.stream().map(ArtifactMetaDataDto::getArtifactId).collect(Collectors.toSet()));
+        Assertions.assertEquals(2, batch.size());
+        Assertions.assertTrue(batch.contains(artifact));
+        Assertions.assertEquals(List.of(), storage().getArtifactsMetaData(List.of()));
+
+        // More artifacts than one query binds: read in several queries
+        List<GA> many = new ArrayList<>();
+        for (int i = 0; i < 450; i++) {
+            many.add(new GA(GROUP_ID, artifactId + "-missing-" + i));
+        }
+        many.add(new GA(GROUP_ID, artifactId + "-other"));
+        Assertions.assertEquals(List.of(artifactId + "-other"),
+                storage().getArtifactsMetaData(many).stream().map(ArtifactMetaDataDto::getArtifactId).toList());
     }
 
     @Test
@@ -1072,11 +1122,12 @@ public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBa
 
         long start = System.currentTimeMillis();
 
-        Set<SearchFilter> filters = Collections.emptySet();
+        // Filtered to this test's groups, because other tests share the store and add their own.
+        Set<SearchFilter> filters = Collections.singleton(SearchFilter.ofGroupId(groupIdPrefix + "*"));
         GroupSearchResultsDto results = storage().searchGroups(filters, OrderBy.groupId, OrderDirection.asc,
                 0, 10);
         Assertions.assertNotNull(results);
-        Assertions.assertEquals(51, results.getCount());
+        Assertions.assertEquals(50, results.getCount());
         Assertions.assertNotNull(results.getGroups());
         Assertions.assertEquals(10, results.getGroups().size());
 
@@ -1102,6 +1153,48 @@ public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBa
 
         long end = System.currentTimeMillis();
         System.out.println("Search time: " + (end - start) + "ms");
+    }
+
+    /**
+     * Thirty artifacts that tie on the sort key (one name, one version number), read in pages of
+     * seven: every page query must order the ties the same way, so each item appears exactly once,
+     * in artifact ID order for artifacts and creation order for versions.
+     */
+    @Test
+    public void testSearchPagesThroughTiesWithoutRepeatsOrGaps() throws Exception {
+        String group = "testSearchTies-" + UUID.randomUUID();
+        List<String> artifactIds = new ArrayList<>();
+        for (int idx = 0; idx < 30; idx++) {
+            String artifactId = "tie-" + (idx < 10 ? "0" : "") + idx;
+            artifactIds.add(artifactId);
+            storage().createArtifact(group, artifactId, ArtifactType.OPENAPI,
+                    new EditableArtifactMetaDataDto("tie", null, null, null), null,
+                    ContentWrapperDto.builder().contentType(ContentTypes.APPLICATION_JSON)
+                            .content(ContentHandle.create(OPENAPI_CONTENT)).build(),
+                    null, Collections.emptyList(), false, false, null);
+        }
+        Set<SearchFilter> filters = Set.of(SearchFilter.ofGroupId(group));
+
+        for (OrderDirection direction : OrderDirection.values()) {
+            List<String> paged = new ArrayList<>();
+            for (int offset = 0; offset < 30; offset += 7) {
+                storage().searchArtifacts(filters, OrderBy.name, direction, offset, 7, false).getArtifacts()
+                        .forEach(artifact -> paged.add(artifact.getArtifactId()));
+            }
+            List<String> expected = new ArrayList<>(artifactIds);
+            if (direction == OrderDirection.desc) {
+                Collections.reverse(expected);
+            }
+            Assertions.assertEquals(expected, paged, "artifacts, " + direction);
+
+            List<String> pagedVersions = new ArrayList<>();
+            for (int offset = 0; offset < 30; offset += 7) {
+                storage().searchVersions(filters, OrderBy.version, direction, offset, 7, false).getVersions()
+                        .forEach(version -> pagedVersions.add(version.getArtifactId()));
+            }
+            // Every version is "1", so creation order decides
+            Assertions.assertEquals(expected, pagedVersions, "versions, " + direction);
+        }
     }
 
     @Test
@@ -1163,6 +1256,52 @@ public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBa
 
         long end = System.currentTimeMillis();
         System.out.println("Search time: " + (end - start) + "ms");
+    }
+
+    @Test
+    public void testCaseInsensitiveNameSearch() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        String artifactId = "CaseSensitiveArtifactId-" + suffix;
+        String artifactName = "MixedCaseArtifactName-" + suffix;
+        String versionName = "MixedCaseVersionName-" + suffix;
+        ContentHandle content = ContentHandle.create(OPENAPI_CONTENT);
+        EditableArtifactMetaDataDto artifactMetaData = EditableArtifactMetaDataDto.builder()
+                .name(artifactName).build();
+        EditableVersionMetaDataDto versionMetaData = EditableVersionMetaDataDto.builder()
+                .name(versionName).build();
+
+        boolean created = false;
+        try {
+            storage().createArtifact(GROUP_ID, artifactId, ArtifactType.OPENAPI, artifactMetaData,
+                    null, ContentWrapperDto.builder().contentType(ContentTypes.APPLICATION_JSON)
+                            .content(content).build(),
+                    versionMetaData, Collections.emptyList(), false, false, null).getValue();
+            created = true;
+
+            ArtifactSearchResultsDto artifactResults = storage().searchArtifacts(
+                    Set.of(SearchFilter.ofNameCaseInsensitive("*" + artifactName.toLowerCase(Locale.ROOT)
+                            + "*")), OrderBy.name, OrderDirection.asc, 0, 10, false);
+            Assertions.assertEquals(1, artifactResults.getCount());
+            Assertions.assertEquals(artifactId, artifactResults.getArtifacts().get(0).getArtifactId());
+            Assertions.assertEquals(artifactName, artifactResults.getArtifacts().get(0).getName());
+
+            artifactResults = storage().searchArtifacts(
+                    Set.of(SearchFilter.ofNameCaseInsensitive("*" + artifactId.toLowerCase(Locale.ROOT)
+                            + "*")), OrderBy.name, OrderDirection.asc, 0, 10, false);
+            Assertions.assertEquals(1, artifactResults.getCount());
+            Assertions.assertEquals(artifactId, artifactResults.getArtifacts().get(0).getArtifactId());
+
+            VersionSearchResultsDto versionResults = storage().searchVersions(
+                    Set.of(SearchFilter.ofNameCaseInsensitive("*" + versionName.toLowerCase(Locale.ROOT)
+                            + "*")), OrderBy.name, OrderDirection.asc, 0, 10, false);
+            Assertions.assertEquals(1, versionResults.getCount());
+            Assertions.assertEquals(artifactId, versionResults.getVersions().get(0).getArtifactId());
+            Assertions.assertEquals(versionName, versionResults.getVersions().get(0).getName());
+        } finally {
+            if (created) {
+                storage().deleteArtifact(GROUP_ID, artifactId);
+            }
+        }
     }
 
     @Test
@@ -1661,4 +1800,62 @@ public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBa
         }
     }
 
+    @Test
+    public void testPromoteDraftVersionDefaultAndNonDefaultGroup() throws Exception {
+        doTestPromoteDraftVersion(null);
+        doTestPromoteDraftVersion(GROUP_ID);
+    }
+
+    private void doTestPromoteDraftVersion(String groupId) throws Exception {
+        var content = ContentHandle.create(OPENAPI_CONTENT);
+        var contentWrapper = ContentWrapperDto.builder()
+                .contentType(ContentTypes.APPLICATION_JSON)
+                .content(content)
+                .build();
+
+        String artifactId = "test-promote-draft-" + (groupId == null ? "default" : "custom") + "-" + System.currentTimeMillis();
+        GA ga = new GA(groupId, artifactId);
+        try {
+            var dto = storage().createArtifact(
+                    groupId,
+                    artifactId,
+                    ArtifactType.OPENAPI,
+                    null,
+                    "1.0.0",
+                    contentWrapper,
+                    null,
+                    Collections.emptyList(),
+                    true, // versionIsDraft
+                    false,
+                    null
+            ).getValue();
+
+            Assertions.assertNotNull(dto);
+            Assertions.assertEquals(VersionState.DRAFT, dto.getState());
+
+            // Assert the version is on 'drafts' branch
+            var drafts = storage().getBranchVersions(ga, BranchId.DRAFTS, 0, 10);
+            Assertions.assertEquals(1, drafts.getCount());
+            Assertions.assertEquals(dto.getVersion(), drafts.getVersions().get(0).getVersion());
+
+            // Transition it to ENABLED
+            storage().updateArtifactVersionState(groupId, artifactId, dto.getVersion(), VersionState.ENABLED, false);
+
+            // Assert it is no longer on 'drafts' and is on 'latest'
+            var draftsAfter = storage().getBranchVersions(ga, BranchId.DRAFTS, 0, 10);
+            Assertions.assertEquals(0, draftsAfter.getCount());
+            Assertions.assertTrue(draftsAfter.getVersions().isEmpty());
+
+            var latest = storage().getBranchVersions(ga, BranchId.LATEST, 0, 10);
+            Assertions.assertEquals(1, latest.getCount());
+            Assertions.assertEquals(dto.getVersion(), latest.getVersions().get(0).getVersion());
+        } finally {
+            try {
+                storage().deleteArtifact(groupId, artifactId);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
 }
+

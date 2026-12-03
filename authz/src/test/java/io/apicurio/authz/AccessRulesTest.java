@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
+import io.apicurio.scope.ResourceScope;
 import io.kroxylicious.authorizer.provider.acl.AclAuthorizerConfig;
 import io.kroxylicious.authorizer.provider.acl.AclAuthorizerService;
 import io.kroxylicious.authorizer.service.Action;
@@ -20,8 +21,10 @@ import io.kroxylicious.proxy.authentication.User;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -33,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class AccessRulesTest {
 
-    private static final String RULES = """
+    static final String RULES = """
             from io.apicurio.authz import Artifact, Group, Role, ClientId;
             deny User with name = "bob" to * Artifact with name = "team-a/secret";
             deny Role with name = "contractors" to READ Artifact with name like "team-a/internal-*";
@@ -54,7 +57,7 @@ class AccessRulesTest {
             otherwise deny;
             """;
 
-    private static final List<Subject> SUBJECTS = List.of(
+    static final List<Subject> SUBJECTS = List.of(
             subject(new User("bob"), new Role("team-a-dev")),
             subject(new User("carol"), new Role("contractors")),
             subject(new User("alice")),
@@ -62,6 +65,8 @@ class AccessRulesTest {
             subject(new User("al")),
             subject(new User("temp-joe")),
             subject(new User("dan"), new Role("auditors"), new Role("guests")),
+            // Every artifact allowed (auditors), except a denied prefix (contractors)
+            subject(new User("frank"), new Role("auditors"), new Role("contractors")),
             subject(new User("eve"), new ClientId("team-a-dev")),
             subject(new ClientId("svc")),
             subject(new Role("svc")),
@@ -69,10 +74,10 @@ class AccessRulesTest {
             subject(new Role("star")),
             Subject.anonymous());
 
-    private static final List<ResourceType<?>> OPERATIONS = List.of(
+    static final List<ResourceType<?>> OPERATIONS = List.of(
             Artifact.READ, Artifact.WRITE, Artifact.ADMIN, Group.READ, Group.WRITE, Group.ADMIN);
 
-    private static final List<String> NAMES = List.of(
+    static final List<String> NAMES = List.of(
             "team-a/schema", "team-a/secret", "team-a/internal-x", "team-a/internal-", "team-a", "team-a/",
             "team-ab/x", "TEAM-A/schema", "team-b/abc", "team-b/ABC", "team-c/x", "team-d/x", "team-b/abc/d",
             "x/1", "x/2", "x/\"quoted\"", "team-a%2Fsub/y", "team-a/sub/y", "public", "public-group", "pub",
@@ -82,7 +87,7 @@ class AccessRulesTest {
     @TempDir
     Path dir;
 
-    private static Subject subject(Principal... principals) {
+    static Subject subject(Principal... principals) {
         return new Subject(Set.of(principals));
     }
 
@@ -98,7 +103,7 @@ class AccessRulesTest {
     }
 
     /** Overlapping resource prefixes, and principal prefixes for principals of several classes. */
-    private static final String PREFIX_RULES = """
+    static final String PREFIX_RULES = """
             from io.apicurio.authz import Artifact, Group, Role;
             deny User with name = "bob" to READ Artifact with name like "team-b/*";
             deny User with name = "bob" to READ Artifact with name like "team-b/internal-*";
@@ -111,14 +116,14 @@ class AccessRulesTest {
             otherwise deny;
             """;
 
-    private static final List<Subject> PREFIX_SUBJECTS = List.of(
+    static final List<Subject> PREFIX_SUBJECTS = List.of(
             subject(new User("bob")),
             subject(new User("reader-bob")),
             subject(new Role("reader-bob")),
             subject(new Role("rea")),
             subject(new User("reader-bob"), new Role("other")));
 
-    private static final List<String> PREFIX_NAMES = List.of(
+    static final List<String> PREFIX_NAMES = List.of(
             "team-a/public", "team-a/internal-x", "team-a/a", "team-a/zzz", "team-b/public", "team-b/internal-x",
             "team-b/zzz", "team-c/x", "u/1", "u", "g");
 
@@ -152,7 +157,7 @@ class AccessRulesTest {
         int checked = 0;
         for (Subject subject : subjects) {
             for (ResourceType<?> op : OPERATIONS) {
-                SearchFilterData scope = rules.scope(subject, op);
+                ResourceScope scope = rules.resolveScope(subject, op).toCompletableFuture().join();
                 for (String name : names) {
                     boolean pointAccess = rules.authorize(subject, List.of(new Action(op, name)))
                             .toCompletableFuture().join().decision(op, name) == Decision.ALLOW;
@@ -178,6 +183,10 @@ class AccessRulesTest {
         AclAuthorizerService service = new AclAuthorizerService();
         service.initialize(new AclAuthorizerConfig(file.toString()));
         return service.build();
+    }
+
+    private static ResourceScope scope(AccessRulesAuthorizer rules, Subject subject, ResourceType<?> op) {
+        return rules.resolveScope(subject, op).toCompletableFuture().join();
     }
 
     private static boolean allowed(Authorizer authorizer, Subject subject, ResourceType<?> op, String name) {
@@ -228,14 +237,41 @@ class AccessRulesTest {
                 "from io.apicurio.authz import Artifact, Group;\n"
                         + "allow Group with name = \"u\" to READ Artifact with name = \"x\";\n" + end,
                 "from io.apicurio.authz import Artifact, Role;\n"
-                        + "allow User with name = \"u\" to READ Role with name = \"x\";\n" + end,
-                // The grammar lexes a block comment as a regex literal, so it is a syntax error
-                "/* comment */\n" + header + end)) {
+                        + "allow User with name = \"u\" to READ Role with name = \"x\";\n" + end)) {
             assertThrows(IllegalArgumentException.class, () -> AccessRules.parse(invalid), invalid);
             RuntimeException theirs = assertThrows(RuntimeException.class, () -> kroxyliciousAuthorizer(invalid),
                     invalid);
             assertFalse(theirs instanceof NullPointerException, invalid);
         }
+    }
+
+    /**
+     * Rules after {@code otherwise deny;} would never apply, so the file is rejected rather than read
+     * as if they were not there: a deny rule appended at the end would otherwise be silently ignored.
+     * Kroxylicious's {@code AclAuthorizerService} (0.26.0) ignores them; Registry is stricter, and this
+     * pins the difference so an upstream change is noticed.
+     */
+    @Test
+    void contentAfterOtherwiseDenyIsRejected() throws Exception {
+        String header = "from io.apicurio.authz import Artifact, Role;\n";
+        String rule = "allow Role with name = \"r\" to READ Artifact with name like \"team-a/*\";\n";
+        for (String trailing : List.of(
+                "deny Role with name = \"r\" to * Artifact with name = \"team-a/secret\";\n",
+                rule,
+                "this is not a rule;\n")) {
+            String file = header + rule + "otherwise deny;\n" + trailing;
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> AccessRules.parse(file),
+                    file);
+            assertTrue(e.getMessage().contains("4:0: unexpected"), e.getMessage());
+            assertTrue(e.getMessage().contains("after 'otherwise deny;'"), e.getMessage());
+
+            Authorizer theirs = kroxyliciousAuthorizer(file);
+            Subject r = subject(new Role("r"));
+            // Upstream silently drops the trailing rule: the appended deny does not apply
+            assertTrue(allowed(theirs, r, Artifact.READ, "team-a/secret"), file);
+        }
+        // Comments and blank lines after it are fine
+        AccessRules.parse(header + rule + "otherwise deny;\n\n// the end\n");
     }
 
     /** The valid neighbours of the invalid files above are accepted by both. */
@@ -255,9 +291,11 @@ class AccessRulesTest {
                 "from io.apicurio.authz import Artifact as A, Role as R;\n"
                         + "allow R with name = \"r\" to READ A with name = \"x\";\n" + end,
                 "// a comment\n" + header
-                        + "allow User with name * to READ Artifact with name *;\n" + end)) {
-            AccessRules.parse(valid);
-            kroxyliciousAuthorizer(valid);
+                        + "allow User with name * to READ Artifact with name *;\n" + end,
+                // Since Kroxylicious 0.26.0 the grammar lexes a block comment as a comment
+                "/* comment */\n" + header + end)) {
+            assertDoesNotThrow(() -> AccessRules.parse(valid), valid);
+            assertDoesNotThrow(() -> kroxyliciousAuthorizer(valid), valid);
         }
     }
 
@@ -265,39 +303,39 @@ class AccessRulesTest {
     void scopeReportsPatternsAndShortCuts() throws Exception {
         AccessRulesAuthorizer rules = load();
 
-        SearchFilterData bob = rules.scope(subject(new User("bob"), new Role("team-a-dev")), Artifact.READ);
-        assertEquals(Set.of("team-a/"), bob.allowedPrefix());
-        assertEquals(Set.of("team-a/secret"), bob.deniedExact());
+        ResourceScope.Scoped bob = assertInstanceOf(ResourceScope.Scoped.class,
+                scope(rules, subject(new User("bob"), new Role("team-a-dev")), Artifact.READ));
+        assertEquals(Set.of("team-a/"), bob.allowPrefix());
+        assertEquals(Set.of("team-a/secret"), bob.denyExact());
         // ADMIN implies READ, so the ADMIN pattern is part of the read scope
-        assertEquals(Set.of("team-(b|c)/[a-z]+", "dot.only"), bob.allowedPatterns());
+        assertEquals(Set.of("team-(b|c)/[a-z]+", "dot\\.only"), bob.allowPatterns());
         assertTrue(bob.hasPatterns());
 
         // The deny of WRITE on every group also denies READ, which WRITE implies
-        SearchFilterData auditors = rules.scope(subject(new Role("auditors")), Group.READ);
-        assertTrue(auditors.allowsNothing());
-        assertFalse(auditors.hasPatterns());
-        SearchFilterData anyUser = rules.scope(subject(new User("zed")), Group.READ);
-        assertEquals(Set.of("public"), anyUser.allowedPrefix());
-        assertFalse(anyUser.allowsEverything());
-        assertTrue(rules.scope(subject(new Role("auditors")), Artifact.READ).allowsEverything());
+        assertInstanceOf(ResourceScope.Forbidden.class, scope(rules, subject(new Role("auditors")), Group.READ));
+        ResourceScope.Scoped anyUser = assertInstanceOf(ResourceScope.Scoped.class,
+                scope(rules, subject(new User("zed")), Group.READ));
+        assertEquals(Set.of("public"), anyUser.allowPrefix());
+        assertInstanceOf(ResourceScope.Unrestricted.class, scope(rules, subject(new Role("auditors")), Artifact.READ));
 
-        assertTrue(rules.scope(Subject.anonymous(), Artifact.READ).allowsNothing());
+        assertInstanceOf(ResourceScope.Forbidden.class, scope(rules, Subject.anonymous(), Artifact.READ));
     }
 
     /**
-     * The rules parser removes every backslash in a regex literal, so {@code /dot\.only/} is the
-     * regex {@code dot.only}. Pinned so a change upstream is noticed: search must keep reading
-     * patterns exactly as point access does.
+     * The rules parser unescapes only {@code \/} and {@code \\} in a regex literal and keeps every
+     * other backslash, so {@code /dot\.only/} is the regex {@code dot\.only}. Pinned so a change
+     * upstream is noticed: search must keep reading patterns exactly as point access does.
      */
     @Test
     void regexEscapesAreReadAsTheRulesParserReadsThem() throws Exception {
         AccessRulesAuthorizer rules = load();
         Subject bob = subject(new User("bob"));
-        SearchFilterData scope = rules.scope(bob, Artifact.READ);
-        for (String name : List.of("dot.only", "dotxonly")) {
-            assertTrue(scope.matches(name), name);
-            assertEquals(Decision.ALLOW, rules.authorize(bob, List.of(new Action(Artifact.READ, name)))
-                    .toCompletableFuture().join().decision(Artifact.READ, name), name);
-        }
+        ResourceScope scope = scope(rules, bob, Artifact.READ);
+        assertTrue(scope.matches("dot.only"));
+        assertEquals(Decision.ALLOW, rules.authorize(bob, List.of(new Action(Artifact.READ, "dot.only")))
+                .toCompletableFuture().join().decision(Artifact.READ, "dot.only"));
+        assertFalse(scope.matches("dotxonly"));
+        assertEquals(Decision.DENY, rules.authorize(bob, List.of(new Action(Artifact.READ, "dotxonly")))
+                .toCompletableFuture().join().decision(Artifact.READ, "dotxonly"));
     }
 }

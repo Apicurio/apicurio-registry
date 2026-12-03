@@ -68,6 +68,15 @@ If you use different computers to contribute, please make sure the name is the s
 
 We may use this information to acknowledge your contributions!
 
+### Choosing what to work on
+
+We encourage you to work on the parts of Apicurio Registry you find interesting. Before you report an issue, or start working on one, make sure it fits the project's priorities and direction:
+
+- **Bug fixes and minor issues** that the maintainers already know about don't need any discussion first. Claim the issue and go ahead.
+- **Larger features and significant changes in behaviour** should be discussed with the maintainers before you write any code. Describe what you want to do in the issue and wait for a maintainer to agree. This makes sure that your effort isn't spent on something the project considers low priority, or on a feature that doesn't fit the project's requirements or direction and so can't be merged.
+
+If you're not sure which of these applies, ask in the issue.
+
 ### Claiming an issue
 
 Before you start working on an issue, let us know so we don't end up with duplicate effort:
@@ -149,6 +158,25 @@ Integration tests are opt-in and are documented in the
 
 CI runs the full storage matrix as the pre-merge gate, so running every variant
 locally is not required.
+
+### Compatibility and upgrade impact
+
+Users upgrade a running Registry, with their data, configuration, clients and extensions. Before
+opening a PR, consider what your change means for them. Read the
+[developer compatibility guide](docs/dev/compatibility.md) when your change touches any of:
+
+- the REST API or the serdes, including responses that clients already receive
+- operator CRD fields
+- configuration properties or their defaults
+- database upgrades
+- Java interfaces that are implemented outside Registry, such as artifact type providers
+- experimental features, and the coupling between the operator and Registry
+
+If users who upgrade will notice the change, add an entry to the upgrade page of the version it
+ships in, for example
+[Upgrading to 3.4.0](docs/modules/ROOT/pages/getting-started/assembly-upgrading-to-3-4.adoc), in the
+same PR. Say what changed, who is affected, and what to do. A change that only adds something
+opt-in doesn't need an entry.
 
 ### Customizing Registry supported ArtifactTypes
 

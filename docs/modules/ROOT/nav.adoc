@@ -23,6 +23,7 @@
 ** xref:getting-started/guide-exporting-gitops-format.adoc[]
 * Configuration
 ** xref:getting-started/assembly-configuring-registry-security.adoc[]
+** xref:getting-started/assembly-post-quantum-readiness.adoc[]
 ** xref:getting-started/assembly-configuring-resource-authorization.adoc[]
 ** xref:getting-started/assembly-configuring-the-registry.adoc[]
 ifndef::service-registry-downstream[]

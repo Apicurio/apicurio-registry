@@ -125,6 +125,11 @@ jobs:
       - name: Check base image JDKs are fixed for CVE-2026-114938
         run: python3 .github/scripts/check_base_image_jdk.py --engine docker
 
+      # Same images (plus the UI's nginx): their runtime provides all of Registry's TLS key
+      # exchange, so a base image change must not drop post-quantum hybrid ML-KEM (#11597).
+      - name: Check base images offer post-quantum TLS key exchange
+        run: python3 .github/scripts/check_base_image_pqc.py --engine docker
+
       - name: Test operator catalog automation
         run: |
           curl --fail --silent --show-error --location \

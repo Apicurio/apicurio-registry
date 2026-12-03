@@ -44,13 +44,15 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # Use JDK 25 (latest) instead of JDK 23 (release default) to catch
-      # forward-compatibility issues with GraalVM/native-image early in PRs.
+      # Same JDK and native-image distribution as the release build (release.yaml).
       - name: Set up GraalVM
         uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1
         with:
           java-version: '25'
-          distribution: 'graalvm-community'
+          # Mandrel, not GraalVM CE: the native CLI embeds the JDK's TLS stack, and only
+          # JDK 25.0.5+ (JEP 527) offers post-quantum hybrid key exchange (X25519MLKEM768).
+          # GraalVM CE stopped at 25.0.2; Mandrel tracks the OpenJDK 25 updates (#11597).
+          distribution: 'mandrel'
           github-token: ${{ secrets.GITHUB_TOKEN }}
           # Job reports make setup-graalvm export
           # NATIVE_IMAGE_OPTIONS=-H:BuildOutputJSONFile=<RUNNER_TEMP>/native-image-build-output.json,

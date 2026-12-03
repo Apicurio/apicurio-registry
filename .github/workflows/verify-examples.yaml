@@ -10,7 +10,13 @@ name: Examples
 #   docker compose up -d   (images missing locally are pulled, with retries)
 #   ./demo.sh              must exit 0
 #   ./demo.sh              again: an example must be safe to run twice
-#   docker compose down -v
+#   docker compose down -v --remove-orphans
+# An example with a CI_SUITE (ci.env) is not sharded: it runs in its own job ("suite" below), which
+# adds, after both demo.sh runs and with the stack still up, the example's own suite, and uploads
+# that suite's artifacts as example-ci-<name> instead of raw Compose logs (see examples/TEMPLATE.md).
+# On a pull request the suite job runs only when Decide sets run-example-suites (a change to what a
+# suite exercises); a push to main or a release branch always runs it. A skipped suite job does not
+# fail the workflow; a failed one does.
 # Compose files select the images under test through REGISTRY_IMAGE, REGISTRY_UI_IMAGE and
 # MCP_SERVER_IMAGE (UI_IMAGE is also set for older examples), defaulting to latest-snapshot for
 # local runs. Every Apicurio Registry image an example runs must be one built for this commit: the
@@ -30,6 +36,10 @@ on:
         type: string
         required: true
         description: 'Docker image tag to test (commit SHA)'
+      example-suites:
+        type: boolean
+        required: true
+        description: 'Whether the suite job runs (Decide run-example-suites: always on a push, on a pull request only for changes a suite exercises)'
 
 permissions:
   contents: read
@@ -41,6 +51,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       shards: ${{ steps.discover.outputs.shards }}
+      suite-examples: ${{ steps.discover.outputs.suite-examples }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -49,9 +60,14 @@ jobs:
         id: discover
         run: |
           examples=$(.github/scripts/discover-examples.sh)
+          # One rule owns the split: shard-examples.sh leaves the examples with a CI_SUITE out of
+          # the shards (each of them gets its own job) and --suites lists exactly those.
           shards=$(echo "$examples" | .github/scripts/shard-examples.sh 3 3)
+          suite_examples=$(echo "$examples" | .github/scripts/shard-examples.sh --suites)
           echo "$shards" | jq -r '.[] | "\(.name) (timeout=\(.timeout)m, build=\(.build), mutable=\(.mutableImage), tc=\"\(.toolchains)\"): \([.examples[] | .name + (if .variant != "" then "(" + .variant + ")" else "" end)] | join(", "))"'
+          echo "$suite_examples" | jq -r 'select(length > 0) | "Examples with a CI suite, each in its own job: \(map(.name) | join(", "))"'
           echo "shards=$shards" >> "$GITHUB_OUTPUT"
+          echo "suite-examples=$suite_examples" >> "$GITHUB_OUTPUT"
 
   run:
     name: Examples (${{ matrix.shard.name }})
@@ -143,6 +159,261 @@ jobs:
           name: example-logs-${{ matrix.shard.name }}
           path: ${{ runner.temp }}/example-logs/
           if-no-files-found: ignore
+
+  suite:
+    name: Examples (suite-${{ matrix.example.name }})
+    needs: discover
+    # One job per example with a CI_SUITE (see the header): its own runner, so the privileged browser install and the suite's
+    # artifacts stay with that example. On a pull request it runs only when Decide selected the
+    # suites (inputs.example-suites); a skipped suite job does not fail the workflow.
+    if: needs.discover.outputs.suite-examples != '[]' && inputs.example-suites
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.example.jobTimeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        example: ${{ fromJSON(needs.discover.outputs.suite-examples) }}
+    defaults:
+      run:
+        working-directory: examples/${{ matrix.example.name }}
+    env:
+      REGISTRY_IMAGE: apicurio/apicurio-registry:${{ inputs.image-tag }}
+      REGISTRY_UI_IMAGE: apicurio/apicurio-registry-ui:${{ inputs.image-tag }}
+      UI_IMAGE: apicurio/apicurio-registry-ui:${{ inputs.image-tag }}
+      # No CI_VARIANT or COMPOSE_PROFILES: discovery refuses CI_SUITE together with CI_MATRIX
+      MCP_SERVER_IMAGE: apicurio/apicurio-registry-mcp-server:${{ inputs.image-tag }}
+      # The re-augmentable ("-mutable") registry image, for examples that add Java providers to it
+      REGISTRY_MUTABLE_IMAGE: apicurio/apicurio-registry:${{ inputs.image-tag }}-mutable
+      # The per-command bound of build.sh and each demo.sh pass. It must stay well below the job
+      # timeout above, which is the budget of the whole example (setup, both demo runs and the
+      # suite): a command bound equal to it could never fire before the job itself timed out. An
+      # example raises it with CI_COMMAND_TIMEOUT_MINUTES in ci.env when one command needs more.
+      COMMAND_TIMEOUT_MINUTES: ${{ matrix.example.commandTimeout }}
+      # The suite step and its collect-only fallback share the script path. The artifact directory
+      # cannot live here (the runner context is not available at job level), so each step repeats it
+      CI_SUITE_SCRIPT: ${{ matrix.example.suite }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        with:
+          artifact-name: apicurio-registry-${{ inputs.image-tag }}.tar
+          image-file: /tmp/apicurio-registry-${{ inputs.image-tag }}.tar
+          image-name: apicurio/apicurio-registry
+          tag: ${{ inputs.image-tag }}
+
+      - uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        with:
+          artifact-name: apicurio-registry-ui-${{ inputs.image-tag }}.tar
+          image-file: /tmp/apicurio-registry-ui-${{ inputs.image-tag }}.tar
+          image-name: apicurio/apicurio-registry-ui
+          tag: ${{ inputs.image-tag }}
+
+      - uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        with:
+          artifact-name: apicurio-registry-mcp-server-${{ inputs.image-tag }}.tar
+          image-file: /tmp/apicurio-registry-mcp-server-${{ inputs.image-tag }}.tar
+          image-name: apicurio/apicurio-registry-mcp-server
+          tag: ${{ inputs.image-tag }}
+
+      - uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        if: matrix.example.mutableImage
+        with:
+          artifact-name: apicurio-registry-${{ inputs.image-tag }}-mutable.tar
+          image-file: /tmp/apicurio-registry-${{ inputs.image-tag }}-mutable.tar
+          image-name: apicurio/apicurio-registry
+          tag: ${{ inputs.image-tag }}-mutable
+
+      - name: Set up JDK ${{ inputs.java-version }}
+        if: matrix.example.build
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          java-version: ${{ inputs.java-version }}
+          distribution: 'temurin'
+
+      - name: Restore Maven cache
+        if: matrix.example.build
+        uses: ./.github/actions/setup-maven-cache
+
+      # CI_TOOLCHAINS: clients in other languages (versions as in verify-sdk.yaml)
+      - name: Set up Go
+        if: contains(matrix.example.toolchains, 'go')
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+
+      - name: Set up Node
+        if: contains(matrix.example.toolchains, 'node')
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24.22.3'
+
+      - name: Set up Python
+        if: contains(matrix.example.toolchains, 'python')
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.15.2'
+
+      - name: Apply ci.env
+        # Before build.sh, as the shard runner does, so the build sees the example's settings
+        run: |
+          # Every line except comments and the CI_* runner settings becomes job environment: the
+          # KEY=value rule of examples/TEMPLATE.md, which discovery validates for both consumers.
+          # The log records key names only, never values (ci.env can carry settings nobody wants echoed).
+          if [ ! -f ci.env ]; then exit 0; fi
+          n=0
+          while IFS= read -r line || [ -n "$line" ]; do
+            n=$((n + 1))
+            [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+            [[ "$line" == CI_* ]] && continue
+            if ! [[ "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+              echo "::error::ci.env line $n is not KEY=value, a comment or a CI_* setting (see examples/TEMPLATE.md)"
+              exit 1
+            fi
+            # Discovery refuses reserved names first; this job defends its own environment with
+            # the same one list (ci-env-reserved.txt; a suite: entry is this job's own step env)
+            key=${line%%=*}
+            while IFS= read -r entry; do
+              entry=${entry#suite:}
+              # the list carries globs (GITHUB_*): matching $entry as a pattern is the point
+              # shellcheck disable=SC2254
+              case "$key" in
+                $entry)
+                  echo "::error::ci.env line $n sets $key, which the CI environment itself sets; choose another name"
+                  exit 1
+                  ;;
+              esac
+            done < <(grep -vE '^[[:space:]]*(#|$)' "$GITHUB_WORKSPACE/.github/scripts/ci-env-reserved.txt")
+            echo "ci.env: ${line%%=*}"
+            echo "$line" >> "$GITHUB_ENV"
+          done < ci.env
+
+      - name: Build the example's Java parts (build.sh)
+        if: matrix.example.build
+        env:
+          # Maven 3.9+ reads MAVEN_ARGS: the CI mirrors and quieter output
+          MAVEN_ARGS: -s ${{ github.workspace }}/.github/ci-settings.xml --no-transfer-progress
+        run: timeout "${COMMAND_TIMEOUT_MINUTES}m" ./build.sh
+
+      - name: Install the browser's system packages
+        # Before the stack starts: the suite needs the browser only later, but a failure here should
+        # not waste a stack start, and the installation should not overlap a running stack
+        if: matrix.example.playwrightDir != ''
+        timeout-minutes: 15
+        env:
+          PLAYWRIGHT_DIR: ${{ matrix.example.playwrightDir }}
+        run: |
+          # The example's locked packages, then the operating system packages its Chromium needs, from the same pinned Playwright. This is
+          # the only privileged installation, and it is here: the example's own scripts never install system packages. sudo resets PATH,
+          # so the Node.js of the toolchain step is passed through. The runner's registries can rate-limit or fail transiently; retry.
+          npm_ok=false
+          deps_ok=false
+          for attempt in 1 2 3; do
+            # The two installs retry on their own: a failed system-packages side must not throw away a completed npm side
+            if ! $npm_ok && npm ci --prefix "$PLAYWRIGHT_DIR"; then npm_ok=true; fi
+            if ! $deps_ok && sudo env "PATH=$PATH" "$PLAYWRIGHT_DIR/node_modules/.bin/playwright" install-deps chromium; then deps_ok=true; fi
+            if $npm_ok && $deps_ok; then exit 0; fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "::warning::the browser packages did not install (attempt $attempt of 3); retrying in 20s"
+              sleep 20
+            fi
+          done
+          echo "::error::the browser packages did not install"
+          exit 1
+
+      - name: Check that the stack runs this commit's images
+        # Without a Compose file, demo.sh deploys REGISTRY_IMAGE and REGISTRY_UI_IMAGE itself
+        if: matrix.example.compose
+        env:
+          TAG: ${{ inputs.image-tag }}
+          RELEASED: ${{ matrix.example.releasedImages }}
+        run: |
+          # An Apicurio Registry image with any other tag (latest-snapshot, a release) would test
+          # published code instead of this commit's, and pass while the change is broken (the
+          # "-mutable" variant of this commit's image is this commit's too). Released
+          # images the example runs on purpose (CI_RELEASED_IMAGES) are exempt.
+          # Base images of locally built services (build args) count too
+          images=$( (docker compose config --images; docker compose config --format json \
+            | jq -r '.services[].build.args // {} | .[]') | sort -u)
+          echo "$images"
+          # shellcheck disable=SC2086 # RELEASED is intentionally space-separated image:tag entries
+          stale=$(echo "$images" | grep -E '(^|/)apicurio-registry[a-z-]*:' | grep -vE ":$TAG(-mutable)?\$" \
+            | grep -vxF -f <(printf '%s\n' $RELEASED) || true)
+          if [ -n "$stale" ]; then
+            echo "::error::these images are not built from this commit; select them with REGISTRY_IMAGE, REGISTRY_UI_IMAGE, REGISTRY_MUTABLE_IMAGE or MCP_SERVER_IMAGE (see examples/TEMPLATE.md):"
+            echo "$stale"
+            exit 1
+          fi
+
+      - name: Start the stack
+        # A self-managed example starts its own containers in demo.sh
+        if: ${{ !matrix.example.selfManaged }}
+        run: |
+          # Images not built here (Keycloak, Varnish, ...) come from public registries, which can
+          # rate-limit or fail transiently; retry before failing the example.
+          for attempt in 1 2 3; do
+            if docker compose up -d --pull missing; then exit 0; fi
+            echo "::warning::docker compose up failed (attempt $attempt of 3); retrying in 20s"
+            sleep 20
+          done
+          echo "::error::the stack did not start"
+          exit 1
+
+      - name: Run demo.sh
+        run: timeout "${COMMAND_TIMEOUT_MINUTES}m" ./demo.sh
+
+      - name: Run demo.sh again (must be safe to repeat)
+        run: timeout "${COMMAND_TIMEOUT_MINUTES}m" ./demo.sh
+
+      # An example's own checks beyond its demo (CI_SUITE in ci.env, see examples/TEMPLATE.md): its unit, lifecycle, scenario and browser
+      # suites, run against this commit's images with the example's stack still up. One explicit step per job, after both demo runs.
+      # Its exit status is the step's: no continue-on-error.
+      - name: Run the example's CI suite
+        id: suite-run
+        # exec: the suite becomes this step's process, so a runner cancellation reaches its own
+        # exit hook (collection, then teardown) without depending on the shell forwarding signals.
+        # Its budget is the suite's own CI_TIMEOUT_MINUTES; the job budget adds the constant
+        # overhead discovery derives (SUITE_JOB_OVERHEAD_MINUTES) for everything around it.
+        timeout-minutes: ${{ matrix.example.suiteTimeout }}
+        env:
+          # A new directory per job: the suite refuses a used one, so no result of an earlier run can be mixed in
+          CI_ARTIFACT_DIR: ${{ runner.temp }}/example-ci-${{ matrix.example.name }}
+        run: exec ./"$CI_SUITE_SCRIPT"
+
+      # When a step before the suite failed, or the job was cancelled before the suite ran, nothing
+      # was collected: the suite's own script runs here in collect-only mode, publishing only what
+      # its collector accepts (secret-checked container log tails and a summary), so the upload
+      # below still carries diagnostics. When the suite itself ran, its exit hook collected.
+      - name: Collect the suite's artifacts (the suite did not run)
+        if: always() && (failure() || cancelled()) && steps.suite-run.outcome == 'skipped'
+        # A bounded, best-effort collection: the caps bound a hung collector on the failure path;
+        # on cancellation the suite's own signal hook bounds the work instead
+        timeout-minutes: 3
+        env:
+          CI_COLLECT_SECONDS: 60
+          CI_ARTIFACT_DIR: ${{ runner.temp }}/example-ci-${{ matrix.example.name }}
+        run: exec ./"$CI_SUITE_SCRIPT" --collect-only
+
+      # Also on failure and cancellation: that is when the evidence is needed. Only publish/ leaves the runner: the suite's collector copies
+      # into it the files an allowlist names and verification accepts (screenshots, failure screenshots, a numeric summary of the run, phase and
+      # container logs, a summary; never a raw results file, a trace or the report), and never a raw run state, a stale file, a link or a file that fails its check. See
+      # the example's GUIDE.md, "In CI".
+      - name: Upload the example's CI artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: example-ci-${{ matrix.example.name }}
+          path: ${{ runner.temp }}/example-ci-${{ matrix.example.name }}/publish
+          if-no-files-found: warn
+          retention-days: 14
+
+      # No raw Compose logs here, not even on failure: the suite collects the container logs through its artifact allowlist (secret
+      # patterns checked, tails only), and nothing in this job replays them unchecked to the console or uploads them.
+      - name: Stop the stack
+        if: always() && matrix.example.compose
+        run: docker compose down -v --remove-orphans
 
   compile-java:
     name: Compile Java Examples

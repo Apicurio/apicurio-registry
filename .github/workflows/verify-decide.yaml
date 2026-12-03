@@ -23,6 +23,8 @@ on:
         value: ${{ jobs.decide.outputs.run-extras }}
       run-examples:
         value: ${{ jobs.decide.outputs.run-examples }}
+      run-example-suites:
+        value: ${{ jobs.decide.outputs.run-example-suites }}
       run-sdk:
         value: ${{ jobs.decide.outputs.run-sdk }}
       run-cli:
@@ -61,6 +63,7 @@ jobs:
       run-integration: ${{ steps.decide.outputs.run-integration }}
       run-extras: ${{ steps.decide.outputs.run-extras }}
       run-examples: ${{ steps.decide.outputs.run-examples }}
+      run-example-suites: ${{ steps.decide.outputs.run-example-suites }}
       run-sdk: ${{ steps.decide.outputs.run-sdk }}
       run-cli: ${{ steps.decide.outputs.run-cli }}
       run-ard-conformance: ${{ steps.decide.outputs.run-ard-conformance }}
@@ -155,6 +158,37 @@ jobs:
               - '.github/scripts/discover-examples.sh'
               - '.github/scripts/shard-examples.sh'
               - '.github/scripts/run-example-shard.sh'
+            example-suites:
+              # The per-example CI suite jobs (verify-examples.yaml's "suite"): on a pull request
+              # they run only when the change touches what a suite exercises, and any push (main
+              # or a release branch) always runs them (run-example-suites below). This list is the
+              # one place that knows which paths select a suite, and every discovered CI_SUITE
+              # example must carry its examples/<name>/** entry here (the wiring test asserts it).
+              # App paths are the usage counter's call graph: everything that references
+              # recordSchemaFetch or the metric name; the wiring test re-derives those direct
+              # references from the source (a config key or constant rename can still move the
+              # counter without a textual match). UsageTelemetryConfig is on the counter's path
+              # because UsageTelemetryFilter reads both flags together on every request (its
+              # filter() reads config.isEnabled() before the metrics gate), even with the
+              # SQL-side usage off (UsageTelemetryBuffer, which only the SQL path touches, is
+              # not). verify.yaml is in the group on purpose: an edit to the workflow that wires
+              # the suites runs the suite jobs, the same accepted trade-off as the shared metric
+              # hubs OTelMetricsProvider and MetricsConstants, where an unrelated metric edit
+              # runs them too.
+              - 'examples/usage-telemetry-otel/**'
+              - 'distro/metrics/usage/**'
+              - 'app/src/main/java/io/apicurio/registry/rest/UsageTelemetryFilter.java'
+              - 'app/src/main/java/io/apicurio/registry/storage/UsageTelemetryConfig.java'
+              - 'app/src/main/java/io/apicurio/registry/metrics/UsageMetricsConfig.java'
+              - 'app/src/main/java/io/apicurio/registry/metrics/UsageMetricsCustomizer.java'
+              - 'app/src/main/java/io/apicurio/registry/metrics/OTelMetricsProvider.java'
+              - 'app/src/main/java/io/apicurio/registry/metrics/MetricsConstants.java'
+              - '.github/scripts/discover-examples.sh'
+              - '.github/scripts/shard-examples.sh'
+              - '.github/scripts/run-example-shard.sh'
+              - '.github/workflows/verify-examples.yaml'
+              - '.github/workflows/verify-decide.yaml'
+              - '.github/workflows/verify.yaml'
             ci:
               - '.github/workflows/**'
             ci-operator:
@@ -198,7 +232,7 @@ jobs:
             # to draft (the orchestrator strips them, but that races with this).
             if [ "$IS_DRAFT" = "true" ]; then
               echo "lifecycle-ready=skip" >> "$GITHUB_OUTPUT"
-              for out in run-build run-unit-tests run-scalpel-report run-integration run-extras run-examples run-sdk run-cli run-ard-conformance run-agent-quickstart run-operator run-console-plugin run-go-sdk-freshness run-docs; do
+              for out in run-build run-unit-tests run-scalpel-report run-integration run-extras run-examples run-example-suites run-sdk run-cli run-ard-conformance run-agent-quickstart run-operator run-console-plugin run-go-sdk-freshness run-docs; do
                 echo "$out=false" >> "$GITHUB_OUTPUT"
               done
               echo "scalpel-enabled=false" >> "$GITHUB_OUTPUT"
@@ -237,6 +271,7 @@ jobs:
           OPERATOR='${{ steps.filter.outputs.operator }}'
           CONSOLE_PLUGIN='${{ steps.filter.outputs.console-plugin }}'
           EXAMPLES='${{ steps.filter.outputs.examples }}'
+          EXAMPLE_SUITES='${{ steps.filter.outputs.example-suites }}'
           GO_SDK_GEN='${{ steps.filter.outputs.go-sdk-gen }}'
           CI='${{ steps.filter.outputs.ci }}'
           CI_OPERATOR='${{ steps.filter.outputs.ci-operator }}'
@@ -273,6 +308,10 @@ jobs:
           # Every runnable example against this commit's images (verify-examples.yaml): a
           # server or UI change can break an example as surely as editing the example can.
           decide run-examples    "$run_tests" "$IS_PUSH" "$JAVA" "$UI" "$EXAMPLES" "$CI"
+          # The per-example CI suite jobs (verify-examples.yaml's "suite"): always on a push (main
+          # or a release branch), on a pull request only when the change touches what a suite
+          # exercises (the example-suites filter above).
+          decide run-example-suites "$run_tests" "$IS_PUSH" "$EXAMPLE_SUITES"
           decide run-sdk         "$run_tests" "$IS_PUSH" "$SDK" "$JAVA" "$CI"
           decide run-cli         "$run_tests" "$CLI"
           decide run-ard-conformance "$run_tests" "$ARD"

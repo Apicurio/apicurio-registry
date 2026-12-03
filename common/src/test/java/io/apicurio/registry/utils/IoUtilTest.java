@@ -80,6 +80,17 @@ public class IoUtilTest {
         }
     }
 
+    @Test
+    void testUnpackToDisk_rejectsInvalidPathEntry(@TempDir Path tempDir) throws IOException {
+        byte[] zipBytes = createZip(new TestEntry("invalid\u0000entry.txt", "content"));
+
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
+            IOException thrown = assertThrows(IOException.class,
+                    () -> IoUtil.unpackToDisk(zip, tempDir, MAX_ENTRY_SIZE, MAX_TOTAL_SIZE, MAX_ENTRY_COUNT));
+            assertTrue(thrown.getMessage().contains("Invalid ZIP entry"));
+        }
+    }
+
     private static byte[] createZip(TestEntry... entries) throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try (ZipOutputStream zos = new ZipOutputStream(baos)) {

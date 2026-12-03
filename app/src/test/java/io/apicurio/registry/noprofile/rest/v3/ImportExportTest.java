@@ -205,9 +205,9 @@ public class ImportExportTest extends AbstractResourceTestBase {
             clientV3.admin().importEscaped().post(fis, config -> {
                 config.headers.putIfAbsent("Content-Type", Set.of("application/zip"));
             });
-            // Clean up the temp file
-            Files.delete(tempFile.toPath());
         }
+        // Clean up the temp file
+        Files.delete(tempFile.toPath());
 
         /**
          * Assertions!

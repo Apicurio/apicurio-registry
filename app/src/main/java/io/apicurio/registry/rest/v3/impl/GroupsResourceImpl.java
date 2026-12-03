@@ -81,6 +81,7 @@ import io.apicurio.registry.types.RuleType;
 import io.apicurio.registry.types.VersionState;
 import io.apicurio.registry.types.provider.ArtifactTypeUtilProvider;
 import io.apicurio.registry.types.provider.ArtifactTypeUtilProviderFactory;
+import io.apicurio.registry.util.ArtifactIdBinding;
 import io.apicurio.registry.util.ArtifactIdGenerator;
 import io.apicurio.registry.util.ArtifactTypeUtil;
 import io.apicurio.registry.utils.ArtifactIdValidator;
@@ -1503,14 +1504,17 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         requireFirstVersionContent(data, contentType, content);
 
         try {
+            TypedContent typedContent = TypedContent.create(content, contentType);
+
+            String artifactType = ArtifactTypeUtil.determineArtifactType(typedContent, data.getArtifactType(), factory);
+
+            // Some types (e.g. SKILL) bind the artifact ID to the name declared in the content
+            artifactId = ArtifactIdBinding.resolve(factory.getArtifactTypeProvider(artifactType), artifactId, content);
             if (artifactId == null || artifactId.trim().isEmpty()) {
                 artifactId = idGenerator.generate();
             } else if (!ArtifactIdValidator.isArtifactIdAllowed(artifactId)) {
                 throw new InvalidArtifactIdException(ArtifactIdValidator.ARTIFACT_ID_ERROR_MESSAGE);
             }
-            TypedContent typedContent = TypedContent.create(content, contentType);
-
-            String artifactType = ArtifactTypeUtil.determineArtifactType(typedContent, data.getArtifactType(), factory);
 
             final String owner = securityIdentity.getPrincipal().getName();
 
@@ -1744,6 +1748,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         }
         String ct = data.getContent().getContentType();
         boolean isDraft = data.getIsDraft() != null && data.getIsDraft();
+        ArtifactIdBinding.verify(artifactTypeProvider, artifactId, content);
 
         final String owner = securityIdentity.getPrincipal().getName();
 

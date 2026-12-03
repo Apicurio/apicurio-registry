@@ -5,6 +5,8 @@ import io.apicurio.registry.agents.content.McpServerContentAccepter;
 import io.apicurio.registry.agents.content.McpToolContentAccepter;
 import io.apicurio.registry.agents.content.ModelSchemaContentAccepter;
 import io.apicurio.registry.agents.content.PromptTemplateContentAccepter;
+import io.apicurio.registry.agents.content.SkillContentAccepter;
+import io.apicurio.registry.agents.content.canon.SkillContentCanonicalizer;
 import io.apicurio.registry.agents.content.dereference.ModelSchemaDereferencer;
 import io.apicurio.registry.agents.content.dereference.PromptTemplateDereferencer;
 import io.apicurio.registry.agents.content.extract.AgentCardContentExtractor;
@@ -17,6 +19,8 @@ import io.apicurio.registry.agents.content.extract.ModelSchemaContentExtractor;
 import io.apicurio.registry.agents.content.extract.ModelSchemaStructuredContentExtractor;
 import io.apicurio.registry.agents.content.extract.PromptTemplateContentExtractor;
 import io.apicurio.registry.agents.content.extract.PromptTemplateStructuredContentExtractor;
+import io.apicurio.registry.agents.content.extract.SkillContentExtractor;
+import io.apicurio.registry.agents.content.extract.SkillStructuredContentExtractor;
 import io.apicurio.registry.agents.content.refs.ModelSchemaReferenceFinder;
 import io.apicurio.registry.agents.content.refs.PromptTemplateReferenceFinder;
 import io.apicurio.registry.agents.rules.compatibility.AgentCardCompatibilityChecker;
@@ -24,11 +28,13 @@ import io.apicurio.registry.agents.rules.compatibility.McpServerCompatibilityChe
 import io.apicurio.registry.agents.rules.compatibility.McpToolCompatibilityChecker;
 import io.apicurio.registry.agents.rules.compatibility.ModelSchemaCompatibilityChecker;
 import io.apicurio.registry.agents.rules.compatibility.PromptTemplateCompatibilityChecker;
+import io.apicurio.registry.agents.rules.compatibility.SkillCompatibilityChecker;
 import io.apicurio.registry.agents.rules.validity.AgentCardContentValidator;
 import io.apicurio.registry.agents.rules.validity.McpServerContentValidator;
 import io.apicurio.registry.agents.rules.validity.McpToolContentValidator;
 import io.apicurio.registry.agents.rules.validity.ModelSchemaContentValidator;
 import io.apicurio.registry.agents.rules.validity.PromptTemplateContentValidator;
+import io.apicurio.registry.agents.rules.validity.SkillContentValidator;
 import io.apicurio.registry.content.canon.YamlContentCanonicalizer;
 import io.apicurio.registry.json.content.canon.JsonContentCanonicalizer;
 import io.apicurio.registry.types.ArtifactType;
@@ -41,7 +47,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Contributes the AI/agent artifact types (AGENT_CARD, MCP_TOOL, MCP_SERVER, MODEL_SCHEMA, PROMPT_TEMPLATE) to the
+ * Contributes the AI/agent artifact types (AGENT_CARD, MCP_TOOL, MCP_SERVER, MODEL_SCHEMA, PROMPT_TEMPLATE,
+ * SKILL) to the
  * standard artifact type registry. Discovered through {@link java.util.ServiceLoader}.
  */
 public class AgentArtifactTypeProviderContributor implements ArtifactTypeProviderContributor {
@@ -100,6 +107,18 @@ public class AgentArtifactTypeProviderContributor implements ArtifactTypeProvide
                 .referenceFinder(PromptTemplateReferenceFinder::new)
                 .structuredContentExtractor(PromptTemplateStructuredContentExtractor::new)
                 .supportsReferencesWithContext(true)
+                .build());
+        // The Agent Skills specification requires 'name' to match the skill directory; in the registry the
+        // artifact ID plays that role.
+        providers.put(ArtifactType.SKILL, new ProviderConfig.Builder()
+                .contentTypes(Set.of(ContentTypes.TEXT_MARKDOWN))
+                .accepter(SkillContentAccepter::new)
+                .compatibilityChecker(SkillCompatibilityChecker::new)
+                .canonicalizer(SkillContentCanonicalizer::new)
+                .validator(SkillContentValidator::new)
+                .extractor(SkillContentExtractor::new)
+                .structuredContentExtractor(SkillStructuredContentExtractor::new)
+                .artifactIdBoundToContentName(true)
                 .build());
         return providers;
     }

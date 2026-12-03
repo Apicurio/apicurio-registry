@@ -70,6 +70,11 @@ public class ConfigurableArtifactTypeUtilProvider extends AbstractArtifactTypeUt
         return config.supportsReferencesWithContext();
     }
 
+    @Override
+    public boolean isArtifactIdBoundToContentName() {
+        return config.isArtifactIdBoundToContentName();
+    }
+
     /**
      * Creates the configured content accepter.
      *

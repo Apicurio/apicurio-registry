@@ -68,11 +68,17 @@ public abstract class AbstractPollingStorageConfig implements PollingStorageConf
 
     @ConfigProperty(name = "apicurio.polling-storage.require-registry-config", defaultValue = "true")
     @Info(category = CATEGORY_STORAGE, experimental = true, description = """
-            When enabled, a load is rejected if the data source does not contain \
-            a registry configuration file matching the configured registry ID. \
-            This prevents accidental data loss from force-pushes or empty branches. \
-            To intentionally clear all data, first push a commit with only the \
-            registry configuration file (no artifacts), then remove it.""", availableSince = "3.2.0")
+            When enabled, a load is rejected -- leaving the last successfully loaded data in place -- \
+            if the data source does not contain a registry configuration file matching the configured \
+            registry ID. This prevents accidental data loss from force-pushes, a wrong branch, or any \
+            other situation where the registry file unexpectedly goes missing. It does not need to be \
+            disabled to intentionally clear all data: push a commit with only the registry configuration \
+            file (no artifacts) and the clear succeeds with this still enabled, since the file is still \
+            present. Disable this only temporarily, for a new registry instance whose data source does \
+            not have a registry configuration file yet (for example, infrastructure provisioned before \
+            the first commit), so it reports ready instead of failing every load while waiting for one. \
+            Re-enable it once that file exists, so this still protects against the registry file being \
+            unexpectedly lost later.""", availableSince = "3.2.0")
     @Getter
     boolean requireRegistryConfig;
 

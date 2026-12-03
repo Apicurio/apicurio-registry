@@ -1,0 +1,66 @@
+include::{mod-loc}shared/all-attributes.adoc[]
+
+[id="upgrading-to-3-5_{context}"]
+= Upgrading to {registry} 3.5
+
+:_mod-docs-content-type: ASSEMBLY
+
+[role="_abstract"]
+{registry} 3.5 upgrades in place from 3.4.x and earlier 3.x versions. Most deployments need no changes, but some changes in this version can affect your runtime configuration, TLS connections, or clients.
+Review this page before you upgrade, together with the release notes.
+
+For the general upgrade procedure, backups, and rollbacks, see the versioning and support policy in Additional resources.
+
+[role="_additional-resources"]
+.Additional resources
+* xref:getting-started/assembly-versioning-support-policy.adoc[]
+* xref:getting-started/assembly-post-quantum-readiness.adoc[]
+
+
+// con-upgrading-to-3-5-runtime
+[id="upgrading-to-3-5-runtime_{context}"]
+== Java runtime changes in {registry} 3.5
+
+:_mod-docs-content-type: CONCEPT
+
+[role="_abstract"]
+The {registry} 3.5 container images run on OpenJDK 25 instead of OpenJDK 21.
+This applies to the {registry} server images (including the mutable image), the MCP server, the {operator}, and the console plug-in.
+
+Custom JVM options::
+Options that you pass in `JAVA_OPTS_APPEND`, `JAVA_OPTIONS`, or `spec.app.env` must be valid for OpenJDK 25.
+The JVM does not start if an option was removed between Java 21 and Java 25.
+Check your options against the OpenJDK 25 release notes before you upgrade.
+
+Derived images::
+Images built `FROM` a {registry} image now contain OpenJDK 25.
+Provider jars that you add to the mutable image for custom artifact types must target Java 25 or earlier.
+
+Running {registry} on your own Java runtime::
+If you run the {registry} application outside the container images, Java 21 still works.
+Use OpenJDK 25.0.5 or later to get post-quantum hybrid TLS key exchange, described in the next section.
+
+
+// con-upgrading-to-3-5-tls
+[id="upgrading-to-3-5-tls_{context}"]
+== TLS key exchange changes in {registry} 3.5
+
+:_mod-docs-content-type: CONCEPT
+
+[role="_abstract"]
+On OpenJDK 25.0.5 and later, TLS 1.3 connections prefer the post-quantum hybrid key exchange group `X25519MLKEM768`.
+This applies to connections that {registry} accepts and to connections that it opens, for example to the OIDC provider, Kafka, the database, and the {kubernetes} API.
+Peers that do not support the group fall back to a classical group automatically, so no configuration change is required.
+
+The hybrid key share makes the TLS ClientHello message larger, about 1.2 KB more than before.
+Some outdated proxies, firewalls, and TLS servers mishandle a ClientHello that spans more than one network packet, and the handshake fails or times out.
+If a connection that worked with {registry} 3.4 fails after the upgrade, check the network path, and update the component that rejects the larger handshake.
+As a temporary workaround, you can disable hybrid key exchange in {registry}:
+
+[source,bash]
+----
+JAVA_OPTS_APPEND=-Djdk.tls.namedGroups=x25519,secp256r1,secp384r1
+----
+
+At startup, {registry} logs whether hybrid key exchange is enabled.
+The JVM disables hybrid key exchange in FIPS mode.

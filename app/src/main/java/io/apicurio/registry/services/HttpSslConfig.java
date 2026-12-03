@@ -11,6 +11,7 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -41,8 +42,30 @@ public class HttpSslConfig {
           availableSince = "3.3.1")
     Optional<String> sslCipherSuites;
 
+    static final Set<String> HYBRID_PQ_NAMED_GROUPS = Set.of(
+            "X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024");
+
+    static List<String> hybridPqNamedGroups(String[] namedGroups) {
+        if (namedGroups == null) {
+            return List.of();
+        }
+        return Arrays.stream(namedGroups)
+                .filter(HYBRID_PQ_NAMED_GROUPS::contains)
+                .toList();
+    }
+
     void onStartup(@Observes StartupEvent event) {
         try {
+            List<String> pqGroups = hybridPqNamedGroups(
+                    SSLContext.getDefault().getDefaultSSLParameters().getNamedGroups());
+            if (pqGroups.isEmpty()) {
+                log.info("Post-quantum hybrid TLS key exchange is not enabled in this JVM. "
+                        + "Run on a JDK that supports it (e.g. 25.0.5+ or 27+) and ensure "
+                        + "'jdk.tls.namedGroups' includes X25519MLKEM768.");
+            } else {
+                log.info("Post-quantum hybrid TLS key exchange enabled: {}", pqGroups);
+            }
+
             SSLParameters supported = SSLContext.getDefault().getSupportedSSLParameters();
             Set<String> supportedProtocols = Set.of(supported.getProtocols());
             Set<String> supportedCiphers = Set.of(supported.getCipherSuites());

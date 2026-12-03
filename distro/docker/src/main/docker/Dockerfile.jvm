@@ -1,15 +1,15 @@
 # Build a minimal root file system on top of ubi-micro, which ships no package manager. Only
 # the JRE and the few tools used by the run-java.sh launcher script (gawk, grep, sed, findutils)
-# are installed, instead of the ~120 packages of the ubi10/openjdk-21-runtime image.
+# are installed, instead of the ~120 packages of the ubi10/openjdk-25-runtime image.
 FROM registry.access.redhat.com/ubi10/ubi@sha256:ded6adfa7b51d83bb97f5584dca763f72f4a9c3aa2fb3a210f17c3195159ad07 AS rootfs
-FROM registry.access.redhat.com/ubi10/openjdk-21-runtime@sha256:eb823ca58ec970c5c964c75c188f245c969ffe393e5c10d8b0b632891128d594 AS launcher
+FROM registry.access.redhat.com/ubi10/openjdk-25-runtime@sha256:b7d1c040cd97532a15b1a26bf274fc8a0c57ff01effca0b3866bbb76f5433daf AS launcher
 FROM registry.access.redhat.com/ubi10/ubi-micro@sha256:ac15ee06158c6e68d17dafba8725ffd865d06fa7f809e3ff62d87342d16709c5 AS micro
 
 FROM rootfs AS builder
 COPY --from=micro / /mnt/rootfs
 RUN dnf install -y --installroot /mnt/rootfs --releasever 10 \
         --setopt install_weak_deps=false --setopt tsflags=nodocs --nodocs \
-        java-21-openjdk-headless gawk grep sed findutils \
+        java-25-openjdk-headless gawk grep sed findutils \
     && rpm -r /mnt/rootfs -qa --qf '%{NAME}\n' \
         alsa-lib cups-libs cups-filesystem avahi-libs dbus-libs systemd-libs \
         libevent gnutls libidn2 libunistring lksctp-tools \
@@ -27,9 +27,9 @@ COPY --from=builder /mnt/rootfs/ /
 
 ENV LANG="C.utf8" \
     HOME="/home/default" \
-    JAVA_HOME="/usr/lib/jvm/java-21-openjdk" \
+    JAVA_HOME="/usr/lib/jvm/java-25-openjdk" \
     JAVA_VENDOR="openjdk" \
-    JAVA_VERSION="21" \
+    JAVA_VERSION="25" \
     JAVA_DATA_DIR="/deployments/data" \
     JBOSS_CONTAINER_JAVA_PROXY_MODULE="/opt/jboss/container/java/proxy" \
     JBOSS_CONTAINER_JAVA_JVM_MODULE="/opt/jboss/container/java/jvm" \

@@ -240,11 +240,31 @@ jobs:
         uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1
         with:
           java-version: '25'
-          distribution: 'graalvm-community'
+          # Mandrel, not GraalVM CE: the native CLI embeds the JDK's TLS stack, and only
+          # JDK 25.0.5+ (JEP 527) offers post-quantum hybrid key exchange (X25519MLKEM768).
+          # GraalVM CE stopped at 25.0.2; Mandrel tracks the OpenJDK 25 updates (#11597).
+          distribution: 'mandrel'
           github-token: ${{ secrets.GITHUB_TOKEN }}
           # Disabled on Windows for the cross-drive BuildArtifactsExporter failure. See the same
           # note in verify-cli.yaml.
           native-image-job-reports: ${{ matrix.os-name != 'windows-x86_64' }}
+
+      # Mandrel "latest" moves with each Mandrel release, so fail instead of building a native
+      # CLI whose embedded JDK predates JEP 527 and so does not offer X25519MLKEM768 (#11597).
+      # Mandrel cannot be pinned with `version:` here: for an explicit version, setup-graalvm
+      # names the download with process.platform ("darwin"), but Mandrel publishes its macOS
+      # assets as "macos", so the osx-aarch_64 build would fail to download it.
+      - name: Check the native-image JDK offers post-quantum key exchange
+        shell: bash
+        run: |
+          v=$("$JAVA_HOME/bin/java" -XshowSettings:properties -version 2>&1 \
+            | sed -n 's/^ *java\.version = //p' | tr -d '\r')
+          echo "native-image JDK: ${v}"
+          IFS=. read -r major minor patch _ <<< "${v}"
+          if [ -z "${patch}" ] || [ "${major}" -ne 25 ] || [ "${minor}" -ne 0 ] || [ "${patch}" -lt 5 ]; then
+            echo "::error::native-image JDK ${v} is not 25.0.5+ (JEP 527); the native CLI would not offer X25519MLKEM768"
+            exit 1
+          fi
 
       - name: Build CLI Native Binary
         env:

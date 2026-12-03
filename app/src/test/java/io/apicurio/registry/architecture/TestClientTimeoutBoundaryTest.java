@@ -13,6 +13,7 @@ import io.apicurio.registry.client.common.RegistryClientOptions;
 import io.apicurio.registry.noprofile.rest.v3.HttpResponseDeliveryTest;
 import io.apicurio.registry.noprofile.rest.v3.impexp.ExportLoader;
 import io.apicurio.registry.tls.MtlsSdkClientJdkAdapterTest;
+import io.apicurio.registry.tls.SdkClientPostQuantumKeyExchangeTest;
 import io.apicurio.registry.tls.TlsSdkClientJdkAdapterTest;
 import io.kiota.http.jdk.JDKRequestAdapter;
 import io.kiota.http.vertx.VertXRequestAdapter;
@@ -57,6 +58,9 @@ class TestClientTimeoutBoundaryTest {
             // The JDK HTTP adapter ignores requestTimeout, so the helper would change nothing here.
             TlsSdkClientJdkAdapterTest.class,
             MtlsSdkClientJdkAdapterTest.class,
+            // Drives both adapters, the JDK one included, against its own hybrid-only TLS server rather than
+            // the Quarkus app, so the helper's URL does not apply; its sockets carry their own timeouts.
+            SdkClientPostQuantumKeyExchangeTest.class,
             // Sets a read timeout tighter than the helper's on purpose, to detect lost responses (#10855).
             HttpResponseDeliveryTest.class,
             // A main() load utility, not a test.

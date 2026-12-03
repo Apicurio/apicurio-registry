@@ -4,6 +4,8 @@ import io.apicurio.registry.operator.Configuration;
 import io.apicurio.registry.operator.api.v1.ApicurioRegistry3;
 import io.apicurio.registry.operator.api.v1.ApicurioRegistry3Spec;
 import io.apicurio.registry.operator.api.v1.spec.AppSpec;
+import io.apicurio.registry.operator.api.v1.spec.AutoscalingSpec;
+import io.apicurio.registry.operator.api.v1.spec.ComponentSpec;
 import io.apicurio.registry.operator.api.v1.spec.GitOpsMode;
 import io.apicurio.registry.operator.api.v1.spec.GitOpsPullSpec;
 import io.apicurio.registry.operator.api.v1.spec.GitOpsPushSpec;
@@ -11,6 +13,8 @@ import io.apicurio.registry.operator.api.v1.spec.GitOpsRepoSpec;
 import io.apicurio.registry.operator.api.v1.spec.GitOpsSpec;
 import io.apicurio.registry.operator.api.v1.spec.StorageSpec;
 import io.apicurio.registry.operator.api.v1.spec.StorageType;
+import io.apicurio.registry.operator.status.StatusManager;
+import io.apicurio.registry.operator.status.ValidationErrorConditionManager;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.ContainerBuilder;
 import io.fabric8.kubernetes.api.model.ContainerPortBuilder;
@@ -24,6 +28,7 @@ import io.fabric8.kubernetes.api.model.EnvVarBuilder;
 import io.fabric8.kubernetes.api.model.VolumeBuilder;
 import io.fabric8.kubernetes.api.model.VolumeMountBuilder;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
+import io.fabric8.kubernetes.api.model.apps.DeploymentStrategyBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -37,6 +42,7 @@ import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_GITOPS
 import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_GITOPS_REPOS_DIR_SUFFIX;
 import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_GITOPS_REPOS_PREFIX;
 import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_GITOPS_REPOS_URL_SUFFIX;
+import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_GITOPS_VALIDATE_HMAC_KEY;
 import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_POLLING_STORAGE_ID;
 import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_STORAGE_KIND;
 import static io.apicurio.registry.operator.api.v1.ContainerNames.GITOPS_SYNC_CONTAINER_NAME;
@@ -58,6 +64,8 @@ public class GitOps {
     private static final String DEFAULT_REPO_DIR = "default";
     // Octal 0400 (r--------): read-only for the owner
     private static final int OWNER_READ_ONLY_MODE = 256;
+    // The key inside the GitOpsValidateHmacSecretResource Secret's data map.
+    public static final String HMAC_SECRET_DATA_KEY = "hmac-key";
 
     public static void configureGitOps(ApicurioRegistry3 primary, Deployment deployment,
             Map<String, EnvVar> env) {
@@ -67,12 +75,30 @@ public class GitOps {
                     addEnvVar(env, APICURIO_STORAGE_KIND, "gitops");
                     addEnvVar(env, APICURIO_FEATURES_EXPERIMENTAL_ENABLED, "true");
 
+                    // Shared across every replica (GitOpsValidateHmacSecretResource), so all
+                    // replicas can verify each other's self-describing validation task IDs
+                    // (#10836, #9600). A value the user set directly in spec.app.env wins, since
+                    // addEnvVar() only sets a key that isn't already present.
+                    addEnvVar(env, new EnvVarBuilder()
+                            .withName(APICURIO_GITOPS_VALIDATE_HMAC_KEY)
+                            .withNewValueFrom()
+                                .withNewSecretKeyRef()
+                                    .withName(getHmacSecretName(primary))
+                                    .withKey(HMAC_SECRET_DATA_KEY)
+                                .endSecretKeyRef()
+                            .endValueFrom()
+                            .build());
+
                     if (!isBlank(gitOps.getRegistryId())) {
                         addEnvVar(env, APICURIO_POLLING_STORAGE_ID, gitOps.getRegistryId());
                     }
 
                     var repos = ofNullable(gitOps.getRepos()).orElse(List.of());
                     var mode = ofNullable(gitOps.getMode()).orElse(GitOpsMode.PULL);
+
+                    if (mode == GitOpsMode.PUSH) {
+                        enforcePushModeSingleReplica(primary, deployment);
+                    }
 
                     configureRegistryRepoEnvVars(repos, env);
                     configureVolume(deployment);
@@ -313,6 +339,52 @@ public class GitOps {
         }
     }
 
+    public static final String ERROR_PUSH_MODE_MULTI_REPLICA =
+            "GitOps push mode supports a single replica, so the operator runs one replica "
+                    + "and ignores spec.app.replicas. "
+                    + "Set spec.app.replicas to 1, or switch to pull mode.";
+
+    public static final String ERROR_PUSH_MODE_AUTOSCALING =
+            "GitOps push mode supports a single replica, so the operator runs one replica "
+                    + "and does not create a HorizontalPodAutoscaler. "
+                    + "Disable spec.app.autoscaling, or switch to pull mode.";
+
+    private static void enforcePushModeSingleReplica(ApicurioRegistry3 primary,
+            Deployment deployment) {
+        final int replicas = ofNullable(primary.getSpec())
+                .map(ApicurioRegistry3Spec::getApp)
+                .map(ComponentSpec::getReplicas)
+                .orElse(1);
+
+        final boolean autoscalingEnabled = ofNullable(primary.getSpec())
+                .map(ApicurioRegistry3Spec::getApp)
+                .map(ComponentSpec::getAutoscaling)
+                .map(AutoscalingSpec::getEnabled)
+                .orElse(false);
+
+        final var validationManager = StatusManager.get(primary)
+                .getConditionManager(ValidationErrorConditionManager.class);
+
+        if (replicas > 1) {
+            validationManager.recordError(ERROR_PUSH_MODE_MULTI_REPLICA);
+            if (!validationManager.hadPreviousError(ERROR_PUSH_MODE_MULTI_REPLICA)) {
+                log.error(ERROR_PUSH_MODE_MULTI_REPLICA);
+            }
+        }
+
+        if (autoscalingEnabled) {
+            validationManager.recordError(ERROR_PUSH_MODE_AUTOSCALING);
+            if (!validationManager.hadPreviousError(ERROR_PUSH_MODE_AUTOSCALING)) {
+                log.error(ERROR_PUSH_MODE_AUTOSCALING);
+            }
+        }
+
+        deployment.getSpec().setReplicas(1);
+        deployment.getSpec().setStrategy(new DeploymentStrategyBuilder()
+                .withType("Recreate")
+                .build());
+    }
+
     public static boolean isEnabled(ApicurioRegistry3 primary) {
         return ofNullable(primary.getSpec())
                 .map(ApicurioRegistry3Spec::getApp)
@@ -334,5 +406,9 @@ public class GitOps {
 
     public static String getSshServiceName(ApicurioRegistry3 primary) {
         return primary.getMetadata().getName() + "-gitops-ssh-service";
+    }
+
+    public static String getHmacSecretName(ApicurioRegistry3 primary) {
+        return primary.getMetadata().getName() + "-gitops-validate-hmac";
     }
 }

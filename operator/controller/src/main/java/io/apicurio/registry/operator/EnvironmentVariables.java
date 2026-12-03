@@ -107,6 +107,7 @@ public class EnvironmentVariables {
     public static final String APICURIO_GITOPS_REPOS_URL_SUFFIX = "_URL";
     public static final String APICURIO_GITOPS_REPOS_BRANCH_SUFFIX = "_BRANCH";
     public static final String APICURIO_GITOPS_REPOS_DIR_SUFFIX = "_DIR";
+    public static final String APICURIO_GITOPS_VALIDATE_HMAC_KEY = "APICURIO_GITOPS_VALIDATE_HMAC_KEY";
 
     // Search index related environment variables
     public static final String APICURIO_FEATURES_EXPERIMENTAL_ENABLED = "APICURIO_FEATURES_EXPERIMENTAL_ENABLED";

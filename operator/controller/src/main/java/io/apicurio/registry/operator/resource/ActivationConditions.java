@@ -18,6 +18,7 @@ import io.apicurio.registry.operator.resource.consoleplugin.ConsolePluginService
 import io.apicurio.registry.operator.resource.app.AppHorizontalPodAutoscalerResource;
 import io.apicurio.registry.operator.resource.app.AppIngressResource;
 import io.apicurio.registry.operator.resource.app.GitOpsSshServiceResource;
+import io.apicurio.registry.operator.resource.app.GitOpsValidateHmacSecretResource;
 import io.apicurio.registry.operator.resource.app.AppNetworkPolicyResource;
 import io.apicurio.registry.operator.resource.app.AppPodDisruptionBudgetResource;
 import io.apicurio.registry.operator.resource.app.AppRoleBindingResource;
@@ -30,6 +31,7 @@ import io.apicurio.registry.operator.resource.ui.UINetworkPolicyResource;
 import io.apicurio.registry.operator.resource.ui.UIPodDisruptionBudgetResource;
 import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.api.model.ServiceAccount;
+import io.fabric8.kubernetes.api.model.Secret;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.autoscaling.v2.HorizontalPodAutoscaler;
 import io.fabric8.kubernetes.api.model.networking.v1.Ingress;
@@ -98,7 +100,8 @@ public class ActivationConditions {
         public boolean isMet(DependentResource<PodDisruptionBudget, ApicurioRegistry3> resource,
                              ApicurioRegistry3 primary, Context<ApicurioRegistry3> context) {
             boolean isManaged = isPodDisruptionBudgetManaged(
-                    ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getApp).orElse(null));
+                    ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getApp).orElse(null))
+                    && !GitOps.isPushMode(primary);
             if (!isManaged) {
                 ((AppPodDisruptionBudgetResource) resource).delete(primary, context);
             }
@@ -126,9 +129,10 @@ public class ActivationConditions {
         @Override
         public boolean isMet(DependentResource<HorizontalPodAutoscaler, ApicurioRegistry3> resource,
                              ApicurioRegistry3 primary, Context<ApicurioRegistry3> context) {
-            boolean isManaged = ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getApp)
+            boolean autoscalingEnabled = ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getApp)
                     .map(ComponentSpec::getAutoscaling).map(AutoscalingSpec::getEnabled)
                     .orElse(Boolean.FALSE);
+            boolean isManaged = autoscalingEnabled && !GitOps.isPushMode(primary);
             if (!isManaged) {
                 ((AppHorizontalPodAutoscalerResource) resource).delete(primary, context);
             }
@@ -187,6 +191,19 @@ public class ActivationConditions {
             boolean isManaged = GitOps.isPushMode(primary);
             if (!isManaged) {
                 ((GitOpsSshServiceResource) resource).delete(primary, context);
+            }
+            return isManaged;
+        }
+    }
+
+    public static class GitOpsValidateHmacSecretActivationCondition
+            implements Condition<Secret, ApicurioRegistry3> {
+        @Override
+        public boolean isMet(DependentResource<Secret, ApicurioRegistry3> resource,
+                             ApicurioRegistry3 primary, Context<ApicurioRegistry3> context) {
+            boolean isManaged = GitOps.isEnabled(primary);
+            if (!isManaged) {
+                ((GitOpsValidateHmacSecretResource) resource).delete(primary, context);
             }
             return isManaged;
         }

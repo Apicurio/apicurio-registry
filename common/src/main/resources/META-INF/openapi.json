@@ -615,12 +615,13 @@
           },
           {
             "name": "format",
-            "description": "The format of the exported data. When set to `gitops-v0`, the export produces a ZIP containing `*.registry.yaml` files compatible with the GitOps v0 data model, intended for migrating to GitOps storage. The `gitops-v0` format cannot be imported back through the `/admin/import` endpoint; for backups, use the default format. When omitted or set to `default`, the standard import/export format is used.",
+            "description": "The format of the exported data. When set to `gitops-v1` (recommended), the export produces a ZIP containing `*.registry.yaml` files compatible with the GitOps v1 data model, intended for migrating to GitOps storage. The `gitops-v0` format is deprecated and will be removed in a future release; use `gitops-v1` instead. GitOps formats cannot be imported back through the `/admin/import` endpoint; for backups, use the default format. When omitted or set to `default`, the standard import/export format is used.",
             "schema": {
               "type": "string",
               "enum": [
                 "default",
-                "gitops-v0"
+                "gitops-v0",
+                "gitops-v1"
               ]
             },
             "in": "query"

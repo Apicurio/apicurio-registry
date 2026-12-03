@@ -9,12 +9,11 @@ include::{mod-loc}shared/all-attributes.adoc[]
 You can export {registry} data in a format that is directly loadable by a GitOps-configured registry instance.
 This enables a migration path from a SQL-backed registry to GitOps storage: export the data, commit it to a Git repository, and point a new registry instance at the repository.
 
-IMPORTANT: The GitOps export format (`gitops-v0`) is *experimental* and is intended for migrating to GitOps storage.
-The data format (`*-v0`) might change in future releases.
-The export itself does not require the experimental features gate (`apicurio.features.experimental.enabled`) -- it is primarily used to migrate data from a SQL or KafkaSQL registry to GitOps, where enabling the gate on the source would be unnecessary.
-The GitOps format *cannot* be imported back through the `/admin/import` endpoint -- that endpoint only reads the default export format.
+IMPORTANT: The GitOps export format cannot be imported back through the `/admin/import` endpoint -- that endpoint only reads the default export format.
 For backups that can be restored with `/admin/import`, use the default export format (omit the `format` parameter).
 See https://github.com/Apicurio/apicurio-registry/issues/11184[#11184] for planned import support.
+
+NOTE: The `gitops-v0` export format is *deprecated* since 3.4.0 and will be removed in a future release. Use `gitops-v1` instead. If you have existing scripts using `format=gitops-v0`, update them to use `format=gitops-v1`.
 
 == Prerequisites
 
@@ -25,7 +24,7 @@ See https://github.com/Apicurio/apicurio-registry/issues/11184[#11184] for plann
 [id="gitops-export-format-overview_{context}"]
 == Overview of the GitOps export format
 
-The GitOps export produces a ZIP file containing `*.registry.yaml` metadata files and raw content files that follow the GitOps v0 data model.
+The GitOps export produces a ZIP file containing `*.registry.yaml` metadata files and raw content files that follow the GitOps v1 data model.
 The ZIP layout uses a shared `content/` directory for all artifact content, eliminating duplication when multiple artifacts reference the same content.
 
 .ZIP layout
@@ -55,12 +54,12 @@ If your target GitOps registry uses a different registry ID, edit `registry.regi
 
 .Procedure
 
-. Export registry data using the `format=gitops-v0` query parameter:
+. Export registry data using the `format=gitops-v1` query parameter:
 +
 [source,bash]
 ----
 curl -o registry-export.zip \
-  "http://MY-REGISTRY-HOST/apis/registry/v3/admin/export?format=gitops-v0"
+  "http://MY-REGISTRY-HOST/apis/registry/v3/admin/export?format=gitops-v1"
 ----
 +
 To export only a specific group, add the `groupId` parameter:
@@ -68,7 +67,7 @@ To export only a specific group, add the `groupId` parameter:
 [source,bash]
 ----
 curl -o registry-export.zip \
-  "http://MY-REGISTRY-HOST/apis/registry/v3/admin/export?format=gitops-v0&groupId=my-group"
+  "http://MY-REGISTRY-HOST/apis/registry/v3/admin/export?format=gitops-v1&groupId=my-group"
 ----
 
 . Verify the exported ZIP contents:
@@ -78,7 +77,7 @@ curl -o registry-export.zip \
 unzip -l registry-export.zip
 ----
 
-NOTE: The GitOps export does not include branches, comments, or contract rules, as these are not yet part of the v0 data model (see https://github.com/Apicurio/apicurio-registry/issues/9935[#9935]).
+NOTE: The GitOps export does not include branches, comments, or contract rules, as these are not yet part of the data model (see https://github.com/Apicurio/apicurio-registry/issues/9935[#9935]).
 If the export skips any contract rules, a `WARNINGS.txt` file is included in the ZIP.
 
 [id="migrating-sql-to-gitops_{context}"]
@@ -91,7 +90,7 @@ If the export skips any contract rules, a `WARNINGS.txt` file is included in the
 [source,bash]
 ----
 curl -o registry-export.zip \
-  "http://SQL-REGISTRY-HOST/apis/registry/v3/admin/export?format=gitops-v0"
+  "http://SQL-REGISTRY-HOST/apis/registry/v3/admin/export?format=gitops-v1"
 ----
 
 . Extract the ZIP into the Git repository that the GitOps registry will use:

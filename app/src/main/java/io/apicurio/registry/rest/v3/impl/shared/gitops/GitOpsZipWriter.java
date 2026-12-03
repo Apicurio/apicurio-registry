@@ -5,6 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.fasterxml.jackson.dataformat.yaml.YAMLGenerator;
 import io.apicurio.registry.storage.dto.ArtifactReferenceDto;
+import io.apicurio.registry.storage.impl.polling.format.DataFormat;
+import io.apicurio.registry.storage.impl.polling.format.FormatVersion;
+import io.apicurio.registry.storage.impl.polling.model.Type;
 import io.apicurio.registry.storage.impl.polling.model.v0.Artifact;
 import io.apicurio.registry.storage.impl.polling.model.v0.Content;
 import io.apicurio.registry.storage.impl.polling.model.v0.ContentReference;
@@ -30,6 +33,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -56,20 +60,27 @@ public class GitOpsZipWriter {
     private final GitOpsEntityCollector collector;
     private final Map<Long, String> contentIdToPath;
     private final String registryId;
+    private final FormatVersion formatVersion;
     private final Set<String> usedZipPaths = new HashSet<>();
     private final Map<Long, String> writtenContentMetadata = new HashMap<>();
 
     public GitOpsZipWriter(ZipOutputStream zip, GitOpsEntityCollector collector,
             Map<Long, String> contentIdToPath) {
-        this(zip, collector, contentIdToPath, DEFAULT_REGISTRY_ID);
+        this(zip, collector, contentIdToPath, DEFAULT_REGISTRY_ID, FormatVersion.current());
     }
 
     public GitOpsZipWriter(ZipOutputStream zip, GitOpsEntityCollector collector,
             Map<Long, String> contentIdToPath, String registryId) {
+        this(zip, collector, contentIdToPath, registryId, FormatVersion.current());
+    }
+
+    public GitOpsZipWriter(ZipOutputStream zip, GitOpsEntityCollector collector,
+            Map<Long, String> contentIdToPath, String registryId, FormatVersion formatVersion) {
         this.zip = zip;
         this.collector = collector;
         this.contentIdToPath = contentIdToPath;
-        this.registryId = registryId != null ? registryId : DEFAULT_REGISTRY_ID;
+        this.registryId = Optional.ofNullable(registryId).orElse(DEFAULT_REGISTRY_ID);
+        this.formatVersion = Optional.ofNullable(formatVersion).orElse(FormatVersion.current());
     }
 
     public void write() throws IOException {
@@ -85,7 +96,7 @@ public class GitOpsZipWriter {
         }
 
         final Registry registry = Registry.builder()
-                .type("registry-v0")
+                .type(DataFormat.typeName(Type.REGISTRY, formatVersion))
                 .registryId(registryId)
                 .globalRules(rules.isEmpty() ? Collections.emptyList() : rules)
                 .properties(Collections.emptyList())
@@ -108,7 +119,7 @@ public class GitOpsZipWriter {
             }
 
             final Group group = Group.builder()
-                    .type("group-v0")
+                    .type(DataFormat.typeName(Type.GROUP, formatVersion))
                     .groupId(GitOpsEntityCollector.groupKey(ge.groupId))
                     .description(ge.description)
                     .labels(ge.labels)
@@ -142,7 +153,7 @@ public class GitOpsZipWriter {
                 : versions.get(versions.size() - 1).getVersion();
 
         final Artifact artifact = Artifact.builder()
-                .type("artifact-v0")
+                .type(DataFormat.typeName(Type.ARTIFACT, formatVersion))
                 .groupId(GitOpsEntityCollector.groupKey(ae.groupId))
                 .artifactId(ae.artifactId)
                 .artifactType(ae.artifactType)
@@ -215,7 +226,7 @@ public class GitOpsZipWriter {
 
         final String metadataEntryPath = "content/" + ve.contentId + CONTENT_REGISTRY_YAML_SUFFIX;
         final Content content = Content.builder()
-                .type("content-v0")
+                .type(DataFormat.typeName(Type.CONTENT, formatVersion))
                 .contentId(cm != null ? cm.contentId() : ve.contentId)
                 .content("./" + contentFileName)
                 .references(contentRefs.isEmpty() ? null : contentRefs)

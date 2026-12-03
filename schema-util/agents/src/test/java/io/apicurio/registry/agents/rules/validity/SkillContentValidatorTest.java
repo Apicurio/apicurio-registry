@@ -9,9 +9,11 @@ import io.apicurio.registry.types.ContentTypes;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -181,6 +183,28 @@ class SkillContentValidatorTest {
                 Map.of()));
         assertEquals(1, e.getCauses().size());
         assertEquals("", e.getCauses().iterator().next().getContext());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ValidityLevel.class, names = {"SYNTAX_ONLY", "FULL"})
+    void testAnchorsAndAliasesAreRejected(ValidityLevel level) {
+        RuleViolationException e = assertThrows(RuleViolationException.class, () -> validator.validate(level,
+                skill("name: &n my-skill\ndescription: *n\n"), Map.of()));
+        assertEquals(List.of("/description", "/name"), e.getCauses().stream().map(RuleViolation::getContext)
+                .sorted().collect(Collectors.toList()));
+        assertEquals(Set.of("YAML anchors and aliases are not allowed in SKILL.md frontmatter."),
+                e.getCauses().stream().map(RuleViolation::getDescription).collect(Collectors.toSet()));
+
+        RuleViolationException root = assertThrows(RuleViolationException.class, () -> validator.validate(level,
+                skill("&root\nname: my-skill\ndescription: d\n"), Map.of()));
+        assertEquals("/", root.getCauses().iterator().next().getContext());
+    }
+
+    @Test
+    void testStarsAndAmpersandsInValuesAreValid() {
+        assertValid(withName("my-skill") + "license: R&D *internal*\nallowed-tools: Bash(git:*) Read\n"
+                + "metadata:\n  note: \"a & b * c\"\n");
+        assertValid("name: my-skill\ndescription: \"Use *bold* text & links\"\n");
     }
 
     @Test

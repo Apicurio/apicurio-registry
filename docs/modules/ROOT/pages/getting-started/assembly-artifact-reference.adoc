@@ -375,11 +375,17 @@ role:
 error `400`.
 * When you add a version whose `name` differs from the artifact ID, the request fails with HTTP error `400`.
 
-These checks apply in the v3 REST API whether or not rules are configured. {registry} does not set the name and
+* When you update the content of a draft version, or publish a draft, whose `name` differs from the artifact ID,
+the request fails with HTTP error `400`.
+
+These checks apply in the v3 REST API whether or not rules are configured. They do not apply to the v2 REST API,
+to imports, or to artifacts loaded by GitOps or polling storage; artifacts written that way can have an artifact
+ID that differs from `name`. {registry} does not set the name and
 description of the artifact from the content; set them in the request if you need them.
 
 .Validity rule
-With `SYNTAX_ONLY`, the frontmatter must be present and be a YAML mapping. With `FULL`, every field is checked
+With `SYNTAX_ONLY`, the frontmatter must be present, be a YAML mapping, and use no YAML anchors (`&name`) or
+aliases (`*name`); each field that uses one is reported, or `/` for the whole frontmatter. With `FULL`, every field is checked
 too, and each problem is reported as its own violation, with the field as its context:
 
 [%header,cols="1,3"]

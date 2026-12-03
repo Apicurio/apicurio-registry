@@ -45,6 +45,8 @@ class SkillContentAccepterTest {
         assertTrue(accepts(SKILL, null));
         // Invalid field values are for the validity rule to report, not a reason to stop detecting the type.
         assertTrue(accepts("---\nname: Bad--Name\ndescription: 3\n---\n", ContentTypes.TEXT_MARKDOWN));
+        // Anchors and aliases too: the skill is detected, and the validity rule rejects it with a violation.
+        assertTrue(accepts("---\nname: &n my-skill\ndescription: *n\n---\n", ContentTypes.TEXT_MARKDOWN));
     }
 
     @ParameterizedTest

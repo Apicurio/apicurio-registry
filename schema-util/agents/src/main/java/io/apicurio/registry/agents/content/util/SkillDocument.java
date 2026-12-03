@@ -6,8 +6,22 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.events.AliasEvent;
+import org.yaml.snakeyaml.events.CollectionEndEvent;
+import org.yaml.snakeyaml.events.CollectionStartEvent;
+import org.yaml.snakeyaml.events.Event;
+import org.yaml.snakeyaml.events.NodeEvent;
+import org.yaml.snakeyaml.events.ScalarEvent;
+import org.yaml.snakeyaml.events.StreamEndEvent;
+import org.yaml.snakeyaml.parser.Parser;
+import org.yaml.snakeyaml.parser.ParserImpl;
+import org.yaml.snakeyaml.reader.StreamReader;
 
 import java.io.IOException;
+import java.io.StringReader;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 /**
  * A parsed Agent Skill {@code SKILL.md} file (https://agentskills.io/specification): YAML frontmatter followed
@@ -18,8 +32,10 @@ import java.io.IOException;
  * body, kept as written. Lines may end with LF or CRLF. A {@code ---} line in the body, such as a Markdown
  * horizontal rule or a YAML document marker in a fenced block, is therefore part of the body.
  * <p>
- * The frontmatter is parsed into a JSON tree only: YAML tags never instantiate Java types, aliases are not
- * expanded, duplicate keys are rejected and the size and nesting depth are bounded.
+ * The frontmatter is parsed into a JSON tree only: YAML tags never instantiate Java types, duplicate keys are
+ * rejected and the size and nesting depth are bounded. The YAML parser does not resolve aliases (it reports the
+ * anchor name instead of the anchored value), so the tree of a frontmatter that uses anchors or aliases is wrong;
+ * {@link #getAnchorFields()} lists the fields where they occur, so that the validator can reject them.
  */
 public final class SkillDocument {
 
@@ -41,20 +57,26 @@ public final class SkillDocument {
     private final String frontmatter;
     private final ObjectNode fields;
     private final String body;
+    private final Set<String> anchorFields;
 
-    private SkillDocument(String frontmatter, ObjectNode fields, String body) {
+    private SkillDocument(String frontmatter, ObjectNode fields, String body, Set<String> anchorFields) {
         this.frontmatter = frontmatter;
         this.fields = fields;
         this.body = body;
+        this.anchorFields = anchorFields;
     }
 
-    private static ObjectMapper createYamlMapper() {
+    private static LoaderOptions loaderOptions() {
         LoaderOptions options = new LoaderOptions();
         options.setCodePointLimit(MAX_FRONTMATTER_CODE_POINTS);
         options.setNestingDepthLimit(MAX_NESTING_DEPTH);
         options.setMaxAliasesForCollections(MAX_ALIASES);
         options.setAllowDuplicateKeys(false);
-        YAMLFactory factory = YAMLFactory.builder().loaderOptions(options).build();
+        return options;
+    }
+
+    private static ObjectMapper createYamlMapper() {
+        YAMLFactory factory = YAMLFactory.builder().loaderOptions(loaderOptions()).build();
         return new ObjectMapper(factory).enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
     }
 
@@ -84,7 +106,8 @@ public final class SkillDocument {
             if (DELIMITER.equals(stripCr(text.substring(lineStart, end)))) {
                 String frontmatter = text.substring(frontmatterStart, lineStart);
                 String body = next < 0 ? "" : text.substring(next + 1);
-                return new SkillDocument(frontmatter, parseFrontmatter(frontmatter), body);
+                return new SkillDocument(frontmatter, parseFrontmatter(frontmatter), body,
+                        findAnchors(frontmatter));
             }
             if (next < 0) {
                 break;
@@ -119,6 +142,51 @@ public final class SkillDocument {
         return (ObjectNode) node;
     }
 
+    /**
+     * Walks the YAML events and returns the top-level fields whose key or value carries an anchor ({@code &x})
+     * or is an alias ({@code *x}). An empty string stands for the frontmatter mapping itself. Working on parser
+     * events means that a {@code *} or {@code &} inside a scalar, such as {@code Bash(git:*)}, is not mistaken
+     * for one.
+     */
+    private static Set<String> findAnchors(String frontmatter) throws SkillParseException {
+        // Jackson's YAML parser does not report scalar anchors, so read SnakeYAML's events. Parsing events
+        // constructs no objects.
+        Set<String> found = new LinkedHashSet<>();
+        Parser parser = new ParserImpl(new StreamReader(new StringReader(frontmatter)), loaderOptions());
+        int depth = 0;
+        boolean expectingKey = true;
+        String topLevelField = "";
+        try {
+            while (parser.peekEvent() != null) {
+                Event event = parser.getEvent();
+                boolean start = event instanceof CollectionStartEvent;
+                boolean end = event instanceof CollectionEndEvent;
+                boolean node = event instanceof NodeEvent;
+                if (depth == 1 && node && expectingKey && event instanceof ScalarEvent scalar) {
+                    topLevelField = scalar.getValue();
+                }
+                if (event instanceof AliasEvent || (node && ((NodeEvent) event).getAnchor() != null)) {
+                    found.add(depth == 0 ? "" : topLevelField);
+                }
+                if (start) {
+                    depth++;
+                } else if (end) {
+                    depth--;
+                }
+                if (depth == 1 && (node && !start || end)) {
+                    // A key or value at the top level is complete.
+                    expectingKey = !expectingKey;
+                }
+                if (event instanceof StreamEndEvent) {
+                    break;
+                }
+            }
+        } catch (RuntimeException e) {
+            throw new SkillParseException("Invalid YAML in SKILL.md frontmatter: " + firstLine(e.getMessage()));
+        }
+        return Collections.unmodifiableSet(found);
+    }
+
     private static String stripCr(String line) {
         return line.endsWith("\r") ? line.substring(0, line.length() - 1) : line;
     }
@@ -143,6 +211,14 @@ public final class SkillDocument {
      */
     public ObjectNode getFields() {
         return fields;
+    }
+
+    /**
+     * Returns the top-level fields that contain YAML anchors or aliases; {@code ""} stands for the frontmatter
+     * mapping itself. Empty when the frontmatter uses none.
+     */
+    public Set<String> getAnchorFields() {
+        return anchorFields;
     }
 
     /**

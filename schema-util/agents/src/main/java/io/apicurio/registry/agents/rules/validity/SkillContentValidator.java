@@ -21,7 +21,8 @@ import java.util.regex.Pattern;
  * Content validator for Agent Skill ({@code SKILL.md}) artifacts, following the frontmatter rules of the Agent
  * Skills specification (https://agentskills.io/specification).
  * <p>
- * {@code SYNTAX_ONLY} checks that the frontmatter is present and is a YAML mapping. {@code FULL} also checks
+ * {@code SYNTAX_ONLY} checks that the frontmatter is present, is a YAML mapping and uses no YAML anchors or
+ * aliases. {@code FULL} also checks
  * every field; each broken rule is reported as its own violation, whose context is the JSON Pointer of the
  * field ({@code /name}, {@code /metadata/<key>}, ...). As in the {@code skills-ref} reference validator,
  * frontmatter fields that the specification does not define are rejected. The body is not validated.
@@ -48,6 +49,15 @@ public class SkillContentValidator implements ContentValidator {
         } catch (SkillDocument.SkillParseException e) {
             throw new RuleViolationException("Invalid Agent Skill", RuleType.VALIDITY, level.name(),
                     Set.of(new RuleViolation(e.getMessage(), "")));
+        }
+        // Anchors and aliases are a syntax problem: the parsed values would not be the ones written.
+        if (!skill.getAnchorFields().isEmpty()) {
+            Set<RuleViolation> anchors = new LinkedHashSet<>();
+            for (String field : skill.getAnchorFields()) {
+                anchors.add(new RuleViolation("YAML anchors and aliases are not allowed in SKILL.md frontmatter.",
+                        "/" + escape(field)));
+            }
+            throw new RuleViolationException("Invalid Agent Skill", RuleType.VALIDITY, level.name(), anchors);
         }
         if (level == ValidityLevel.SYNTAX_ONLY) {
             return;

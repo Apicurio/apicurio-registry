@@ -1,4 +1,4 @@
-import { FunctionComponent, ReactNode, useMemo } from "react";
+import { FunctionComponent, ReactNode } from "react";
 import "./PromptTemplateTestPanel.css";
 import {
     ActionGroup,
@@ -21,18 +21,17 @@ import {
     TextInput,
     Title
 } from "@patternfly/react-core";
-import {
-    extractTemplateVariableNames,
-    reconcileTemplateVariables,
-    ReconciledVariable,
-    VariableSchema
-} from "./promptTemplateVariables";
+import { VariableSchema } from "./promptTemplateVariables";
 import { useGroupsService } from "@services/useGroupsService.ts";
 import {
-    coerceEnumValue,
-    parseObjectInput,
-    schemaForField,
-    toDeclaredMap
+    constraintWarning,
+    defaultFieldText,
+    FieldState,
+    fieldStateOf,
+    omittedFieldHint,
+    ownEntry,
+    parseFieldValue,
+    TestPanelField
 } from "./PromptTemplateTestPanel.utils";
 import { usePromptTemplateTestPanelState } from "./usePromptTemplateTestPanelState";
 
@@ -45,7 +44,7 @@ export type PromptTemplateTestPanelProps = {
     className?: string;
 };
 
-const sourceLabel = (source: ReconciledVariable["source"]): { text: string; color: "grey" | "orange" } | undefined => {
+const sourceLabel = (source: TestPanelField["source"]): { text: string; color: "grey" | "orange" } | undefined => {
     if (source === "detected") {
         return { text: "not in schema", color: "orange" };
     }
@@ -55,23 +54,25 @@ const sourceLabel = (source: ReconciledVariable["source"]): { text: string; colo
     return undefined;
 };
 
+const optionLabel = (option: unknown): string => {
+    return typeof option === "string" ? option : JSON.stringify(option);
+};
+
 export const PromptTemplateTestPanel: FunctionComponent<PromptTemplateTestPanelProps> = (props: PromptTemplateTestPanelProps) => {
     const groups = useGroupsService();
 
-    const reconciledVariables = useMemo(() => {
-        const names = extractTemplateVariableNames(props.template || "");
-        return reconcileTemplateVariables(names, toDeclaredMap(props.variables));
-    }, [props.template, props.variables]);
-
     const {
-        values,
-        rawTexts,
+        fields,
+        states,
+        inputErrors,
         renderedOutput,
+        isStale,
         validationErrors,
         isLoading,
         error,
-        setValue,
-        setObjectText,
+        setFieldText,
+        setSupplied,
+        applyDefault,
         doRender
     } = usePromptTemplateTestPanelState({
         groupId: props.groupId,
@@ -82,100 +83,127 @@ export const PromptTemplateTestPanel: FunctionComponent<PromptTemplateTestPanelP
         groups
     });
 
-    const renderField = (name: string, variable: VariableSchema): ReactNode => {
-        const type = (variable.type || "string").toLowerCase();
+    const hasInputErrors = Object.keys(inputErrors).length > 0;
 
-        if (variable.enum && variable.enum.length > 0) {
-            return (
-                <FormSelect
-                    value={values[name] ?? ""}
-                    onChange={(_event, val) => setValue(name, coerceEnumValue(val, type))}
-                    aria-label={name}
-                >
-                    <FormSelectOption key="placeholder" value="" label="-- Select --" />
-                    {variable.enum.map((opt, i) => (
-                        <FormSelectOption key={i} value={String(opt)} label={String(opt)} />
-                    ))}
-                </FormSelect>
-            );
-        }
+    const renderControl = (field: TestPanelField, state: FieldState): ReactNode => {
+        const id = `var-${field.name}`;
+        const validated = ownEntry(inputErrors, field.name) ? "error" : "default";
+        const placeholder = !state.supplied && state.raw === "" ? "Not sent" : undefined;
 
-        switch (type) {
-            case "boolean": {
-                const booleanLabelText = variable.description ? `${name} - ${variable.description}` : name;
+        switch (field.kind) {
+            case "boolean":
                 return (
                     <Checkbox
-                        id={`var-${name}`}
-                        isChecked={!!values[name]}
-                        onChange={(_event, checked) => setValue(name, checked)}
-                        label={
-                            variable.required ? (
-                                <>
-                                    {booleanLabelText}
-                                    <span
-                                        aria-hidden="true"
-                                        style={{ color: "var(--pf-t--global--color--status--danger--default)", marginLeft: "0.25rem" }}
-                                    >
-                                        *
-                                    </span>
-                                </>
-                            ) : booleanLabelText
-                        }
+                        id={id}
+                        label="true"
+                        isChecked={state.raw === "true"}
+                        onChange={(_event, checked) => setFieldText(field.name, checked ? "true" : "false")}
+                        aria-label={field.name}
                     />
                 );
-            }
-            case "integer":
-            case "number":
+            case "enum":
                 return (
-                    <TextInput
-                        type="number"
-                        value={values[name] ?? ""}
-                        onChange={(_event, val) => {
-                            const n = type === "integer" ? parseInt(val) : parseFloat(val);
-                            setValue(name, isNaN(n) ? "" : n);
-                        }}
-                        aria-label={name}
+                    <FormSelect
+                        id={id}
+                        value={state.raw}
+                        onChange={(_event, val) => setFieldText(field.name, val)}
+                        aria-label={field.name}
+                        validated={validated}
+                    >
+                        <FormSelectOption key="none" value="" label="Choose a value" />
+                        {(field.schema.enum ?? []).map((option, i) => (
+                            <FormSelectOption key={i} value={String(i)} label={optionLabel(option)} />
+                        ))}
+                    </FormSelect>
+                );
+            case "json":
+                return (
+                    <TextArea
+                        id={id}
+                        value={state.raw}
+                        onChange={(_event, val) => setFieldText(field.name, val)}
+                        aria-label={field.name}
+                        placeholder={placeholder}
+                        rows={3}
+                        validated={validated}
                     />
                 );
-            case "array":
-            case "object": {
-                const rawText = rawTexts[name] ?? "";
-                const { parseError } = parseObjectInput(rawText);
-                return (
-                    <>
-                        <TextArea
-                            value={rawText}
-                            onChange={(_event, val) => setObjectText(name, val)}
-                            aria-label={name}
-                            rows={3}
-                            validated={parseError ? "warning" : "default"}
-                        />
-                        {parseError && (
-                            <HelperText>
-                                <HelperTextItem variant="warning">
-                                    Not valid JSON yet. Render will submit this as raw text.
-                                </HelperTextItem>
-                            </HelperText>
-                        )}
-                    </>
-                );
-            }
             default:
+                // Numbers are typed as text, so partial input such as "-" or "1." is kept as typed.
                 return (
                     <TextInput
+                        id={id}
                         type="text"
-                        value={values[name] || ""}
-                        onChange={(_event, val) => setValue(name, val)}
-                        aria-label={name}
+                        inputMode={field.kind === "integer" ? "numeric" : field.kind === "number" ? "decimal" : undefined}
+                        value={state.raw}
+                        onChange={(_event, val) => setFieldText(field.name, val)}
+                        aria-label={field.name}
+                        placeholder={placeholder}
+                        validated={validated}
                     />
                 );
         }
     };
 
-    const renderLabel = (entry: ReconciledVariable): ReactNode => {
-        const schema = schemaForField(entry);
-        const base = schema.description ? `${entry.name} - ${schema.description}` : entry.name;
-        const indicator = sourceLabel(entry.source);
+    const renderHelp = (field: TestPanelField, state: FieldState): ReactNode => {
+        const items: ReactNode[] = [];
+        const parsed = parseFieldValue(field, state.raw);
+        const inputError = ownEntry(inputErrors, field.name);
+        if (!state.supplied) {
+            items.push(<HelperTextItem key="omitted">{omittedFieldHint(field.schema)}</HelperTextItem>);
+            if ("error" in parsed && state.raw !== "") {
+                items.push(<HelperTextItem key="kept">This text is not valid yet. It is kept, but not sent.</HelperTextItem>);
+            }
+        } else if (inputError) {
+            items.push(<HelperTextItem key="input" variant="error">{inputError}</HelperTextItem>);
+        } else if ("value" in parsed) {
+            const warning = constraintWarning(field.schema, parsed.value);
+            if (warning) {
+                items.push(<HelperTextItem key="constraint" variant="warning">{warning}</HelperTextItem>);
+            }
+            if (field.kind === "string" && parsed.value === "") {
+                items.push(<HelperTextItem key="sends">Sends an empty string.</HelperTextItem>);
+            } else if (field.kind === "boolean" || parsed.value === null) {
+                items.push(<HelperTextItem key="sends">{`Sends ${String(parsed.value)}.`}</HelperTextItem>);
+            }
+        }
+        validationErrors
+            .filter(ve => ve.variableName === field.name)
+            .forEach((ve, i) => items.push(
+                <HelperTextItem key={`server-${i}`} variant="error">{`Server: ${ve.message}`}</HelperTextItem>
+            ));
+        return <HelperText>{items}</HelperText>;
+    };
+
+    const renderSendControls = (field: TestPanelField, state: FieldState): ReactNode => {
+        const defaultText = defaultFieldText(field);
+        const canUseDefault = defaultText !== undefined && !(state.supplied && state.raw === defaultText);
+        return (
+            <div className="test-panel-field-actions">
+                <Checkbox
+                    id={`send-${field.name}`}
+                    label="Send"
+                    aria-label={`Send ${field.name}`}
+                    isChecked={state.supplied}
+                    onChange={(_event, checked) => setSupplied(field.name, checked)}
+                />
+                {canUseDefault && (
+                    <Button
+                        variant="link"
+                        isInline
+                        aria-label={`Use default for ${field.name}`}
+                        onClick={() => applyDefault(field.name)}
+                    >
+                        Use default
+                    </Button>
+                )}
+            </div>
+        );
+    };
+
+    const renderLabel = (field: TestPanelField): ReactNode => {
+        const base = field.schema.description ? `${field.name} - ${field.schema.description}` : field.name;
+        const indicator = sourceLabel(field.source);
         if (!indicator) {
             return base;
         }
@@ -195,26 +223,25 @@ export const PromptTemplateTestPanel: FunctionComponent<PromptTemplateTestPanelP
                 <CardTitle>
                     <Title headingLevel="h3" size="md">Test Prompt</Title>
                 </CardTitle>
+                <p className="test-panel-scope">
+                    Renders the stored version {props.version}. Unsaved draft edits are not included.
+                    Only inputs marked Send are sent; the server applies defaults to the rest.
+                </p>
             </CardHeader>
             <CardBody>
                 <Form className="test-panel-form">
-                    {reconciledVariables.map((entry) => {
-                        const schema = schemaForField(entry);
-                        const isBoolean = (schema.type || "string").toLowerCase() === "boolean";
-                        const indicator = sourceLabel(entry.source);
+                    {fields.map((field) => {
+                        const state = fieldStateOf(states, field.name);
                         return (
                             <FormGroup
-                                key={`${entry.source}-${entry.name}`}
-                                label={isBoolean ? undefined : renderLabel(entry)}
-                                isRequired={!!schema.required}
-                                fieldId={`var-${entry.name}`}
+                                key={`${field.source}-${field.name}`}
+                                label={renderLabel(field)}
+                                isRequired={!!field.schema.required}
+                                fieldId={`var-${field.name}`}
                             >
-                                {isBoolean && indicator && (
-                                    <Label color={indicator.color} isCompact style={{ marginBottom: "0.5rem" }}>
-                                        {indicator.text}
-                                    </Label>
-                                )}
-                                {renderField(entry.name, schema)}
+                                {renderControl(field, state)}
+                                {renderSendControls(field, state)}
+                                {renderHelp(field, state)}
                             </FormGroup>
                         );
                     })}
@@ -222,15 +249,31 @@ export const PromptTemplateTestPanel: FunctionComponent<PromptTemplateTestPanelP
                         <Button
                             variant="primary"
                             onClick={doRender}
-                            isDisabled={isLoading}
+                            isDisabled={isLoading || hasInputErrors}
                             isLoading={isLoading}
                         >
                             Render
                         </Button>
                     </ActionGroup>
+                    {hasInputErrors && (
+                        <HelperText>
+                            <HelperTextItem variant="error">
+                                Fix the invalid inputs above, or untick Send, to render.
+                            </HelperTextItem>
+                        </HelperText>
+                    )}
                 </Form>
 
                 {isLoading && <Spinner size="md" />}
+
+                {isStale && (
+                    <Alert
+                        variant="info"
+                        isInline
+                        title="Inputs changed after this result. Render again to update it."
+                        className="validation-errors"
+                    />
+                )}
 
                 {error && (
                     <Alert variant="danger" title="Render Error" className="validation-errors">
@@ -256,10 +299,14 @@ export const PromptTemplateTestPanel: FunctionComponent<PromptTemplateTestPanelP
                     </Alert>
                 )}
 
-                {renderedOutput && (
+                {renderedOutput !== undefined && (
                     <>
                         <Title headingLevel="h4" size="md" style={{ marginTop: "16px" }}>Rendered Output</Title>
-                        <div className="rendered-output">{renderedOutput}</div>
+                        {renderedOutput === "" ? (
+                            <p className="rendered-output-empty">Rendered successfully. The output is empty.</p>
+                        ) : (
+                            <div className="rendered-output">{renderedOutput}</div>
+                        )}
                     </>
                 )}
             </CardBody>

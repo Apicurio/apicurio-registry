@@ -11,6 +11,7 @@ import io.apicurio.registry.content.canon.NoOpContentCanonicalizer;
 import io.apicurio.registry.content.dereference.ContentDereferencer;
 import io.apicurio.registry.content.dereference.NoopContentDereferencer;
 import io.apicurio.registry.content.extract.ContentExtractor;
+import io.apicurio.registry.content.extract.ContentNameResolver;
 import io.apicurio.registry.content.extract.NoopContentExtractor;
 import io.apicurio.registry.content.extract.NoopStructuredContentExtractor;
 import io.apicurio.registry.content.extract.StructuredContentExtractor;
@@ -35,7 +36,7 @@ public final class ProviderConfig {
     private final Set<String> contentTypes;
     private final Set<String> fileExtensions;
     private final boolean supportsReferencesWithContext;
-    private final boolean artifactIdBoundToContentName;
+    private final Supplier<ContentNameResolver> contentNameResolver;
     private final Supplier<ContentAccepter> accepter;
     private final Supplier<CompatibilityChecker> compatibilityChecker;
     private final Supplier<ContentCanonicalizer> canonicalizer;
@@ -50,7 +51,7 @@ public final class ProviderConfig {
         this.contentTypes = builder.contentTypes;
         this.fileExtensions = builder.fileExtensions;
         this.supportsReferencesWithContext = builder.supportsReferencesWithContext;
-        this.artifactIdBoundToContentName = builder.artifactIdBoundToContentName;
+        this.contentNameResolver = builder.contentNameResolver;
         this.accepter = builder.accepter;
         this.compatibilityChecker = builder.compatibilityChecker;
         this.canonicalizer = builder.canonicalizer;
@@ -90,12 +91,13 @@ public final class ProviderConfig {
     }
 
     /**
-     * Indicates whether the artifact ID must equal the name extracted from the content.
+     * Returns the configured content name resolver, or {@code null} when the artifact ID is not bound to the
+     * content.
      *
-     * @return {@code true} if the artifact ID is bound to the content name; otherwise {@code false}
+     * @return the content name resolver supplier, or {@code null}
      */
-    public boolean isArtifactIdBoundToContentName() {
-        return artifactIdBoundToContentName;
+    public Supplier<ContentNameResolver> getContentNameResolver() {
+        return contentNameResolver;
     }
 
     /**
@@ -186,7 +188,7 @@ public final class ProviderConfig {
         private Set<String> contentTypes = Set.of();
         private Set<String> fileExtensions = Set.of();
         private boolean supportsReferencesWithContext = false;
-        private boolean artifactIdBoundToContentName = false;
+        private Supplier<ContentNameResolver> contentNameResolver = null;
         private Supplier<ContentAccepter> accepter = () -> NoOpContentAccepter.INSTANCE;
         private Supplier<CompatibilityChecker> compatibilityChecker = () -> NoopCompatibilityChecker.INSTANCE;
         private Supplier<ContentCanonicalizer> canonicalizer = () -> NoOpContentCanonicalizer.INSTANCE;
@@ -231,14 +233,14 @@ public final class ProviderConfig {
         }
 
         /**
-         * Sets whether the artifact ID must equal the name extracted from the content.
+         * Binds the artifact ID to the name that the content declares, as resolved by the given resolver.
          *
-         * @param bound whether the artifact ID is bound to the content name
+         * @param resolver the content name resolver supplier
          * @return this builder
-         * @see ArtifactTypeUtilProvider#isArtifactIdBoundToContentName()
+         * @see ArtifactTypeUtilProvider#getContentNameResolver()
          */
-        public Builder artifactIdBoundToContentName(boolean bound) {
-            this.artifactIdBoundToContentName = bound;
+        public Builder contentNameResolver(Supplier<ContentNameResolver> resolver) {
+            this.contentNameResolver = resolver;
             return this;
         }
 

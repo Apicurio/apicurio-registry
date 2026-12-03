@@ -25,6 +25,10 @@ public class SkillStructuredContentExtractor implements StructuredContentExtract
     public List<StructuredElement> extract(ContentHandle content) {
         try {
             SkillDocument skill = SkillDocument.parse(content.content());
+            if (!skill.getAnchorFields().isEmpty()) {
+                // The parsed values of anchored or aliased fields are not the ones written.
+                return Collections.emptyList();
+            }
             List<StructuredElement> elements = new ArrayList<>();
             for (String tool : skill.getAllowedTools()) {
                 elements.add(new StructuredElement("tool", tool));

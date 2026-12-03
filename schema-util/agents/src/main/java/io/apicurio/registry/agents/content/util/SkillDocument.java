@@ -46,6 +46,9 @@ public final class SkillDocument {
     public static final String METADATA = "metadata";
     public static final String ALLOWED_TOOLS = "allowed-tools";
 
+    /** Reported for frontmatter that uses YAML anchors or aliases. */
+    public static final String ANCHORS_NOT_ALLOWED = "YAML anchors and aliases are not allowed in SKILL.md frontmatter.";
+
     private static final String DELIMITER = "---";
     private static final char BOM = '\uFEFF';
     private static final int MAX_FRONTMATTER_CODE_POINTS = 64 * 1024;

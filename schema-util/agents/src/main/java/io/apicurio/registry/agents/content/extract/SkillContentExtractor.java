@@ -19,6 +19,10 @@ public class SkillContentExtractor implements ContentExtractor {
     public ExtractedMetaData extract(ContentHandle content) {
         try {
             SkillDocument skill = SkillDocument.parse(content.content());
+            if (!skill.getAnchorFields().isEmpty()) {
+                // The parsed values of anchored or aliased fields are not the ones written.
+                return null;
+            }
             String name = skill.getText(SkillDocument.NAME);
             String description = skill.getText(SkillDocument.DESCRIPTION);
             if (name == null && description == null) {

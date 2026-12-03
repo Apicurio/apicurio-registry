@@ -128,6 +128,38 @@ public class SkillArtifactTest extends AbstractResourceTestBase {
     }
 
     @Test
+    public void testAnchorsAreRejectedWithoutRules() throws Exception {
+        String groupId = newGroupId();
+        String anchored = "---\nname: &n pdf-processing\ndescription: *n\n---\nBody\n";
+        RuleViolationProblemDetails error = Assertions.assertThrows(RuleViolationProblemDetails.class,
+                () -> clientV3.groups().byGroupId(groupId).artifacts().post(createRequest(null, anchored)));
+        Assertions.assertEquals(400, error.getStatus());
+        Assertions.assertEquals("InvalidArtifactIdException: The artifact ID of this type is the name declared in"
+                + " the content, which cannot be determined: YAML anchors and aliases are not allowed in SKILL.md"
+                + " frontmatter.", error.getDetail());
+        assertGroupIsEmpty(groupId);
+    }
+
+    @Test
+    public void testUnparsableSkillWithoutIdIsRejected() throws Exception {
+        String groupId = newGroupId();
+        CreateArtifact request = createRequest(null, "# Just Markdown, no frontmatter\n");
+        request.setArtifactType(ArtifactType.SKILL);
+        RuleViolationProblemDetails error = Assertions.assertThrows(RuleViolationProblemDetails.class,
+                () -> clientV3.groups().byGroupId(groupId).artifacts().post(request));
+        Assertions.assertEquals(400, error.getStatus());
+        Assertions.assertEquals("InvalidArtifactIdException: The artifact ID of this type is the name declared in"
+                + " the content, which cannot be determined: SKILL.md must start with a YAML frontmatter line"
+                + " '---'.", error.getDetail());
+        assertGroupIsEmpty(groupId);
+    }
+
+    private void assertGroupIsEmpty(String groupId) throws Exception {
+        Assertions.assertEquals(0, clientV3.search().artifacts().get(config -> config.queryParameters.groupId = groupId)
+                .getCount());
+    }
+
+    @Test
     public void testOtherTypesKeepExplicitArtifactIds() throws Exception {
         String groupId = newGroupId();
         String content = "{\"name\": \"some-tool\", \"description\": \"d\", \"inputSchema\": {\"type\": \"object\"}}";

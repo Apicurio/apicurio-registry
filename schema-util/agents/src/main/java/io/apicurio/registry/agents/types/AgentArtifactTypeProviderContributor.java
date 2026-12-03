@@ -20,6 +20,7 @@ import io.apicurio.registry.agents.content.extract.ModelSchemaStructuredContentE
 import io.apicurio.registry.agents.content.extract.PromptTemplateContentExtractor;
 import io.apicurio.registry.agents.content.extract.PromptTemplateStructuredContentExtractor;
 import io.apicurio.registry.agents.content.extract.SkillContentExtractor;
+import io.apicurio.registry.agents.content.extract.SkillNameResolver;
 import io.apicurio.registry.agents.content.extract.SkillStructuredContentExtractor;
 import io.apicurio.registry.agents.content.refs.ModelSchemaReferenceFinder;
 import io.apicurio.registry.agents.content.refs.PromptTemplateReferenceFinder;
@@ -118,7 +119,7 @@ public class AgentArtifactTypeProviderContributor implements ArtifactTypeProvide
                 .validator(SkillContentValidator::new)
                 .extractor(SkillContentExtractor::new)
                 .structuredContentExtractor(SkillStructuredContentExtractor::new)
-                .artifactIdBoundToContentName(true)
+                .contentNameResolver(SkillNameResolver::new)
                 .build());
         return providers;
     }

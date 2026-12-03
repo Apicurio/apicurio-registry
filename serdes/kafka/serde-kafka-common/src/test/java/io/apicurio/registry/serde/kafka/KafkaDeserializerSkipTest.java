@@ -13,6 +13,7 @@ import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
+import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -24,16 +25,14 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * A record whose schema ID was written to the Kafka headers, read by a consumer configured with
- * {@code apicurio.registry.headers.enabled=false} (issue #8891): it can never be read, so with
- * {@code apicurio.registry.deserializer.on-error=skip} it is skipped instead of failing every poll.
+ * Issue #8891: a headers-mode record read by a consumer with headers disabled is skipped with on-error=skip.
  */
 class KafkaDeserializerSkipTest {
 
     private static final String TOPIC = "orders";
     private static final long GLOBAL_ID = 42;
 
-    /** An Avro-like body with no magic byte, as the producer writes it when the ID goes in the headers. */
+    /** Payload without magic byte, as written in headers mode. */
     private static final byte[] HEADERS_MODE_PAYLOAD = {0x0A, 'O', 'R', 'D', '-', '1'};
 
     private static RegistryClientFacade facade() {
@@ -107,7 +106,7 @@ class KafkaDeserializerSkipTest {
     void testHeadersModeRecordIsSkippedByAConsumerThatDoesNotReadHeaders() {
         try (KafkaDeserializer<String, String> deserializer = consumerDeserializer(false, "skip")) {
             assertNull(deserializer.deserialize(TOPIC, producerHeaders(), HEADERS_MODE_PAYLOAD));
-            // Every later poll returns the record again: it keeps being skipped rather than failing
+            // Redelivered: skipped again
             assertNull(deserializer.deserialize(TOPIC, producerHeaders(), HEADERS_MODE_PAYLOAD));
         }
     }
@@ -118,6 +117,32 @@ class KafkaDeserializerSkipTest {
             IllegalStateException e = assertThrows(IllegalStateException.class,
                     () -> deserializer.deserialize(TOPIC, producerHeaders(), HEADERS_MODE_PAYLOAD));
             assertEquals("artifact reference cannot be null", e.getMessage());
+        }
+    }
+
+    @Test
+    void testRecordWithMalformedSchemaHeaderIsSkipped() {
+        RecordHeaders malformed = new RecordHeaders();
+        malformed.add(KafkaSerdeHeaders.HEADER_VALUE_GLOBAL_ID, new byte[] {0, 42});
+
+        try (KafkaDeserializer<String, String> deserializer = consumerDeserializer(true, "skip")) {
+            assertNull(deserializer.deserialize(TOPIC, malformed, HEADERS_MODE_PAYLOAD));
+        }
+        try (KafkaDeserializer<String, String> deserializer = consumerDeserializer(true, null)) {
+            assertThrows(BufferUnderflowException.class,
+                    () -> deserializer.deserialize(TOPIC, malformed, HEADERS_MODE_PAYLOAD));
+        }
+    }
+
+    @Test
+    void testRecordWithoutMagicByteOrHeadersIsSkipped() {
+        try (KafkaDeserializer<String, String> deserializer = consumerDeserializer(false, "skip")) {
+            assertNull(deserializer.deserialize(TOPIC, null, HEADERS_MODE_PAYLOAD));
+        }
+        try (KafkaDeserializer<String, String> deserializer = consumerDeserializer(false, null)) {
+            IllegalStateException e = assertThrows(IllegalStateException.class,
+                    () -> deserializer.deserialize(TOPIC, null, HEADERS_MODE_PAYLOAD));
+            assertEquals("Headers cannot be null", e.getMessage());
         }
     }
 

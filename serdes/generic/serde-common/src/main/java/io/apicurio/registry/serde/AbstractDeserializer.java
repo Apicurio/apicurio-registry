@@ -1,6 +1,7 @@
 package io.apicurio.registry.serde;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.microsoft.kiota.ApiException;
 import io.apicurio.registry.contracts.rules.MigrationExecutor;
 import io.apicurio.registry.contracts.rules.RuleDefinition;
 import io.apicurio.registry.contracts.rules.RuleExecutionEngine;
@@ -25,11 +26,24 @@ import io.apicurio.registry.serde.tracing.SerDesAttributes;
 import io.apicurio.registry.serde.tracing.SerDesTracer;
 import io.opentelemetry.api.trace.Span;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static io.apicurio.registry.serde.BaseSerde.getByteBuffer;
@@ -45,6 +59,9 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
      * contentId=5 and globalId=5 could refer to different schemas, so we need to differentiate.
      */
     private record SchemaCacheKey(boolean isContentId, long id) {}
+
+    /** Max exceptions searched in a failure's cause and suppressed chain. */
+    private static final int MAX_FAILURE_CHAIN = 32;
 
     /**
      * Fast-path cache: maps schema ID (contentId or globalId) directly to resolved schema.
@@ -150,7 +167,7 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
             span.setAttribute(SerDesAttributes.DATA_SIZE, (long) data.length);
 
             ArtifactReference artifactReference = null;
-            SchemaLookupResult<T> schema;
+            SchemaLookupResult<T> schema = null;
             U result;
             try {
                 ByteBuffer buffer = getByteBuffer(data);
@@ -167,7 +184,11 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
 
                 result = readData(schema.getParsedSchema(), buffer, start, length);
             } catch (RuntimeException e) {
-                return onUnreadableRecord(topic, artifactReference, span, e);
+                if (recoversFrom(e)) {
+                    // The format recovers from this itself
+                    throw e;
+                }
+                return onUnreadableRecord(topic, artifactReference, span, e, schema != null);
             }
 
             if (contractRulesEnabled) {
@@ -189,7 +210,7 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
         return tracer.traceDeserialize(topic, span -> {
             span.setAttribute(SerDesAttributes.DATA_SIZE, (long) data.length);
 
-            SchemaLookupResult<T> schema;
+            SchemaLookupResult<T> schema = null;
             U result;
             try {
                 SchemaCacheKey cacheKey = getCacheKey(artifactReference);
@@ -204,7 +225,7 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
 
                 result = readData(schema.getParsedSchema(), buffer, start, length);
             } catch (RuntimeException e) {
-                return onUnreadableRecord(topic, artifactReference, span, e);
+                return onUnreadableRecord(topic, artifactReference, span, e, schema != null);
             }
 
             if (contractRulesEnabled) {
@@ -216,19 +237,81 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
     }
 
     /**
-     * Handles a record that could not be read: its schema could not be resolved or its payload could not
-     * be decoded. Rethrows the failure unless {@link SerdeConfig#DESERIALIZER_ON_ERROR} is {@code skip}, in
-     * which case the record is skipped: a warning is logged and {@code null} is returned, so that a record
-     * that can never be read does not block its partition.
+     * Skips an unreadable record (logs and returns {@code null}) if on-error is {@code skip} and the failure
+     * is permanent; otherwise rethrows it.
+     *
+     * @param decoding whether the failure comes from decoding the payload, which always recurs
      */
-    private U onUnreadableRecord(String topic, ArtifactReference reference, Span span, RuntimeException e) {
-        if (!skipUnreadableRecords) {
+    private U onUnreadableRecord(String topic, ArtifactReference reference, Span span, RuntimeException e,
+            boolean decoding) {
+        if (!skipUnreadableRecords || !decoding && isTransientRegistryFailure(e, true)) {
             throw e;
         }
         span.recordException(e);
         LOG.warning("Skipping a record on topic '" + topic + "' that cannot be deserialized ("
                 + describe(reference) + "): " + e);
         return null;
+    }
+
+    /**
+     * For callers that fail to read a record themselves (e.g. malformed headers): returns {@code null} if
+     * on-error is {@code skip} and the failure is not transient, otherwise throws {@code failure}.
+     */
+    public U handleUnreadableRecord(String topic, RuntimeException failure) {
+        if (!skipUnreadableRecords || isTransientRegistryFailure(failure, false)) {
+            throw failure;
+        }
+        LOG.warning("Skipping a record on topic '" + topic + "' that cannot be deserialized: " + failure);
+        return null;
+    }
+
+    /**
+     * Whether the format recovers from {@code failure} itself (e.g. the Protobuf fallback). Such failures
+     * are rethrown, not skipped; the format calls {@link #handleUnreadableRecord} if recovery fails.
+     */
+    protected boolean recoversFrom(RuntimeException failure) {
+        return false;
+    }
+
+    /**
+     * Whether the record may be readable later, so must not be skipped: a registry response other than 404,
+     * or a network failure or timeout, anywhere in the cause or suppressed chain.
+     *
+     * @param anyIoFailure count any {@link IOException}, not only socket/timeout ones (true during lookup)
+     */
+    static boolean isTransientRegistryFailure(Throwable failure, boolean anyIoFailure) {
+        Deque<Throwable> pending = new ArrayDeque<>();
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        pending.add(failure);
+        while (!pending.isEmpty() && seen.size() < MAX_FAILURE_CHAIN) {
+            Throwable t = pending.poll();
+            if (!seen.add(t)) {
+                continue;
+            }
+            if (t instanceof ApiException api) {
+                // An unknown status (0) counts as transient
+                if (api.getResponseStatusCode() != 404) {
+                    return true;
+                }
+            } else if (isNetworkFailure(t, anyIoFailure)) {
+                return true;
+            }
+            if (t.getCause() != null) {
+                pending.add(t.getCause());
+            }
+            pending.addAll(Arrays.asList(t.getSuppressed()));
+        }
+        return false;
+    }
+
+    private static boolean isNetworkFailure(Throwable t, boolean anyIoFailure) {
+        if (anyIoFailure && (t instanceof IOException || t instanceof UncheckedIOException)) {
+            return true;
+        }
+        // Vert.x is optional, so match its exceptions by package
+        return t instanceof SocketException || t instanceof SocketTimeoutException
+                || t instanceof UnknownHostException || t instanceof HttpTimeoutException
+                || t instanceof TimeoutException || t.getClass().getName().startsWith("io.vertx.");
     }
 
     protected SchemaLookupResult<T> resolve(String topic, byte[] data, ArtifactReference artifactReference) {

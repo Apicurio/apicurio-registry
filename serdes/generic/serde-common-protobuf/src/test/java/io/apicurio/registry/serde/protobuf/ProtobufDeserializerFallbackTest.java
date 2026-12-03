@@ -4,6 +4,7 @@ import com.google.protobuf.DescriptorProtos;
 import com.google.protobuf.Descriptors;
 import com.google.protobuf.DynamicMessage;
 import com.microsoft.kiota.ApiException;
+import com.microsoft.kiota.ApiExceptionBuilder;
 import io.apicurio.registry.serde.protobuf.ref.RefOuterClass.Ref;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -361,6 +362,11 @@ class ProtobufDeserializerFallbackTest {
      */
     private <T extends com.google.protobuf.Message> ProtobufDeserializer<T> createFallbackDeserializer(
             Class<T> returnClass, RuntimeException resolverFailure) {
+        return createFallbackDeserializer(returnClass, resolverFailure, Map.of());
+    }
+
+    private <T extends com.google.protobuf.Message> ProtobufDeserializer<T> createFallbackDeserializer(
+            Class<T> returnClass, RuntimeException resolverFailure, Map<String, Object> extraConfig) {
         ProtobufDeserializer<T> deserializer = new ProtobufDeserializer<>(
                 new ThrowingSchemaResolver<>(resolverFailure));
 
@@ -368,6 +374,7 @@ class ProtobufDeserializerFallbackTest {
         config.put("apicurio.registry.url", "http://localhost:99999/nonexistent");
         config.put("apicurio.registry.deserializer.value.return-class", returnClass);
         config.put(ProtobufDeserializerConfig.FALLBACK_ON_SCHEMA_ERROR, "true");
+        config.putAll(extraConfig);
 
         deserializer.configure(new io.apicurio.registry.serde.config.SerdeConfig(config), false);
         openDeserializers.add(deserializer);
@@ -432,6 +439,64 @@ class ProtobufDeserializerFallbackTest {
             c = c.getCause();
         }
         return false;
+    }
+
+    // =========================================================================
+    // Interaction with apicurio.registry.deserializer.on-error=skip
+    // =========================================================================
+
+    private static final Map<String, Object> SKIP = Map.of("apicurio.registry.deserializer.on-error", "skip");
+
+    /** Invalid protobuf (field 0). */
+    private static final byte[] NOT_PROTOBUF = {0x00, 0x00, 0x00};
+
+    /** Skip does not bypass the fallback. */
+    @Test
+    void testSkipDoesNotPreventFallback() throws Exception {
+        DescriptorProtos.FileDescriptorProto testMessage = DescriptorProtos.FileDescriptorProto.newBuilder()
+                .setName("not-skipped.proto")
+                .build();
+        byte[] wireFormatBytes = buildApicurioWireFormat(testMessage.toByteArray(), 3, "Test");
+
+        for (RuntimeException failure : List.of(schemaNotFound(), registryUnreachable(), missingTransitiveImport())) {
+            ProtobufDeserializer<DescriptorProtos.FileDescriptorProto> deserializer = createFallbackDeserializer(
+                    DescriptorProtos.FileDescriptorProto.class, failure, SKIP);
+
+            DescriptorProtos.FileDescriptorProto result = deserializer.deserializeData("test-topic",
+                    wireFormatBytes);
+
+            assertEquals("not-skipped.proto", result.getName(), "fallback after " + failure);
+        }
+    }
+
+    /** Fallback fails on a permanent error: skipped. */
+    @Test
+    void testSkipAppliesWhenFallbackFailsOnPermanentError() throws Exception {
+        byte[] wireFormatBytes = buildApicurioWireFormat(NOT_PROTOBUF, 3, "Test");
+        ApiException notFound = new ApiExceptionBuilder().withMessage("Not found").withResponseStatusCode(404)
+                .build();
+
+        for (RuntimeException failure : List.of(notFound, missingTransitiveImport())) {
+            ProtobufDeserializer<DescriptorProtos.FileDescriptorProto> deserializer = createFallbackDeserializer(
+                    DescriptorProtos.FileDescriptorProto.class, failure, SKIP);
+
+            assertNull(deserializer.deserializeData("test-topic", wireFormatBytes), "skip after " + failure);
+        }
+    }
+
+    /** Fallback fails on a transient error: not skipped. */
+    @Test
+    void testSkipDoesNotApplyWhenFallbackFailsOnTransientError() throws Exception {
+        byte[] wireFormatBytes = buildApicurioWireFormat(NOT_PROTOBUF, 3, "Test");
+        ApiException unavailable = new ApiExceptionBuilder().withMessage("Service Unavailable")
+                .withResponseStatusCode(503).build();
+
+        ProtobufDeserializer<DescriptorProtos.FileDescriptorProto> deserializer = createFallbackDeserializer(
+                DescriptorProtos.FileDescriptorProto.class, unavailable, SKIP);
+
+        RuntimeException thrown = assertThrows(RuntimeException.class,
+                () -> deserializer.deserializeData("test-topic", wireFormatBytes));
+        assertSame(unavailable, thrown.getSuppressed()[0]);
     }
 
     /**

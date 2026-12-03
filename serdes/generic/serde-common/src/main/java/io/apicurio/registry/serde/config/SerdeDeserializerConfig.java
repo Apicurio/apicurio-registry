@@ -29,10 +29,9 @@ public class SerdeDeserializerConfig extends SerdeConfig {
     }
 
     /**
-     * Whether records that cannot be read are skipped ({@code null} is returned) rather than failing the
-     * deserialization. See {@link SerdeConfig#DESERIALIZER_ON_ERROR}.
+     * Whether unreadable records are skipped. See {@link SerdeConfig#DESERIALIZER_ON_ERROR}.
      *
-     * @throws IllegalArgumentException if the configured value is neither {@code fail} nor {@code skip}
+     * @throws IllegalArgumentException if the value is neither {@code fail} nor {@code skip}
      */
     public boolean skipUnreadableRecords() {
         String value = String.valueOf(this.getObject(DESERIALIZER_ON_ERROR)).trim().toLowerCase(Locale.ROOT);

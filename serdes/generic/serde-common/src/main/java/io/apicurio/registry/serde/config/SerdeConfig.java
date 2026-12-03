@@ -160,12 +160,9 @@ public class SerdeConfig extends SchemaResolverConfig {
     public static final String DESERIALIZER_SPECIFIC_VALUE_RETURN_CLASS = "apicurio.registry.deserializer.value.return-class";
 
     /**
-     * Only applicable for deserializers. What the deserializer does with a record it cannot read: one whose
-     * schema cannot be resolved (a deleted schema, a missing or unknown schema ID, a producer that wrote the
-     * ID in headers while this consumer reads it from the payload) or whose payload cannot be decoded.
-     * {@code fail} (the default) throws, as before. {@code skip} logs a warning and returns {@code null},
-     * so that the consumer moves past the record instead of receiving it again on every poll. Failures of
-     * contract rules are not affected: they follow {@link #CONTRACT_RULES_FAIL_ON_ERROR}.
+     * Only applicable for deserializers. What to do with a record whose schema cannot be resolved or whose
+     * payload cannot be decoded: {@code fail} (default) throws; {@code skip} logs a warning and returns
+     * {@code null}. Transient registry failures (non-404 responses, network errors) are never skipped.
      */
     public static final String DESERIALIZER_ON_ERROR = "apicurio.registry.deserializer.on-error";
     public static final String DESERIALIZER_ON_ERROR_FAIL = "fail";

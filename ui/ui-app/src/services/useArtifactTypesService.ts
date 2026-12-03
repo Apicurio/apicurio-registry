@@ -27,6 +27,7 @@ export class ArtifactTypes {
     public static ODCS_CONTRACT = "ODCS_CONTRACT";
     public static MODEL_SCHEMA = "MODEL_SCHEMA";
     public static PROMPT_TEMPLATE = "PROMPT_TEMPLATE";
+    public static SKILL = "SKILL";
 
     public static getTitle(type: string): string {
         let title: string = type;
@@ -90,6 +91,9 @@ export class ArtifactTypes {
                 break;
             case "PROMPT_TEMPLATE":
                 title = "Prompt Template";
+                break;
+            case "SKILL":
+                title = "Agent Skill";
                 break;
         }
         return title;
@@ -158,6 +162,9 @@ export class ArtifactTypes {
             case "PROMPT_TEMPLATE":
                 title = "Prompt Template";
                 break;
+            case "SKILL":
+                title = "Agent Skill";
+                break;
         }
         return title;
     }
@@ -172,7 +179,7 @@ export class ArtifactTypes {
             ArtifactTypes.KCONNECT, ArtifactTypes.WSDL, ArtifactTypes.XSD,
             ArtifactTypes.XML, ArtifactTypes.THRIFT, ArtifactTypes.AGENT_CARD,
             ArtifactTypes.MCP_TOOL, ArtifactTypes.MCP_SERVER, ArtifactTypes.MODEL_SCHEMA,
-            ArtifactTypes.PROMPT_TEMPLATE
+            ArtifactTypes.PROMPT_TEMPLATE, ArtifactTypes.SKILL
         ];
     }
 

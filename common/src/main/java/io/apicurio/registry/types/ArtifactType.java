@@ -74,4 +74,7 @@ public class ArtifactType {
     /** Apache Thrift interface definition language (IDL). */
     public static final String THRIFT = "THRIFT";
 
+    /** Agent Skill: a {@code SKILL.md} file as defined by the Agent Skills specification (agentskills.io). */
+    public static final String SKILL = "SKILL";
+
 }

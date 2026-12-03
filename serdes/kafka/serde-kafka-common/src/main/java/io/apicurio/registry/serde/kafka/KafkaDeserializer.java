@@ -48,16 +48,21 @@ public class KafkaDeserializer<T, U> implements Deserializer<U> {
         }
         ArtifactReference artifactReference = null;
         if (headersHandler != null && headers != null) {
-            artifactReference = headersHandler.readHeaders(headers);
+            try {
+                artifactReference = headersHandler.readHeaders(headers);
+            } catch (RuntimeException e) {
+                return delegatedDeserializer.handleUnreadableRecord(topic, e);
+            }
 
             if (artifactReference.hasValue()) {
                 return delegatedDeserializer.readData(topic, data, artifactReference);
             }
         }
-        if (data[0] == BaseSerde.MAGIC_BYTE) {
+        if (data.length > 0 && data[0] == BaseSerde.MAGIC_BYTE) {
             return deserialize(topic, data);
         } else if (headers == null) {
-            throw new IllegalStateException("Headers cannot be null");
+            return delegatedDeserializer.handleUnreadableRecord(topic,
+                    new IllegalStateException("Headers cannot be null"));
         } else {
             // try to read data even if artifactReference has no value, maybe there is a
             // fallbackArtifactProvider configured

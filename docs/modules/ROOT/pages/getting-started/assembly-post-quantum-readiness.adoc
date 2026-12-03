@@ -127,4 +127,29 @@ are fixed when the binary is built, so `-Djdk.tls.namedGroups` has no effect at 
 Both adapters of the Java SDK load PEM client keys (`keystorePem()` and `keystorePemContent()`) in
 PKCS#8 format for RSA, EC, EdDSA, ML-DSA (on Java 24 and later), and DSA. Loading an ML-DSA key does
 not make it usable for TLS client authentication: the Java TLS implementation does not yet support
-ML-DSA signature schemes.
+ML-DSA signature schemes (see <<registry-pqc-signatures_{context}>>).
+
+[id="registry-pqc-signatures_{context}"]
+== Post-quantum signatures for certificates and tokens
+
+Signatures are less urgent than key exchange. To forge a signature, an attacker needs a quantum
+computer at the time of the attack. Recorded traffic does not help. Migrating signatures requires
+support across the whole stack, not only in your certificate authority or identity provider:
+
+* *TLS certificates:* the Java runtime can load ML-DSA keys and certificates (Java 24 and later), but
+its TLS implementation does not yet support ML-DSA signature schemes for TLS authentication
+(OpenJDK 25.0.5 offers only classical schemes such as ECDSA, RSA-PSS, and EdDSA). Do not switch the
+{registry} server or client certificates to ML-DSA, even if your certificate authority can issue them:
+TLS handshakes would fail. Keep RSA or ECDSA certificates until a {registry} release runs on a Java
+runtime with ML-DSA TLS signature schemes, and every client also supports them.
+* *Access tokens:* {registry} verifies JSON Web Tokens (JWTs) with the keys that the OIDC provider
+publishes in its JSON Web Key Set (JWKS). When `quarkus.oidc.token.signature-algorithm` is not set,
+the Quarkus OIDC extension accepts only RS256, RS384, RS512, ES256, ES384, ES512, PS256, PS384, PS512,
+and EdDSA. ML-DSA tokens are rejected, so do not switch your OIDC provider to ML-DSA token signing on
+its own. That migration requires all of the following first:
+** ML-DSA algorithm identifiers standardized for JOSE.
+** A Quarkus OIDC and SmallRye JWT version that accepts them, shipped in a {registry} release.
+** An OIDC provider that issues ML-DSA-signed tokens.
++
+IMPORTANT: Do not set `quarkus.oidc.token.signature-algorithm` unless you need to. It restricts
+{registry} to a single algorithm and makes the later migration harder.

@@ -64,3 +64,24 @@ JAVA_OPTS_APPEND=-Djdk.tls.namedGroups=x25519,secp256r1,secp384r1
 
 At startup, {registry} logs whether hybrid key exchange is enabled.
 The JVM disables hybrid key exchange in FIPS mode.
+
+
+// con-upgrading-to-3-5-clients
+[id="upgrading-to-3-5-clients_{context}"]
+== Changes for client applications in {registry} 3.5
+
+:_mod-docs-content-type: CONCEPT
+
+[role="_abstract"]
+Client applications need no changes for most deployments.
+The following changes can affect clients that use PEM client certificates or the CLI.
+
+PEM client keys in the Java SDK::
+Both HTTP adapters of the Java SDK now load PEM client keys (`keystorePem()` and `keystorePemContent()`) in the same way.
+The Vert.x adapter now accepts EdDSA and ML-DSA keys in addition to RSA and EC keys.
+An invalid PEM certificate or key now fails when you create the client.
+A relative path that does not exist on the file system is still resolved from the classpath.
+
+{registry} CLI::
+The native CLI binaries are built with Mandrel for OpenJDK 25.0.5 instead of GraalVM Community Edition, so they negotiate post-quantum hybrid TLS key exchange.
+The key exchange groups of a native binary are fixed when it is built: `-Djdk.tls.namedGroups` has no effect at runtime.

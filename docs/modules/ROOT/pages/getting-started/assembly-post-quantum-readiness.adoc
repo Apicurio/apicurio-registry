@@ -100,3 +100,31 @@ terminate TLS. OpenSSL 3.5 and later supports `X25519MLKEM768`.
 ----
 openssl s_client -connect <registry-host>:443 -tls1_3 -groups X25519MLKEM768
 ----
+
+[id="registry-pqc-clients_{context}"]
+== Client applications
+
+Clients negotiate hybrid key exchange when their TLS stack supports `X25519MLKEM768`. None of the
+{registry} SDKs restrict the key exchange groups, so no {registry} configuration is required:
+
+[cols="2,3",options="header"]
+|===
+|Client |Requirement
+|Java SDK (JDK and Vert.x adapters), Kafka serializers and deserializers, Maven plug-in
+|OpenJDK 25.0.5 or later, or OpenJDK 27 or later.
+|{registry} CLI (native binary)
+|None. The binary is built with Mandrel for OpenJDK 25.0.5 or later. Its TLS key exchange groups
+are fixed when the binary is built, so `-Djdk.tls.namedGroups` has no effect at runtime.
+|Go SDK
+|Go 1.24 or later.
+|Python SDK
+|Python linked against OpenSSL 3.5 or later. Check with
+`python -c "import ssl; print(ssl.OPENSSL_VERSION)"`.
+|TypeScript SDK
+|Node.js built with OpenSSL 3.5 or later (check `process.versions.openssl`), or a current browser.
+|===
+
+Both adapters of the Java SDK load PEM client keys (`keystorePem()` and `keystorePemContent()`) in
+PKCS#8 format for RSA, EC, EdDSA, ML-DSA (on Java 24 and later), and DSA. Loading an ML-DSA key does
+not make it usable for TLS client authentication: the Java TLS implementation does not yet support
+ML-DSA signature schemes.

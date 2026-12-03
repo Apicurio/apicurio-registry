@@ -23,6 +23,7 @@ import io.apicurio.registry.serde.fallback.DefaultFallbackArtifactProvider;
 import io.apicurio.registry.serde.fallback.FallbackArtifactProvider;
 import io.apicurio.registry.serde.tracing.SerDesAttributes;
 import io.apicurio.registry.serde.tracing.SerDesTracer;
+import io.opentelemetry.api.trace.Span;
 
 import java.nio.ByteBuffer;
 import java.time.Duration;
@@ -62,6 +63,7 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
     private ContractRuleLoader ruleLoader;
     private ContractRuleCoordinatesResolver coordinatesResolver;
     private DeadLetterQueue deadLetterQueue;
+    private boolean skipUnreadableRecords = false;
     private final AtomicBoolean unsupportedMigrationWarned = new AtomicBoolean();
 
     public AbstractDeserializer() {
@@ -123,6 +125,7 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
 
     private void configureDeserialization(SerdeConfig config, boolean isKey) {
         SerdeDeserializerConfig deserializerConfig = new SerdeDeserializerConfig(config.originals());
+        skipUnreadableRecords = deserializerConfig.skipUnreadableRecords();
 
         Object fallbackProvider = deserializerConfig.getFallbackArtifactProvider();
         Utils.instantiate(FallbackArtifactProvider.class, fallbackProvider,
@@ -146,19 +149,26 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
         return tracer.traceDeserialize(topic, span -> {
             span.setAttribute(SerDesAttributes.DATA_SIZE, (long) data.length);
 
-            ByteBuffer buffer = getByteBuffer(data);
-            ArtifactReference artifactReference = baseSerde.getIdHandler().readId(buffer);
+            ArtifactReference artifactReference = null;
+            SchemaLookupResult<T> schema;
+            U result;
+            try {
+                ByteBuffer buffer = getByteBuffer(data);
+                artifactReference = baseSerde.getIdHandler().readId(buffer);
 
-            SchemaCacheKey cacheKey = getCacheKey(artifactReference);
-            boolean cacheHit = cacheKey != null && fastPathCache.containsKey(cacheKey);
+                SchemaCacheKey cacheKey = getCacheKey(artifactReference);
+                boolean cacheHit = cacheKey != null && fastPathCache.containsKey(cacheKey);
 
-            SchemaLookupResult<T> schema = resolve(topic, data, artifactReference);
-            SerDesTracer.setSchemaAttributes(span, schema, cacheHit);
+                schema = resolve(topic, data, artifactReference);
+                SerDesTracer.setSchemaAttributes(span, schema, cacheHit);
 
-            int length = buffer.limit() - 1 - baseSerde.getIdHandler().idSize(artifactReference, buffer);
-            int start = buffer.position() + buffer.arrayOffset();
+                int length = buffer.limit() - 1 - baseSerde.getIdHandler().idSize(artifactReference, buffer);
+                int start = buffer.position() + buffer.arrayOffset();
 
-            U result = readData(schema.getParsedSchema(), buffer, start, length);
+                result = readData(schema.getParsedSchema(), buffer, start, length);
+            } catch (RuntimeException e) {
+                return onUnreadableRecord(topic, artifactReference, span, e);
+            }
 
             if (contractRulesEnabled) {
                 return executeContractRulesForRead(topic, data, artifactReference, schema, result);
@@ -179,17 +189,23 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
         return tracer.traceDeserialize(topic, span -> {
             span.setAttribute(SerDesAttributes.DATA_SIZE, (long) data.length);
 
-            SchemaCacheKey cacheKey = getCacheKey(artifactReference);
-            boolean cacheHit = cacheKey != null && fastPathCache.containsKey(cacheKey);
+            SchemaLookupResult<T> schema;
+            U result;
+            try {
+                SchemaCacheKey cacheKey = getCacheKey(artifactReference);
+                boolean cacheHit = cacheKey != null && fastPathCache.containsKey(cacheKey);
 
-            SchemaLookupResult<T> schema = resolve(topic, data, artifactReference);
-            SerDesTracer.setSchemaAttributes(span, schema, cacheHit);
+                schema = resolve(topic, data, artifactReference);
+                SerDesTracer.setSchemaAttributes(span, schema, cacheHit);
 
-            ByteBuffer buffer = ByteBuffer.wrap(data);
-            int length = buffer.limit();
-            int start = buffer.position();
+                ByteBuffer buffer = ByteBuffer.wrap(data);
+                int length = buffer.limit();
+                int start = buffer.position();
 
-            U result = readData(schema.getParsedSchema(), buffer, start, length);
+                result = readData(schema.getParsedSchema(), buffer, start, length);
+            } catch (RuntimeException e) {
+                return onUnreadableRecord(topic, artifactReference, span, e);
+            }
 
             if (contractRulesEnabled) {
                 return executeContractRulesForRead(topic, data, artifactReference, schema, result);
@@ -197,6 +213,22 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
 
             return result;
         });
+    }
+
+    /**
+     * Handles a record that could not be read: its schema could not be resolved or its payload could not
+     * be decoded. Rethrows the failure unless {@link SerdeConfig#DESERIALIZER_ON_ERROR} is {@code skip}, in
+     * which case the record is skipped: a warning is logged and {@code null} is returned, so that a record
+     * that can never be read does not block its partition.
+     */
+    private U onUnreadableRecord(String topic, ArtifactReference reference, Span span, RuntimeException e) {
+        if (!skipUnreadableRecords) {
+            throw e;
+        }
+        span.recordException(e);
+        LOG.warning("Skipping a record on topic '" + topic + "' that cannot be deserialized ("
+                + describe(reference) + "): " + e);
+        return null;
     }
 
     protected SchemaLookupResult<T> resolve(String topic, byte[] data, ArtifactReference artifactReference) {

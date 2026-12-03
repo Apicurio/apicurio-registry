@@ -2,11 +2,12 @@ package io.apicurio.registry.client.common;
 
 import com.microsoft.kiota.RequestAdapter;
 import io.apicurio.registry.client.common.auth.VertXAuthFactory;
+import io.apicurio.registry.client.common.util.PemSupport;
 import io.kiota.http.vertx.VertXRequestAdapter;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.net.JksOptions;
-import io.vertx.core.net.PemKeyCertOptions;
+import io.vertx.core.net.KeyCertOptions;
 import io.vertx.core.net.PemTrustOptions;
 import io.vertx.core.net.PfxOptions;
 import io.vertx.core.net.ProxyOptions;
@@ -14,6 +15,7 @@ import io.vertx.ext.web.client.WebClient;
 import io.vertx.ext.web.client.WebClientOptions;
 import io.vertx.ext.web.client.WebClientSession;
 
+import javax.net.ssl.KeyManagerFactory;
 import java.lang.annotation.Annotation;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -233,20 +235,34 @@ public final class VertxAdapterFactory {
                 webClientOptions.setKeyCertOptions(pfxKeyStoreOptions);
                 break;
             case PEM:
-                PemKeyCertOptions pemKeyCertOptions = new PemKeyCertOptions();
-                if (options.getPemClientCertContent() != null && options.getPemClientKeyContent() != null) {
-                    Buffer certBuffer = Buffer.buffer(options.getPemClientCertContent());
-                    Buffer keyBuffer = Buffer.buffer(options.getPemClientKeyContent());
-                    pemKeyCertOptions.addCertValue(certBuffer);
-                    pemKeyCertOptions.addKeyValue(keyBuffer);
-                } else if (options.getPemClientCertPath() != null && options.getPemClientKeyPath() != null) {
-                    pemKeyCertOptions.addCertPath(options.getPemClientCertPath());
-                    pemKeyCertOptions.addKeyPath(options.getPemClientKeyPath());
-                }
-                webClientOptions.setKeyCertOptions(pemKeyCertOptions);
+                webClientOptions.setKeyCertOptions(pemKeyCertOptions(options));
                 break;
             case NONE:
                 break;
+        }
+    }
+
+    /**
+     * Loads the PEM client certificate and key with {@link PemSupport} rather than Vert.x
+     * {@code PemKeyCertOptions}, which only accepts RSA and EC keys, so that EdDSA and ML-DSA client
+     * keys work with this adapter too.
+     */
+    static KeyCertOptions pemKeyCertOptions(RegistryClientOptions options) {
+        try {
+            String certContent;
+            String keyContent;
+            if (options.getPemClientCertContent() != null && options.getPemClientKeyContent() != null) {
+                certContent = options.getPemClientCertContent();
+                keyContent = options.getPemClientKeyContent();
+            } else {
+                certContent = PemSupport.readFile(options.getPemClientCertPath());
+                keyContent = PemSupport.readFile(options.getPemClientKeyPath());
+            }
+            KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+            kmf.init(PemSupport.clientKeyStore(certContent, keyContent), new char[0]);
+            return KeyCertOptions.wrap(kmf);
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to load PEM client certificate: " + e.getMessage(), e);
         }
     }
 

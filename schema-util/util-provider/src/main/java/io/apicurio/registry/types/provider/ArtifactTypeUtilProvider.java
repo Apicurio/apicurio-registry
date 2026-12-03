@@ -64,4 +64,16 @@ public interface ArtifactTypeUtilProvider {
     default Set<String> getFileExtensions() {
         return Set.of();
     }
+
+    /**
+     * Indicates whether the artifact ID of this type is bound to the name declared in the content, as
+     * returned by {@link #getContentExtractor()}. When {@code true}, the registry uses that name as the
+     * artifact ID when a create request omits one, and rejects a create or a new version whose content
+     * declares a name different from the artifact ID. Most types return {@code false}.
+     *
+     * @return whether the artifact ID must equal the name extracted from the content
+     */
+    default boolean isArtifactIdBoundToContentName() {
+        return false;
+    }
 }

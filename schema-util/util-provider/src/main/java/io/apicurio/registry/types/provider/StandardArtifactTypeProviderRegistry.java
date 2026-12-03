@@ -283,7 +283,8 @@ public class StandardArtifactTypeProviderRegistry {
             ArtifactType.MODEL_SCHEMA,
             ArtifactType.PROMPT_TEMPLATE,
             ArtifactType.ODCS_CONTRACT,
-            ArtifactType.THRIFT
+            ArtifactType.THRIFT,
+            ArtifactType.SKILL
     );
 
     private static final List<String> ORDERED_TYPES = orderTypes(PROVIDERS.keySet());

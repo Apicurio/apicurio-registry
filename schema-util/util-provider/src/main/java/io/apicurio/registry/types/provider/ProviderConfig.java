@@ -35,6 +35,7 @@ public final class ProviderConfig {
     private final Set<String> contentTypes;
     private final Set<String> fileExtensions;
     private final boolean supportsReferencesWithContext;
+    private final boolean artifactIdBoundToContentName;
     private final Supplier<ContentAccepter> accepter;
     private final Supplier<CompatibilityChecker> compatibilityChecker;
     private final Supplier<ContentCanonicalizer> canonicalizer;
@@ -49,6 +50,7 @@ public final class ProviderConfig {
         this.contentTypes = builder.contentTypes;
         this.fileExtensions = builder.fileExtensions;
         this.supportsReferencesWithContext = builder.supportsReferencesWithContext;
+        this.artifactIdBoundToContentName = builder.artifactIdBoundToContentName;
         this.accepter = builder.accepter;
         this.compatibilityChecker = builder.compatibilityChecker;
         this.canonicalizer = builder.canonicalizer;
@@ -85,6 +87,15 @@ public final class ProviderConfig {
      */
     public boolean supportsReferencesWithContext() {
         return supportsReferencesWithContext;
+    }
+
+    /**
+     * Indicates whether the artifact ID must equal the name extracted from the content.
+     *
+     * @return {@code true} if the artifact ID is bound to the content name; otherwise {@code false}
+     */
+    public boolean isArtifactIdBoundToContentName() {
+        return artifactIdBoundToContentName;
     }
 
     /**
@@ -175,6 +186,7 @@ public final class ProviderConfig {
         private Set<String> contentTypes = Set.of();
         private Set<String> fileExtensions = Set.of();
         private boolean supportsReferencesWithContext = false;
+        private boolean artifactIdBoundToContentName = false;
         private Supplier<ContentAccepter> accepter = () -> NoOpContentAccepter.INSTANCE;
         private Supplier<CompatibilityChecker> compatibilityChecker = () -> NoopCompatibilityChecker.INSTANCE;
         private Supplier<ContentCanonicalizer> canonicalizer = () -> NoOpContentCanonicalizer.INSTANCE;
@@ -215,6 +227,18 @@ public final class ProviderConfig {
          */
         public Builder supportsReferencesWithContext(boolean supports) {
             this.supportsReferencesWithContext = supports;
+            return this;
+        }
+
+        /**
+         * Sets whether the artifact ID must equal the name extracted from the content.
+         *
+         * @param bound whether the artifact ID is bound to the content name
+         * @return this builder
+         * @see ArtifactTypeUtilProvider#isArtifactIdBoundToContentName()
+         */
+        public Builder artifactIdBoundToContentName(boolean bound) {
+            this.artifactIdBoundToContentName = bound;
             return this;
         }
 

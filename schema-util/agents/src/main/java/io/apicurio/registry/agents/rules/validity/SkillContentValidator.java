@@ -54,8 +54,7 @@ public class SkillContentValidator implements ContentValidator {
         if (!skill.getAnchorFields().isEmpty()) {
             Set<RuleViolation> anchors = new LinkedHashSet<>();
             for (String field : skill.getAnchorFields()) {
-                anchors.add(new RuleViolation("YAML anchors and aliases are not allowed in SKILL.md frontmatter.",
-                        "/" + escape(field)));
+                anchors.add(new RuleViolation(SkillDocument.ANCHORS_NOT_ALLOWED, "/" + escape(field)));
             }
             throw new RuleViolationException("Invalid Agent Skill", RuleType.VALIDITY, level.name(), anchors);
         }

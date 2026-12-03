@@ -377,6 +377,9 @@ error `400`.
 
 * When you update the content of a draft version, or publish a draft, whose `name` differs from the artifact ID,
 the request fails with HTTP error `400`.
+* When the name cannot be determined, because the frontmatter is missing or cannot be parsed, uses YAML anchors
+or aliases, or has no `name` string, the request fails with HTTP error `400`. {registry} does not generate an
+artifact ID for such content, even when you set the artifact type to `SKILL` explicitly.
 
 These checks apply in the v3 REST API whether or not rules are configured. They do not apply to the v2 REST API,
 to imports, or to artifacts loaded by GitOps or polling storage; artifacts written that way can have an artifact

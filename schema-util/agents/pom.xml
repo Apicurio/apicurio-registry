@@ -42,6 +42,13 @@
       <artifactId>apicurio-registry-common</artifactId>
     </dependency>
 
+    <!-- SkillDocument reads SnakeYAML parser events directly; pinned like schema-util-common and app -->
+    <dependency>
+      <groupId>org.yaml</groupId>
+      <artifactId>snakeyaml</artifactId>
+      <version>${snakeyaml.version}</version>
+    </dependency>
+
     <dependency>
       <groupId>org.slf4j</groupId>
       <artifactId>slf4j-api</artifactId>

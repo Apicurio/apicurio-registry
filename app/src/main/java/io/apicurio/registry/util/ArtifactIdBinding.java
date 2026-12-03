@@ -1,14 +1,16 @@
 package io.apicurio.registry.util;
 
 import io.apicurio.registry.content.ContentHandle;
-import io.apicurio.registry.content.extract.ExtractedMetaData;
+import io.apicurio.registry.content.extract.ContentNameResolver;
+import io.apicurio.registry.content.extract.UnresolvableContentNameException;
 import io.apicurio.registry.storage.error.InvalidArtifactIdException;
 import io.apicurio.registry.types.provider.ArtifactTypeUtilProvider;
 
 /**
- * Applies {@link ArtifactTypeUtilProvider#isArtifactIdBoundToContentName()}: for artifact types whose content
- * declares their identity (for example an Agent Skill's {@code name}), the artifact ID must equal that name.
- * Types that do not opt in are never affected.
+ * Applies {@link ArtifactTypeUtilProvider#getContentNameResolver()}: for artifact types whose content declares
+ * their identity (for example an Agent Skill's {@code name}), the artifact ID must equal that name. Content whose
+ * name cannot be resolved is rejected rather than stored under an ID that was not derived from it. Types without
+ * a resolver are never affected.
  */
 public final class ArtifactIdBinding {
 
@@ -20,10 +22,11 @@ public final class ArtifactIdBinding {
      *
      * @param provider the provider of the artifact's type
      * @param requestedId the artifact ID in the request, possibly {@code null} or blank
-     * @param content the content of the first version, possibly {@code null}
+     * @param content the content of the first version, possibly {@code null} (no first version)
      * @return the name declared in the content when the type binds the artifact ID to it and no ID was
      *         requested; otherwise {@code requestedId}
-     * @throws InvalidArtifactIdException if the requested ID differs from the name declared in the content
+     * @throws InvalidArtifactIdException if the type binds the artifact ID to the content name and the name
+     *         cannot be resolved or differs from the requested ID
      */
     public static String resolve(ArtifactTypeUtilProvider provider, String requestedId, ContentHandle content) {
         String name = boundName(provider, content);
@@ -38,9 +41,10 @@ public final class ArtifactIdBinding {
     }
 
     /**
-     * Checks that the content of a new version declares the name the artifact is bound to.
+     * Checks that the content of a new or updated version declares the name the artifact is bound to.
      *
-     * @throws InvalidArtifactIdException if the type binds the artifact ID to the content name and they differ
+     * @throws InvalidArtifactIdException if the type binds the artifact ID to the content name and the name
+     *         cannot be resolved or differs from the artifact ID
      */
     public static void verify(ArtifactTypeUtilProvider provider, String artifactId, ContentHandle content) {
         String name = boundName(provider, content);
@@ -50,14 +54,16 @@ public final class ArtifactIdBinding {
     }
 
     private static String boundName(ArtifactTypeUtilProvider provider, ContentHandle content) {
-        if (provider == null || content == null || !provider.isArtifactIdBoundToContentName()) {
+        ContentNameResolver resolver = provider == null ? null : provider.getContentNameResolver();
+        if (resolver == null || content == null) {
             return null;
         }
-        ExtractedMetaData metaData = provider.getContentExtractor().extract(content);
-        if (metaData == null || metaData.getName() == null || metaData.getName().isEmpty()) {
-            return null;
+        try {
+            return resolver.resolveName(content);
+        } catch (UnresolvableContentNameException e) {
+            throw new InvalidArtifactIdException("The artifact ID of this type is the name declared in the content,"
+                    + " which cannot be determined: " + e.getMessage());
         }
-        return metaData.getName();
     }
 
     private static void requireMatch(String artifactId, String name) {

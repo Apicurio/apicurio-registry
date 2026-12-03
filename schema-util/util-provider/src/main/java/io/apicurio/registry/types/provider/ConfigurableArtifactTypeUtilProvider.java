@@ -6,6 +6,7 @@ import io.apicurio.registry.content.ContentAccepter;
 import io.apicurio.registry.content.canon.ContentCanonicalizer;
 import io.apicurio.registry.content.dereference.ContentDereferencer;
 import io.apicurio.registry.content.extract.ContentExtractor;
+import io.apicurio.registry.content.extract.ContentNameResolver;
 import io.apicurio.registry.content.extract.StructuredContentExtractor;
 import io.apicurio.registry.content.refs.ReferenceArtifactIdentifierExtractor;
 import io.apicurio.registry.content.refs.ReferenceFinder;
@@ -71,8 +72,8 @@ public class ConfigurableArtifactTypeUtilProvider extends AbstractArtifactTypeUt
     }
 
     @Override
-    public boolean isArtifactIdBoundToContentName() {
-        return config.isArtifactIdBoundToContentName();
+    public ContentNameResolver getContentNameResolver() {
+        return config.getContentNameResolver() == null ? null : config.getContentNameResolver().get();
     }
 
     /**

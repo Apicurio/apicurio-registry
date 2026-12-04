@@ -14,6 +14,7 @@ import io.apicurio.registry.operator.resource.app.AppServiceAccountResource;
 import io.apicurio.registry.operator.resource.app.AppServiceResource;
 import io.apicurio.registry.operator.resource.app.GitOpsSshServiceResource;
 import io.apicurio.registry.operator.resource.app.GitOpsValidateHmacSecretResource;
+import io.apicurio.registry.operator.resource.app.GitOpsPersistentVolumeClaimResource;
 import io.apicurio.registry.operator.resource.consoleplugin.ConsolePluginDeploymentResource;
 import io.apicurio.registry.operator.resource.consoleplugin.ConsolePluginServiceResource;
 import io.apicurio.registry.operator.resource.ui.UIDeploymentResource;
@@ -47,6 +48,7 @@ import static io.apicurio.registry.operator.resource.ActivationConditions.AppNet
 import static io.apicurio.registry.operator.resource.ActivationConditions.AppPodDisruptionBudgetActivationCondition;
 import static io.apicurio.registry.operator.resource.ActivationConditions.GitOpsSshServiceActivationCondition;
 import static io.apicurio.registry.operator.resource.ActivationConditions.GitOpsValidateHmacSecretActivationCondition;
+import static io.apicurio.registry.operator.resource.ActivationConditions.GitOpsPersistentVolumeClaimActivationCondition;
 import static io.apicurio.registry.operator.resource.ActivationConditions.KubernetesOpsRoleActivationCondition;
 import static io.apicurio.registry.operator.resource.ActivationConditions.KubernetesOpsRoleBindingActivationCondition;
 import static io.apicurio.registry.operator.resource.ActivationConditions.KubernetesOpsServiceAccountActivationCondition;
@@ -67,6 +69,7 @@ import static io.apicurio.registry.operator.resource.ResourceKey.APP_SERVICE_ACC
 import static io.apicurio.registry.operator.resource.ResourceKey.APP_SERVICE_ID;
 import static io.apicurio.registry.operator.resource.ResourceKey.GITOPS_SSH_SERVICE_ID;
 import static io.apicurio.registry.operator.resource.ResourceKey.GITOPS_VALIDATE_HMAC_SECRET_ID;
+import static io.apicurio.registry.operator.resource.ResourceKey.GITOPS_PERSISTENT_VOLUME_CLAIM_ID;
 import static io.apicurio.registry.operator.resource.ResourceKey.UI_DEPLOYMENT_ID;
 import static io.apicurio.registry.operator.resource.ResourceKey.UI_HORIZONTAL_POD_AUTOSCALER_ID;
 import static io.apicurio.registry.operator.resource.ResourceKey.UI_INGRESS_ID;
@@ -126,6 +129,12 @@ import static io.apicurio.registry.operator.utils.Mapper.copy;
                         type = GitOpsValidateHmacSecretResource.class,
                         name = GITOPS_VALIDATE_HMAC_SECRET_ID,
                         activationCondition = GitOpsValidateHmacSecretActivationCondition.class
+                ),
+                // ===== GitOps persistent volume claim
+                @Dependent(
+                        type = GitOpsPersistentVolumeClaimResource.class,
+                        name = GITOPS_PERSISTENT_VOLUME_CLAIM_ID,
+                        activationCondition = GitOpsPersistentVolumeClaimActivationCondition.class
                 ),
                 // ===== KubernetesOps RBAC
                 @Dependent(

@@ -439,7 +439,6 @@ public class GitOpsTest {
     }
 
     @Test
-    @Test
     void testHmacKeyEnvVarPointsAtGeneratedSecret() {
         var registry = deserialize("k8s/examples/gitops/example-pull-https.yaml");
         var envVars = new LinkedHashMap<String, EnvVar>();

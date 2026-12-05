@@ -2,9 +2,22 @@ package io.apicurio.registry.storage.impl.sql;
 
 import io.apicurio.registry.storage.error.RegistryStorageException;
 import io.apicurio.registry.storage.impl.sql.jdb.Handle;
+import io.apicurio.registry.storage.impl.sql.jdb.MappedQuery;
+import io.apicurio.registry.storage.impl.sql.jdb.Query;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class AbstractSqlRegistryStorageTest {
 
@@ -87,6 +100,48 @@ public class AbstractSqlRegistryStorageTest {
         }
     }
 
+    @Test
+    void testFreshDatabaseIsCommittedBeforeTheInitLockIsReleased() throws Exception {
+        LockOrderStorage storage = new LockOrderStorage(false, AbstractSqlRegistryStorage.getDbVersion());
+
+        storage.initializeDatabaseUnderLock(storage.handle);
+
+        Assertions.assertEquals(List.of("acquire", "initialize", "commit", "release"), storage.calls);
+    }
+
+    @Test
+    void testUpgradeIsCommittedBeforeTheInitLockIsReleased() throws Exception {
+        LockOrderStorage storage = new LockOrderStorage(true, AbstractSqlRegistryStorage.getDbVersion() - 1);
+
+        storage.initializeDatabaseUnderLock(storage.handle);
+
+        Assertions.assertEquals(List.of("acquire", "upgrade", "commit", "release"), storage.calls);
+    }
+
+    @Test
+    void testFailedInitializationIsRolledBackBeforeTheInitLockIsReleased() throws Exception {
+        LockOrderStorage storage = new LockOrderStorage(false, AbstractSqlRegistryStorage.getDbVersion());
+        storage.failInitialization = true;
+
+        IllegalStateException ex = Assertions.assertThrows(IllegalStateException.class,
+                () -> storage.initializeDatabaseUnderLock(storage.handle));
+
+        Assertions.assertEquals("initialization failed", ex.getMessage());
+        Assertions.assertEquals(List.of("acquire", "initialize", "rollback", "release"), storage.calls);
+    }
+
+    @Test
+    void testNothingRunsWhenTheInitLockIsNotAcquired() throws Exception {
+        LockOrderStorage storage = new LockOrderStorage(false, AbstractSqlRegistryStorage.getDbVersion());
+        storage.lockResult = -1;
+
+        Assertions.assertThrows(RegistryStorageException.class,
+                () -> storage.initializeDatabaseUnderLock(storage.handle));
+
+        // No schema work, and no release of a lock that was never held
+        Assertions.assertEquals(List.of("acquire"), storage.calls);
+    }
+
     private static class TestSqlRegistryStorage extends AbstractSqlRegistryStorage {
         int mockVersion;
 
@@ -98,6 +153,69 @@ public class AbstractSqlRegistryStorageTest {
         @Override
         protected int getDatabaseVersionRaw(Handle handle) {
             return mockVersion;
+        }
+    }
+
+    /**
+     * Records, in order, the lock queries, the schema work and the commit/rollback calls that
+     * initializeDatabaseUnderLock() makes, so the tests can check that the schema work is committed (or
+     * rolled back) before the lock is released on both the initialization and the upgrade path.
+     */
+    private static class LockOrderStorage extends AbstractSqlRegistryStorage {
+        final List<String> calls = new ArrayList<>();
+        final Handle handle = mock(Handle.class);
+        final boolean initialized;
+        final int version;
+        boolean failInitialization;
+        int lockResult = 1;
+
+        @SuppressWarnings("unchecked")
+        LockOrderStorage(boolean initialized, int version) throws SQLException {
+            this.initialized = initialized;
+            this.version = version;
+            this.log = LoggerFactory.getLogger(AbstractSqlRegistryStorageTest.class);
+            this.sqlStatements = mock(SqlStatements.class);
+            when(sqlStatements.acquireInitLock()).thenReturn("ACQUIRE");
+            when(sqlStatements.releaseInitLock()).thenReturn("RELEASE");
+
+            MappedQuery<Integer> lockQueryResult = mock(MappedQuery.class);
+            when(lockQueryResult.one()).thenAnswer(invocation -> lockResult);
+            Query lockQuery = mock(Query.class);
+            doReturn(lockQueryResult).when(lockQuery).map(any());
+            when(handle.createQuery(anyString())).thenAnswer(invocation -> {
+                calls.add("ACQUIRE".equals(invocation.getArgument(0)) ? "acquire" : "release");
+                return lockQuery;
+            });
+            doAnswer(invocation -> calls.add("commit")).when(handle).commit();
+            doAnswer(invocation -> calls.add("rollback")).when(handle).rollback();
+        }
+
+        @Override
+        public void initialize() {
+            // No-op: this test stub requires no initialization.
+        }
+
+        @Override
+        protected boolean isDatabaseInitializedRaw(Handle handle) {
+            return initialized;
+        }
+
+        @Override
+        protected void initializeDatabaseRaw(Handle handle) {
+            calls.add("initialize");
+            if (failInitialization) {
+                throw new IllegalStateException("initialization failed");
+            }
+        }
+
+        @Override
+        protected int getDatabaseVersionRaw(Handle handle) {
+            return version;
+        }
+
+        @Override
+        protected void upgradeDatabaseRaw(Handle handle) {
+            calls.add("upgrade");
         }
     }
 }

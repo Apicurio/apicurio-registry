@@ -203,6 +203,9 @@ public class SchemasResourceImpl extends AbstractResource implements SchemasReso
         boolean deleted = fdeleted != null && fdeleted;
         if (cconfig.legacyIdModeEnabled.get()) {
             ArtifactVersionMetaDataDto metaData = storage.getArtifactVersionMetaData(id.longValue());
+            if (!deleted && metaData.getState() == VersionState.DISABLED) {
+                return Collections.emptyList();
+            }
             return Collections
                     .singletonList(converter.convert(metaData.getArtifactId(), metaData.getVersionOrder()));
         }

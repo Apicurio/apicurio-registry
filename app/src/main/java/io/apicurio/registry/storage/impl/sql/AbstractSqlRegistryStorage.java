@@ -72,6 +72,7 @@ import org.apache.commons.lang3.tuple.Pair;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.slf4j.Logger;
 
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
@@ -229,30 +230,7 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
 
         handles.withHandleNoException((handle) -> {
             if (initDB) {
-                // Acquire database lock to prevent race conditions when multiple replicas
-                // attempt to initialize or upgrade the database simultaneously
-                log.info("Acquiring database initialization lock...");
-                handle.createQuery(this.sqlStatements.acquireInitLock()).map(DatabaseLockMapper.instance).one();
-                log.info("Database initialization lock acquired.");
-
-                try {
-                    if (!isDatabaseInitializedRaw(handle)) {
-                        log.info("Database not initialized.");
-                        initializeDatabaseRaw(handle);
-                    } else {
-                        log.info("Database was already initialized, skipping.");
-                    }
-
-                    if (!isDatabaseCurrentRaw(handle)) {
-                        log.info("Old database version detected, upgrading.");
-                        upgradeDatabaseRaw(handle);
-                    }
-                } finally {
-                    // Always release the lock, even if initialization or upgrade fails
-                    log.info("Releasing database initialization lock...");
-                    handle.createQuery(this.sqlStatements.releaseInitLock()).map(DatabaseLockMapper.instance).one();
-                    log.info("Database initialization lock released.");
-                }
+                initializeDatabaseUnderLock(handle);
             } else {
                 if (!isDatabaseInitializedRaw(handle)) {
                     log.error(
@@ -292,6 +270,67 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
              * cumbersome, try using ManagedExecutor.
              */
             storageEvent.fireAsync(StorageEvent.builder().type(StorageEventType.READY).build());
+        }
+    }
+
+    /**
+     * Initializes or upgrades the database while holding the initialization lock, so that multiple replicas
+     * starting at the same time do not race. The DDL is committed (or rolled back on failure) before the lock
+     * is released, so the replica that acquires the lock next never sees an uncommitted or half-applied
+     * schema.
+     */
+    void initializeDatabaseUnderLock(Handle handle) throws SQLException {
+        // Acquire database lock to prevent race conditions when multiple replicas
+        // attempt to initialize or upgrade the database simultaneously
+        log.info("Acquiring database initialization lock...");
+        Integer lockResult = handle.createQuery(this.sqlStatements.acquireInitLock())
+                .map(DatabaseLockMapper.instance).one();
+        verifyInitLockAcquired(lockResult);
+        log.info("Database initialization lock acquired (result: {}).", lockResult);
+
+        try {
+            if (!isDatabaseInitializedRaw(handle)) {
+                log.info("Database not initialized.");
+                initializeDatabaseRaw(handle);
+            } else {
+                log.info("Database was already initialized, skipping.");
+            }
+
+            if (!isDatabaseCurrentRaw(handle)) {
+                log.info("Old database version detected, upgrading.");
+                upgradeDatabaseRaw(handle);
+            }
+
+            // Commit the DDL before the lock is released, so another replica that acquires the
+            // lock next always sees the committed schema. (A transaction-scoped lock is released
+            // by this commit; a session-scoped lock is released below, after it.)
+            handle.commit();
+        } catch (Exception e) {
+            // Roll back before the lock is released, so no replica sees a half-applied schema
+            try {
+                handle.rollback();
+            } catch (Exception rollbackFailure) {
+                e.addSuppressed(rollbackFailure);
+            }
+            throw e;
+        } finally {
+            // Always release the lock, even if initialization or upgrade fails
+            log.info("Releasing database initialization lock...");
+            handle.createQuery(this.sqlStatements.releaseInitLock()).map(DatabaseLockMapper.instance).one();
+            log.info("Database initialization lock released.");
+        }
+    }
+
+    /**
+     * Fails startup if the database initialization lock was not acquired. Each dialect's acquireInitLock()
+     * returns zero or a positive value on success (SQL Server sp_getapplock returns 0 or 1) and a negative
+     * value on timeout or error (e.g. sp_getapplock -1 timeout, -999 error). Continuing without the lock
+     * would reintroduce the initialization race between replicas.
+     */
+    static void verifyInitLockAcquired(Integer lockResult) {
+        if (lockResult == null || lockResult < 0) {
+            throw new RegistryStorageException(
+                    "Could not acquire the database initialization lock (result: " + lockResult + ").");
         }
     }
 
@@ -346,7 +385,7 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
     /**
      * @return true if the database has already been initialized
      */
-    private boolean isDatabaseInitializedRaw(Handle handle) {
+    protected boolean isDatabaseInitializedRaw(Handle handle) {
         log.info("Checking to see if the DB is initialized.");
         if ("*".equals(dbSchema)) {
             int count = handle.createQuery(this.sqlStatements.isDatabaseInitialized()).mapTo(Integer.class)
@@ -390,7 +429,7 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
         return version == DB_VERSION;
     }
 
-    private void initializeDatabaseRaw(Handle handle) {
+    protected void initializeDatabaseRaw(Handle handle) {
         log.info("Initializing the Apicurio Registry database.");
         log.info("\tDatabase type: " + this.sqlStatements.dbType());
 

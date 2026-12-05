@@ -11,8 +11,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -21,10 +19,10 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * On MySQL the database initialization lock is a session lock (GET_LOCK), so it stays held across commits
- * until RELEASE_LOCK. Two replicas starting against a fresh database must not both run the initialization,
- * and whatever the first replica wrote under the lock must be committed before the second one acquires it
- * (issue #11544). Each "replica" here is a separate thread, so it gets its own connection (handles are
- * per-thread).
+ * until RELEASE_LOCK. Two replicas starting against a fresh database must not both run the initialization
+ * (issue #11544), and a timed-out GET_LOCK must be reported as a failure rather than treated as acquired.
+ * Each "replica" here is a separate thread, so it gets its own connection (handles are per-thread). The
+ * commit-before-release ordering itself is covered for every database by AbstractSqlRegistryStorageTest.
  */
 @QuarkusTest
 @TestProfile(MysqlTestProfile.class)
@@ -79,50 +77,6 @@ public class MysqlInitLockTest {
             release(handle);
             return null;
         });
-    }
-
-    @Test
-    void nextLockHolderSeesWhatThePreviousHolderWrote() throws Exception {
-        String propName = "init-lock-test-" + UUID.randomUUID();
-        CountDownLatch firstHoldsLock = new CountDownLatch(1);
-
-        // First replica: takes the lock, writes a row (as the initialization does when it records the schema
-        // version), then commits before releasing the lock, which is the order PR #11431 enforces
-        Future<?> first = otherReplica.submit(() -> handles.withHandleNoException(handle -> {
-            Assertions.assertEquals(1, acquire(handle));
-            handle.createUpdate("INSERT INTO apicurio (propName, propValue) VALUES (?, 'written-under-lock')")
-                    .bind(0, propName).execute();
-            firstHoldsLock.countDown();
-            // Give the second replica time to start waiting on the lock
-            Thread.sleep(1000);
-            handle.commit();
-            release(handle);
-            return null;
-        }));
-
-        await(firstHoldsLock);
-        try {
-            // Second replica: blocks on the lock, then must see the committed row as soon as it gets the lock.
-            // If the lock were released before the commit, this read could run first and find nothing.
-            handles.withHandleNoException(handle -> {
-                Assertions.assertEquals(1, acquire(handle));
-                try {
-                    List<String> values = handle
-                            .createQuery("SELECT propValue FROM apicurio WHERE propName = ?")
-                            .bind(0, propName).mapTo(String.class).list();
-                    Assertions.assertEquals(List.of("written-under-lock"), values);
-                } finally {
-                    release(handle);
-                }
-                return null;
-            });
-            first.get(60, TimeUnit.SECONDS);
-        } finally {
-            handles.withHandleNoException(handle -> {
-                handle.createUpdate("DELETE FROM apicurio WHERE propName = ?").bind(0, propName).execute();
-                return null;
-            });
-        }
     }
 
     private Integer acquire(Handle handle) {

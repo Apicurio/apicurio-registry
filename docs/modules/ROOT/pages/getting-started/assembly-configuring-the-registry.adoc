@@ -86,6 +86,7 @@ A configured file that cannot be read causes configuration resolution to fail; t
 * {registry-config-reference}
 
 
+ifndef::service-registry-downstream[]
 // proc-configuring-registry-http-caching
 [id="configuring-registry-http-caching_{context}"]
 == Enabling HTTP caching for artifact content
@@ -201,6 +202,7 @@ Choose shorter expiration times when content changes or access changes must reac
 [role="_additional-resources"]
 .Additional resources
 * {registry-config-reference}
+endif::[]
 
 
 // proc-configuring-registry-ui

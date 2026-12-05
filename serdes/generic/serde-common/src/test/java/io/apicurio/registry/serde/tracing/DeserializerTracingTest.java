@@ -11,6 +11,7 @@ import io.apicurio.registry.resolver.strategy.ArtifactReference;
 import io.apicurio.registry.resolver.strategy.ArtifactReferenceResolverStrategy;
 import io.apicurio.registry.serde.AbstractDeserializer;
 import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
@@ -66,17 +67,19 @@ class DeserializerTracingTest {
         SpanData resolve = first.get(0);
         SpanData deserialize = first.get(1);
         assertEquals(deserialize.getSpanContext().getSpanId(), resolve.getParentSpanId());
-        assertEquals("deserialize", resolve.getAttributes().get(SerDesAttributes.OPERATION));
-        assertEquals("orders", deserialize.getAttributes().get(SerDesAttributes.TOPIC));
-        assertEquals(5L, deserialize.getAttributes().get(SerDesAttributes.DATA_SIZE));
-        assertEquals(false, deserialize.getAttributes().get(SerDesAttributes.CACHE_HIT));
-        assertEquals("OrderEvent", deserialize.getAttributes().get(SerDesAttributes.ARTIFACT_ID));
+        assertEquals("deserialize", resolve.getAttributes().get(AttributeKey.stringKey(SerDesAttributes.OPERATION)));
+        assertEquals("orders", deserialize.getAttributes().get(AttributeKey.stringKey(SerDesAttributes.TOPIC)));
+        assertEquals(5L, deserialize.getAttributes().get(AttributeKey.longKey(SerDesAttributes.DATA_SIZE)));
+        assertEquals(false, deserialize.getAttributes().get(AttributeKey.booleanKey(SerDesAttributes.CACHE_HIT)));
+        assertEquals("OrderEvent", deserialize.getAttributes().get(AttributeKey.stringKey(SerDesAttributes.ARTIFACT_ID)));
+        assertEquals("default", deserialize.getAttributes().get(AttributeKey.stringKey(SerDesAttributes.GROUP_ID)));
+        assertEquals("1", deserialize.getAttributes().get(AttributeKey.stringKey(SerDesAttributes.VERSION)));
 
         spanExporter.reset();
         assertEquals("hello", deserializer.readData("orders", data, reference));
         List<SpanData> second = spanExporter.getFinishedSpanItems();
         assertEquals(List.of("serde.deserialize"), second.stream().map(SpanData::getName).toList());
-        assertEquals(true, second.get(0).getAttributes().get(SerDesAttributes.CACHE_HIT));
+        assertEquals(true, second.get(0).getAttributes().get(AttributeKey.booleanKey(SerDesAttributes.CACHE_HIT)));
         assertEquals(1, lookups.get());
     }
 

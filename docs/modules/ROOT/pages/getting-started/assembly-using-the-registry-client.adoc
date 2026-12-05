@@ -218,7 +218,7 @@ RegistryClientOptions options = RegistryClientOptions.create()
 RegistryClient client = RegistryClientFactory.create(options);
 ----
 
-Required dependency:: The `opentelemetry-api` library must be on the classpath. Add it to your project if it is not already provided transitively:
+Required dependency for any request with a body:: The `opentelemetry-api` library must be on the classpath whenever the client sends a request with a body, regardless of tracing: the generated client is built on Kiota, whose request builder calls OpenTelemetry unconditionally when it serializes a body. Add the library to your project if it is not already provided transitively. Only the tracing propagation itself is optional; requests without a body work without the library:
 +
 [source,xml,subs="+quotes,attributes"]
 ----

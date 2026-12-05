@@ -16,22 +16,21 @@
 
 package io.apicurio.registry.serde.tracing;
 
-import io.opentelemetry.api.common.AttributeKey;
-
-import static io.opentelemetry.api.common.AttributeKey.booleanKey;
-import static io.opentelemetry.api.common.AttributeKey.longKey;
-import static io.opentelemetry.api.common.AttributeKey.stringKey;
-
+/**
+ * Span attribute keys as plain strings: the tracing boundary must load without opentelemetry-api
+ * (issue #11566). The OpenTelemetry span has setAttribute overloads for these value types, so the
+ * keys produce the same attributes the typed keys did.
+ */
 public final class SerDesAttributes {
 
-    public static final AttributeKey<String> TOPIC = stringKey("messaging.destination.name");
-    public static final AttributeKey<String> OPERATION = stringKey("apicurio.registry.serde.operation");
-    public static final AttributeKey<Long> DATA_SIZE = longKey("apicurio.registry.serde.data_size");
-    public static final AttributeKey<Boolean> CACHE_HIT = booleanKey("apicurio.registry.serde.cache_hit");
+    public static final String TOPIC = "messaging.destination.name";
+    public static final String OPERATION = "apicurio.registry.serde.operation";
+    public static final String DATA_SIZE = "apicurio.registry.serde.data_size";
+    public static final String CACHE_HIT = "apicurio.registry.serde.cache_hit";
 
-    public static final AttributeKey<String> GROUP_ID = stringKey("apicurio.registry.group_id");
-    public static final AttributeKey<String> ARTIFACT_ID = stringKey("apicurio.registry.artifact_id");
-    public static final AttributeKey<String> VERSION = stringKey("apicurio.registry.version");
+    public static final String GROUP_ID = "apicurio.registry.group_id";
+    public static final String ARTIFACT_ID = "apicurio.registry.artifact_id";
+    public static final String VERSION = "apicurio.registry.version";
 
     private SerDesAttributes() {
     }

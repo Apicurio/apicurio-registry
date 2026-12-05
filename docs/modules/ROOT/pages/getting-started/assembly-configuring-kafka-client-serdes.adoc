@@ -271,10 +271,21 @@ To enable this feature, set the following configuration property:
 apicurio.registry.otel.enabled=true
 ----
 
-The `opentelemetry-api` library must be on the classpath. When you initialize an OpenTelemetry SDK
-in your application (for example, by using the OpenTelemetry Java agent or the Quarkus OpenTelemetry
-extension), the SerDes HTTP calls participate in the active trace. If no OpenTelemetry SDK is
-configured, the behavior is a no-op and the SerDes add no trace headers.
+Two mechanisms are at play here. The `serde.serialize`, `serde.deserialize` and
+`serde.resolve_schema` spans appear whenever an OpenTelemetry SDK is active in the application and
+`opentelemetry-api` is on the classpath. The `apicurio.registry.otel.enabled` property instead
+controls the injection of `traceparent` and `tracestate` headers into the registry HTTP calls the
+SerDes make, and into OAuth2 token requests under the JDK adapter; it defaults to `false`, so
+propagating trace context needs both the property and the library. Without `opentelemetry-api` on
+the classpath the serializers and deserializers run unchanged, with no spans. When you initialize
+an OpenTelemetry SDK in your application (for example, by using the OpenTelemetry Java agent or the
+Quarkus OpenTelemetry extension), the SerDes HTTP calls participate in the active trace. If no
+OpenTelemetry SDK is configured, the behavior is a no-op and the SerDes add no trace headers.
+
+NOTE: The SerDes use the {registry} Java SDK for their registry calls, and that client calls
+`opentelemetry-api` on every request that sends a body (it is built on Kiota, whose request builder
+does so unconditionally). The SerDes themselves need the library only for tracing, but schema
+registration through the client still does.
 
 **Configuration for registry lookup options**
 

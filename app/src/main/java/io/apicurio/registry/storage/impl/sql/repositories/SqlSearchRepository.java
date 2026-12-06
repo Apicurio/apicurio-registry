@@ -53,6 +53,7 @@ public class SqlSearchRepository {
      * literally - the character is only ever consumed as an escape when this code puts it there.
      */
     static final char LIKE_ESCAPE_CHAR = '!';
+    static final String LIKE_ESCAPE = " ESCAPE '" + LIKE_ESCAPE_CHAR + "'";
     private static final String A_ARTIFACT_ID = "a.artifactId";
     private static final String A_GROUP_ID = "a.groupId";
     private static final String V_ARTIFACT_ID = "v.artifactId";
@@ -220,9 +221,10 @@ public class SqlSearchRepository {
                 op = likeOperator(filter.isNot());
                 where.append("a.description ");
                 where.append(op);
-                where.append(" ?");
+                where.append(" ?").append(LIKE_ESCAPE);
+                String aPattern = "%" + escapeLikeValue(filter.getStringValue()) + "%";
                 binders.add((query, idx) -> {
-                    query.bind(idx, "%" + filter.getStringValue() + "%");
+                    query.bind(idx, aPattern);
                 });
                 break;
             case name:
@@ -494,9 +496,10 @@ public class SqlSearchRepository {
                 op = likeOperator(filter.isNot());
                 where.append("v.description ");
                 where.append(op);
-                where.append(" ?");
+                where.append(" ?").append(LIKE_ESCAPE);
+                String vPattern = "%" + escapeLikeValue(filter.getStringValue()) + "%";
                 binders.add((query, idx) -> {
-                    query.bind(idx, "%" + filter.getStringValue() + "%");
+                    query.bind(idx, vPattern);
                 });
                 break;
             case labels:
@@ -621,6 +624,32 @@ public class SqlSearchRepository {
         return escaped.toString();
     }
 
+    /**
+     * {@link #escapeLikePattern(String)} for this repository's database. SQL Server also reads
+     * {@code [} as the start of a character class, so it is escaped there too.
+     */
+    String escapeLikeValue(String value) {
+        return escapeLikeValue(value, sqlStatements.dbType());
+    }
+
+    static String escapeLikeValue(String value, String dbType) {
+        String escaped = escapeLikePattern(value);
+        return "mssql".equals(dbType) ? escaped.replace("[", LIKE_ESCAPE_CHAR + "[") : escaped;
+    }
+
+    /** Turns each {@code *} into {@code %} and matches everything else literally. */
+    static String wildcardToLikePattern(String value, String dbType) {
+        String[] parts = value.split("\\*", -1);
+        StringBuilder pattern = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) {
+                pattern.append('%');
+            }
+            pattern.append(escapeLikeValue(parts[i], dbType));
+        }
+        return pattern.toString();
+    }
+
     private void buildWildcardClause(StringBuilder where, String column, String value, boolean not,
             List<SqlStatementVariableBinder> binders) {
         if (!column.contains("labelValue") && cannotMatchIdColumn(value)) {
@@ -629,8 +658,8 @@ public class SqlSearchRepository {
         }
         if (value.contains("*")) {
             String op = not ? NOT_LIKE : "LIKE";
-            where.append(column).append(" ").append(op).append(" ?");
-            String pattern = value.replace('*', '%');
+            where.append(column).append(" ").append(op).append(" ?").append(LIKE_ESCAPE);
+            String pattern = wildcardToLikePattern(value, sqlStatements.dbType());
             binders.add((query, idx) -> {
                 query.bind(idx, pattern);
             });
@@ -686,21 +715,24 @@ public class SqlSearchRepository {
         String searchValue = stripWildcardMarkers(value, startsWithWildcard, endsWithWildcard);
 
         String op = wildcard ? likeOperator(not) : equalityOperator(not);
+        String escape = wildcard ? LIKE_ESCAPE : "";
         if (caseInsensitive) {
             nameColumn = "LOWER(" + nameColumn + ")";
             artifactIdColumn = "LOWER(" + artifactIdColumn + ")";
         }
         boolean idCanMatch = !cannotMatchIdColumn(searchValue);
-        where.append("(").append(nameColumn).append(" ").append(op).append(" ? OR ");
+        where.append("(").append(nameColumn).append(" ").append(op).append(" ?").append(escape)
+                .append(" OR ");
         if (idCanMatch) {
-            where.append(artifactIdColumn).append(" ").append(op).append(" ?)");
+            where.append(artifactIdColumn).append(" ").append(op).append(" ?").append(escape).append(")");
         } else {
             appendNoMatch(where, not);
             where.append(")");
         }
 
         // Translate leading/trailing '*' into SQL '%' wildcards, else bind the literal for exact match
-        String pattern = wildcard ? toLikePattern(searchValue, startsWithWildcard, endsWithWildcard)
+        String pattern = wildcard
+                ? toLikePattern(escapeLikeValue(searchValue), startsWithWildcard, endsWithWildcard)
                 : searchValue;
         final String bound = caseInsensitive ? pattern.toLowerCase(Locale.ROOT) : pattern;
         binders.add((query, idx) -> {

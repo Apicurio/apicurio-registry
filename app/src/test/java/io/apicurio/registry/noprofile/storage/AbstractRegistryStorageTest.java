@@ -1259,6 +1259,43 @@ public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBa
     }
 
     @Test
+    public void testSearchMatchesLikeCharactersLiterally() throws Exception {
+        String group = "testSearchLikeChars";
+        Map<String, String> descriptions = Map.of("a_1", "release 100% done", "ax1", "release 1000 done",
+                "a3", "windows path c:\\temp", "a4", "windows path c:temp");
+        for (Map.Entry<String, String> entry : descriptions.entrySet()) {
+            EditableArtifactMetaDataDto metaData = new EditableArtifactMetaDataDto(null, entry.getValue(),
+                    null, Collections.emptyMap());
+            storage().createArtifact(group, entry.getKey(), ArtifactType.OPENAPI, metaData, null,
+                    ContentWrapperDto.builder().contentType(ContentTypes.APPLICATION_JSON)
+                            .content(ContentHandle.create(OPENAPI_CONTENT)).build(),
+                    null, Collections.emptyList(), false, false, null);
+        }
+
+        Assertions.assertEquals(List.of("a_1"), searchArtifactIds(group, SearchFilter.ofDescription("100%")));
+        Assertions.assertEquals(List.of(), searchArtifactIds(group, SearchFilter.ofDescription("_")));
+        Assertions.assertEquals(List.of("a3"),
+                searchArtifactIds(group, SearchFilter.ofDescription("c:\\temp")));
+        Assertions.assertEquals(List.of("a_1"), searchArtifactIds(group, SearchFilter.ofArtifactId("a_*")));
+
+        storage().createGroup(GroupMetaDataDto.builder().groupId("testSearchLikeChars-g1")
+                .description("owned by team_pay").labels(Collections.emptyMap()).build());
+        storage().createGroup(GroupMetaDataDto.builder().groupId("testSearchLikeChars-g2")
+                .description("owned by teamXpay").labels(Collections.emptyMap()).build());
+        GroupSearchResultsDto groups = storage().searchGroups(
+                Set.of(SearchFilter.ofGroupId("testSearchLikeChars-*"), SearchFilter.ofDescription("team_pay")),
+                OrderBy.groupId, OrderDirection.asc, 0, 10);
+        Assertions.assertEquals(List.of("testSearchLikeChars-g1"),
+                groups.getGroups().stream().map(SearchedGroupDto::getId).toList());
+    }
+
+    private List<String> searchArtifactIds(String group, SearchFilter filter) {
+        return storage().searchArtifacts(Set.of(SearchFilter.ofGroupId(group), filter), OrderBy.artifactId,
+                OrderDirection.asc, 0, 10, false).getArtifacts().stream()
+                .map(SearchedArtifactDto::getArtifactId).toList();
+    }
+
+    @Test
     public void testCaseInsensitiveNameSearch() throws Exception {
         String suffix = UUID.randomUUID().toString();
         String artifactId = "CaseSensitiveArtifactId-" + suffix;

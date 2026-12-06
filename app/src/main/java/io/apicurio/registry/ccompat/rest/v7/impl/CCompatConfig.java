@@ -35,6 +35,10 @@ public class CCompatConfig {
     @Info(category = CATEGORY_CCOMPAT, description = "Separator to use when group concatenation is enabled (compatibility API)", availableSince = "2.6.2.Final")
     String groupConcatSeparator;
 
+    @ConfigProperty(name = "apicurio.ccompat.subject-versions-page-size", defaultValue = "1000")
+    @Info(category = CATEGORY_CCOMPAT, description = "Page size used internally when collecting all versions of a subject (compatibility API)", availableSince = "3.4.0")
+    int subjectVersionsPageSize;
+
     public boolean isLegacyIdModeEnabled() {
         return legacyIdModeEnabled.get();
     }

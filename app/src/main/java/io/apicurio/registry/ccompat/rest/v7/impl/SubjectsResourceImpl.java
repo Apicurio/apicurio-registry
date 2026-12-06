@@ -35,7 +35,6 @@ import io.apicurio.registry.storage.dto.SearchFilter;
 import io.apicurio.registry.storage.dto.SearchedArtifactDto;
 import io.apicurio.registry.storage.dto.SearchedVersionDto;
 import io.apicurio.registry.storage.dto.StoredArtifactVersionDto;
-import io.apicurio.registry.storage.dto.VersionSearchResultsDto;
 import io.apicurio.registry.storage.error.ArtifactNotFoundException;
 import io.apicurio.registry.storage.error.InvalidArtifactStateException;
 import io.apicurio.registry.storage.error.InvalidArtifactTypeException;
@@ -50,6 +49,7 @@ import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.InternalServerErrorException;
 
 import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -75,6 +75,11 @@ public class SubjectsResourceImpl extends AbstractResource implements SubjectsRe
             .expireAfterAccess(1, TimeUnit.HOURS) // Evict locks after 1 hour of inactivity
             .maximumSize(10000) // Limit the cache size to 10,000 locks
             .build();
+
+    // Clamp to at least 1 so a misconfigured 0 or negative value cannot stall the paging loop.
+    private int getSubjectVersionsPageSize() {
+        return Math.max(1, cconfig.subjectVersionsPageSize);
+    }
 
     @Override
     @Authorized(style = AuthorizedStyle.None, level = AuthorizedLevel.Read)
@@ -205,13 +210,7 @@ public class SubjectsResourceImpl extends AbstractResource implements SubjectsRe
             filters.add(SearchFilter.ofState(VersionState.DISABLED).negated());
         }
 
-        VersionSearchResultsDto searchResults = storage.searchVersions(filters, OrderBy.createdOn,
-                OrderDirection.asc, 0, 500, false);
-        rval = searchResults.getVersions().stream()
-                .map(SearchedVersionDto::getVersionOrder)
-                .map(versionOrder -> converter.convertUnsigned((long) versionOrder))
-                .sorted()
-                .collect(Collectors.toList());
+        rval = toVersionNumbers(getAllSubjectVersions(filters));
 
         int effectiveOffset = Math.max(0, offset != null ? offset.intValue() : 0);
         int effectiveLimit = (limit != null && limit.intValue() > 0) ? limit.intValue() : rval.size();
@@ -559,32 +558,47 @@ public class SubjectsResourceImpl extends AbstractResource implements SubjectsRe
             Set<SearchFilter> filters = new HashSet<>();
             filters.add(SearchFilter.ofGroupId(groupId));
             filters.add(SearchFilter.ofArtifactId(artifactId));
-            VersionSearchResultsDto searchResults = storage.searchVersions(filters, OrderBy.createdOn,
-                    OrderDirection.asc, 0, 500, false);
-            List<BigInteger> result = searchResults.getVersions().stream()
-                    .map(SearchedVersionDto::getVersionOrder)
-                    .map(versionOrder -> converter.convertUnsigned((long) versionOrder))
-                    .collect(Collectors.toList());
+            List<BigInteger> result = toVersionNumbers(getAllSubjectVersions(filters));
             storage.deleteArtifact(groupId, artifactId);
             return result;
         }
     }
 
-    // Deleting artifact versions means updating all the versions status to DISABLED.
+    // Deleting artifact versions means updating all active versions to DISABLED.
     private List<BigInteger> deleteSubjectVersions(String groupId, String artifactId) {
-        // Fetch all versions with metadata in a single query to get versionOrder values
         Set<SearchFilter> filters = new HashSet<>();
         filters.add(SearchFilter.ofGroupId(groupId));
         filters.add(SearchFilter.ofArtifactId(artifactId));
-        VersionSearchResultsDto searchResults = storage.searchVersions(filters, OrderBy.createdOn,
-                OrderDirection.asc, 0, 500, false);
-        try {
-            searchResults.getVersions().forEach(v -> storage.updateArtifactVersionState(groupId,
-                    artifactId, v.getVersion(), VersionState.DISABLED, false));
-        } catch (InvalidArtifactStateException | InvalidVersionStateException ignored) {
-            log.warn("Invalid artifact state transition", ignored);
+        filters.add(SearchFilter.ofState(VersionState.DISABLED).negated());
+        List<SearchedVersionDto> subjectVersions = getAllSubjectVersions(filters);
+        for (SearchedVersionDto v : subjectVersions) {
+            try {
+                storage.updateArtifactVersionState(groupId, artifactId, v.getVersion(),
+                        VersionState.DISABLED, false);
+            } catch (InvalidArtifactStateException | InvalidVersionStateException ignored) {
+                log.warn("Invalid artifact state transition", ignored);
+            }
         }
-        return searchResults.getVersions().stream()
+        return toVersionNumbers(subjectVersions);
+    }
+
+    private List<SearchedVersionDto> getAllSubjectVersions(Set<SearchFilter> filters) {
+        List<SearchedVersionDto> versions = new ArrayList<>();
+        int offset = 0;
+        int pageSize = getSubjectVersionsPageSize();
+        List<SearchedVersionDto> page;
+        do {
+            // Order by globalId so rows cannot shift across pages when createdOn timestamps tie.
+            page = storage.searchVersions(filters, OrderBy.globalId, OrderDirection.asc,
+                    offset, pageSize, true).getVersions();
+            versions.addAll(page);
+            offset += page.size();
+        } while (page.size() == pageSize);
+        return versions;
+    }
+
+    private List<BigInteger> toVersionNumbers(List<SearchedVersionDto> versions) {
+        return versions.stream()
                 .map(SearchedVersionDto::getVersionOrder)
                 .map(versionOrder -> converter.convertUnsigned((long) versionOrder))
                 .sorted()

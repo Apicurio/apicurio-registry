@@ -296,7 +296,7 @@
     <annotation-api.version>3.0.0</annotation-api.version>
 
     <!-- Scala -->
-    <version.scala-maven.plugin>4.10.1</version.scala-maven.plugin>
+    <version.scala-maven.plugin>4.10.2</version.scala-maven.plugin>
     <scala.version>2.13.18</scala.version>
 
     <!-- Plugin Versions -->
@@ -310,13 +310,13 @@
     <version.jar.plugin>3.4.2</version.jar.plugin>
     <version.checkstyle.plugin>3.6.0</version.checkstyle.plugin>
     <version.enforcer.plugin>3.6.3</version.enforcer.plugin>
-    <version.properties.plugin>1.4.0</version.properties.plugin>
+    <version.properties.plugin>1.5.0</version.properties.plugin>
     <version.dependency.plugin>3.8.1</version.dependency.plugin>
     <version.assembly.plugin>3.7.1</version.assembly.plugin>
     <version.resources.plugin>3.3.1</version.resources.plugin>
     <version.clean.plugin>3.4.0</version.clean.plugin>
 
-    <version.license-maven-plugin>2.10.0</version.license-maven-plugin>
+    <version.license-maven-plugin>2.10.1</version.license-maven-plugin>
     <version.exec-maven-plugin>3.8.0</version.exec-maven-plugin>
     <version.apicurio-codegen-plugin>1.2.11.Final</version.apicurio-codegen-plugin>
     <version.gmavenplus-plugin>4.3.1</version.gmavenplus-plugin>
@@ -1615,7 +1615,7 @@
       <plugin>
         <groupId>io.github.git-commit-id</groupId>
         <artifactId>git-commit-id-maven-plugin</artifactId>
-        <version>10.0.1</version>
+        <version>10.0.2</version>
         <configuration>
           <skip>${skipCommitIdPlugin}</skip>
           <generateGitPropertiesFile>true</generateGitPropertiesFile>

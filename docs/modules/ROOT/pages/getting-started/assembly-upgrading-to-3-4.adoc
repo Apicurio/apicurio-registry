@@ -222,7 +222,7 @@ Disabled versions through the v2 API::
 Before 3.4, the v2 API returned the content of a disabled version.
 
 Search values match `%`, `_` and `\` literally::
-With SQL storage, `%`, `_` and `\` in a `description` search, and in the `*` wildcard forms of `name`, `groupId`, `artifactId` and label values, now match only themselves. On SQL Server, so does `[`.
+With SQL storage, `%`, `_` and `\` in a `description` search, and in the `*` wildcard forms of `name`, `groupId`, `artifactId` and label values, and in the contract rule `tag` search, now match only themselves. On SQL Server, so does `[`.
 Before 3.4, they were passed to the database as `LIKE` wildcards or escapes, so for example `description=100%` also matched `1000`, and `artifactId=a_*` matched `ab1`. Only `*` remains a wildcard.
 
 New `GOVERNANCE` rule type::

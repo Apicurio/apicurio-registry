@@ -1262,7 +1262,8 @@ public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBa
     public void testSearchMatchesLikeCharactersLiterally() throws Exception {
         String group = "testSearchLikeChars";
         Map<String, String> descriptions = Map.of("a_1", "release 100% done", "ax1", "release 1000 done",
-                "a3", "windows path c:\\temp", "a4", "windows path c:temp");
+                "a3", "windows path c:\\temp", "a4", "windows path c:temp",
+                "a5", "see [docs] page");
         for (Map.Entry<String, String> entry : descriptions.entrySet()) {
             EditableArtifactMetaDataDto metaData = new EditableArtifactMetaDataDto(null, entry.getValue(),
                     null, Collections.emptyMap());
@@ -1277,6 +1278,7 @@ public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBa
         Assertions.assertEquals(List.of("a3"),
                 searchArtifactIds(group, SearchFilter.ofDescription("c:\\temp")));
         Assertions.assertEquals(List.of("a_1"), searchArtifactIds(group, SearchFilter.ofArtifactId("a_*")));
+        Assertions.assertEquals(List.of("a5"), searchArtifactIds(group, SearchFilter.ofDescription("[docs]")));
 
         storage().createGroup(GroupMetaDataDto.builder().groupId("testSearchLikeChars-g1")
                 .description("owned by team_pay").labels(Collections.emptyMap()).build());
@@ -1287,6 +1289,19 @@ public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBa
                 OrderBy.groupId, OrderDirection.asc, 0, 10);
         Assertions.assertEquals(List.of("testSearchLikeChars-g1"),
                 groups.getGroups().stream().map(SearchedGroupDto::getId).toList());
+
+        storage().setArtifactContractRuleset(group, "a_1", tagRuleset("like-chars-pii_data"));
+        storage().setArtifactContractRuleset(group, "ax1", tagRuleset("like-chars-piiXdata"));
+        Assertions.assertEquals(List.of("a_1"), storage().getContractRulesByTag("like-chars-pii_data").stream()
+                .map(ContractRuleWithCoordinatesDto::getArtifactId).toList());
+        Assertions.assertEquals(List.of(), storage().getContractRulesByTag("%"));
+    }
+
+    private static ContractRuleSetDto tagRuleset(String tag) {
+        return ContractRuleSetDto.builder().domainRules(List.of(ContractRuleDto.builder().name("tagged")
+                .kind(RuleKind.CONDITION).type("CEL").mode(RuleMode.WRITE).expr("true")
+                .onSuccess(RuleAction.NONE).onFailure(RuleAction.ERROR).tags(Set.of(tag)).build()))
+                .migrationRules(List.of()).build();
     }
 
     private List<String> searchArtifactIds(String group, SearchFilter filter) {

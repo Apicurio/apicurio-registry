@@ -221,14 +221,14 @@ jobs:
 
       # The custom-artifact-types example derives its image from the mutable one (verify-examples.yaml)
       - name: Save Mutable Docker Image
-        uses: apicurio/apicurio-github-actions/save-docker-image@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/save-docker-image@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: apicurio/apicurio-registry:${{ github.sha }}-mutable
 
       # Explicit, stable artifact-name (rather than auto-derived): verify-integration-tests.yaml
       # needs a predictable downloaded-tar path for its gitops topology-test reload step.
       - name: Save Docker Image
-        uses: apicurio/apicurio-github-actions/save-docker-image@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/save-docker-image@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: apicurio/apicurio-registry:${{ github.sha }}
           artifact-name: apicurio-registry
@@ -242,7 +242,7 @@ jobs:
             ./mcp/target/docker
 
       - name: Save MCP Server Docker Image
-        uses: apicurio/apicurio-github-actions/save-docker-image@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/save-docker-image@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: apicurio/apicurio-registry-mcp-server:${{ github.sha }}
 
@@ -325,7 +325,7 @@ jobs:
           docker build -t apicurio/apicurio-registry-ui:${{ github.sha }} .
 
       - name: Save UI Docker Image
-        uses: apicurio/apicurio-github-actions/save-docker-image@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/save-docker-image@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: apicurio/apicurio-registry-ui:${{ github.sha }}
 

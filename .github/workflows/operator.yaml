@@ -140,7 +140,7 @@ jobs:
       # ever need the first three; only the OLM matrix entries need the bundle/catalog too,
       # so they don't have to download images they won't use.
       - name: Save operand, operator and GitOps sync images
-        uses: apicurio/apicurio-github-actions/save-docker-image@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/save-docker-image@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: |
             ${{ env.REGISTRY_APP_IMAGE }}
@@ -148,7 +148,7 @@ jobs:
             ${{ env.IMAGE }}
 
       - name: Save OLM bundle and catalog images
-        uses: apicurio/apicurio-github-actions/save-docker-image@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/save-docker-image@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: |
             ${{ env.BUNDLE_IMAGE }}
@@ -217,7 +217,7 @@ jobs:
         timeout-minutes: 20
         run: bash .github/scripts/cache-kubernetes-binaries.sh "$KUBERNETES_VERSION"
 
-      - uses: apicurio/apicurio-github-actions/setup-minikube@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/setup-minikube@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         id: minikube-setup
         continue-on-error: true
         timeout-minutes: 10
@@ -231,7 +231,7 @@ jobs:
       # medyagh/setup-minikube (invoked by the composite action) intermittently
       # fails with transient HTTP 504s while downloading; one retry absorbs it
       # instead of failing the whole job.
-      - uses: apicurio/apicurio-github-actions/setup-minikube@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/setup-minikube@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         if: steps.minikube-setup.outcome == 'failure'
         timeout-minutes: 10
         with:
@@ -256,7 +256,7 @@ jobs:
       # a real registry round-trip -- this is the first real run to confirm that holds
       # (see the discussion on Apicurio/apicurio-github-actions#32).
       - name: Load operand, operator and GitOps sync images
-        uses: apicurio/apicurio-github-actions/load-docker-image@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/load-docker-image@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: |
             ${{ env.REGISTRY_APP_IMAGE }}
@@ -362,7 +362,7 @@ jobs:
         timeout-minutes: 20
         run: bash .github/scripts/cache-kubernetes-binaries.sh "$KUBERNETES_VERSION"
 
-      - uses: apicurio/apicurio-github-actions/setup-minikube@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/setup-minikube@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         id: minikube-setup
         continue-on-error: true
         timeout-minutes: 10
@@ -397,7 +397,7 @@ jobs:
       # medyagh/setup-minikube (invoked by the composite action) intermittently
       # fails with transient HTTP 504s while downloading; one retry absorbs it
       # instead of failing the whole job.
-      - uses: apicurio/apicurio-github-actions/setup-minikube@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/setup-minikube@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         if: steps.minikube-setup.outcome == 'failure'
         timeout-minutes: 10
         with:
@@ -425,7 +425,7 @@ jobs:
       # image visible to pods without a real registry round-trip -- this is the first real
       # run to confirm that holds (see Apicurio/apicurio-github-actions#32).
       - name: Load operand, operator and GitOps sync images
-        uses: apicurio/apicurio-github-actions/load-docker-image@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/load-docker-image@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: |
             ${{ env.REGISTRY_APP_IMAGE }}
@@ -441,7 +441,7 @@ jobs:
       # retries needed now.
       - name: Load and push OLM bundle and catalog images
         if: matrix.olm-enable == 'true'
-        uses: apicurio/apicurio-github-actions/load-docker-image@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/load-docker-image@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: |
             ${{ env.BUNDLE_IMAGE }}

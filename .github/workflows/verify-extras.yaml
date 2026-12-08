@@ -34,11 +34,11 @@ jobs:
           cache: 'npm'
           cache-dependency-path: 'ui/tests/package-lock.json'
 
-      - uses: apicurio/apicurio-github-actions/load-docker-image@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/load-docker-image@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           artifact-name: apicurio-registry
 
-      - uses: apicurio/apicurio-github-actions/load-docker-image@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/load-docker-image@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: apicurio/apicurio-registry-ui:${{ inputs.image-tag }}
 
@@ -87,7 +87,7 @@ jobs:
           distribution: 'temurin'
           cache: 'maven'
 
-      - uses: apicurio/apicurio-github-actions/load-docker-image@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/load-docker-image@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           artifact-name: apicurio-registry
 

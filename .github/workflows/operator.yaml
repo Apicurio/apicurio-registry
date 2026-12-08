@@ -54,15 +54,22 @@ jobs:
       - name: Configure Docker for the local registry hostname
         run: |
           echo "127.0.0.1 registry.local" | sudo tee -a /etc/hosts
-          echo "$(sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}')" \
+
+          (sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}') \
             | jq '."insecure-registries" += ["registry.local:5000"]' \
             | sudo tee /etc/docker/daemon.json >/dev/null
+          echo "📄 /etc/docker/daemon.json:"
+          sudo cat /etc/docker/daemon.json
+
           sudo systemctl restart docker
           for i in $(seq 1 20); do
             docker info >/dev/null 2>&1 && break
             echo "Waiting for Docker to restart... ($i/20)"
             sleep 0.5
           done
+
+          echo "🔍 Docker's own view of insecure registries:"
+          docker info 2>/dev/null | grep -A5 "Insecure Registries" || echo "(not found in docker info output)"
 
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
@@ -234,15 +241,22 @@ jobs:
       - name: Configure Docker for the local registry hostname
         run: |
           echo "127.0.0.1 registry.local" | sudo tee -a /etc/hosts
-          echo "$(sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}')" \
+
+          (sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}') \
             | jq '."insecure-registries" += ["registry.local:5000"]' \
             | sudo tee /etc/docker/daemon.json >/dev/null
+          echo "📄 /etc/docker/daemon.json:"
+          sudo cat /etc/docker/daemon.json
+
           sudo systemctl restart docker
           for i in $(seq 1 20); do
             docker info >/dev/null 2>&1 && break
             echo "Waiting for Docker to restart... ($i/20)"
             sleep 0.5
           done
+
+          echo "🔍 Docker's own view of insecure registries:"
+          docker info 2>/dev/null | grep -A5 "Insecure Registries" || echo "(not found in docker info output)"
 
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
@@ -399,15 +413,22 @@ jobs:
       - name: Configure Docker for the local registry hostname
         run: |
           echo "127.0.0.1 registry.local" | sudo tee -a /etc/hosts
-          echo "$(sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}')" \
+
+          (sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}') \
             | jq '."insecure-registries" += ["registry.local:5000"]' \
             | sudo tee /etc/docker/daemon.json >/dev/null
+          echo "📄 /etc/docker/daemon.json:"
+          sudo cat /etc/docker/daemon.json
+
           sudo systemctl restart docker
           for i in $(seq 1 20); do
             docker info >/dev/null 2>&1 && break
             echo "Waiting for Docker to restart... ($i/20)"
             sleep 0.5
           done
+
+          echo "🔍 Docker's own view of insecure registries:"
+          docker info 2>/dev/null | grep -A5 "Insecure Registries" || echo "(not found in docker info output)"
 
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6

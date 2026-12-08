@@ -1,9 +1,11 @@
 package io.apicurio.registry.storage.decorator;
 
 import io.apicurio.registry.extensions.FeatureLabelOwner;
+import io.apicurio.registry.model.GroupId;
 import io.apicurio.registry.storage.dto.EditableArtifactMetaDataDto;
 import io.apicurio.registry.storage.dto.EditableGroupMetaDataDto;
 import io.apicurio.registry.storage.dto.EditableVersionMetaDataDto;
+import io.apicurio.registry.storage.error.GroupNotFoundException;
 import io.apicurio.registry.storage.error.RegistryStorageException;
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -86,8 +88,17 @@ public class FeatureLabelPreservingDecorator extends RegistryStorageDecoratorBas
 
     public void updateGroupMetaData(String groupId, EditableGroupMetaDataDto dto) throws RegistryStorageException {
         if (dto != null && dto.getLabels() != null) {
-            Map<String, String> labels = withFeatureLabels(dto.getLabels(),
-                    () -> delegate.getGroupMetaData(groupId).getLabels());
+            boolean isDefault = GroupId.isValid(groupId) && new GroupId(groupId).isDefaultGroup();
+            Map<String, String> labels = withFeatureLabels(dto.getLabels(), () -> {
+                try {
+                    return delegate.getGroupMetaData(groupId).getLabels();
+                } catch (GroupNotFoundException ex) {
+                    if (isDefault) {
+                        return null;
+                    }
+                    throw ex;
+                }
+            });
             dto = EditableGroupMetaDataDto.builder().description(dto.getDescription()).owner(dto.getOwner())
                     .labels(labels).build();
         }

@@ -1,5 +1,6 @@
 package io.apicurio.registry.storage.impl.sql.repositories;
 
+import io.apicurio.registry.model.GroupId;
 import io.apicurio.registry.rules.app.governance.GovernanceLevel;
 import io.apicurio.registry.rules.compatibility.CompatibilityLevel;
 import io.apicurio.registry.rules.integrity.IntegrityLevel;
@@ -217,7 +218,7 @@ public class SqlRuleRepository {
      * Get group rules.
      */
     public List<RuleType> getGroupRules(String groupId) throws RegistryStorageException {
-        log.debug("Getting a list of all group rules for: {}", groupId);
+        log.debug("Getting a list of all group rules for: {}", GroupId.displayName(groupId));
         return handles.withHandle(handle -> {
             List<RuleType> rules = handle.createQuery(sqlStatements.selectGroupRules())
                     .bind(0, normalizeGroupId(groupId)).map(new RowMapper<RuleType>() {
@@ -226,7 +227,7 @@ public class SqlRuleRepository {
                             return RuleType.fromValue(rs.getString("type"));
                         }
                     }).list();
-            if (rules.isEmpty()) {
+            if (rules.isEmpty() && !SqlGroupRepository.isDefaultGroup(groupId)) {
                 if (!groupRepository.isGroupExistsRaw(handle, groupId)) {
                     throw new GroupNotFoundException(groupId);
                 }
@@ -240,13 +241,16 @@ public class SqlRuleRepository {
      */
     public void createGroupRule(String groupId, RuleType rule, RuleConfigurationDto config)
             throws RegistryStorageException {
-        log.debug("Inserting a group rule row for group: {} rule: {}", groupId, rule.name());
+        log.debug("Inserting a group rule row for group: {} rule: {}", GroupId.displayName(groupId),
+                rule.name());
         try {
             handles.withHandle(handle -> {
+                groupRepository.ensureDefaultGroupRaw(handle, groupId);
                 handle.createUpdate(sqlStatements.insertGroupRule()).bind(0, normalizeGroupId(groupId))
                         .bind(1, rule.name()).bind(2, config.getConfiguration()).execute();
 
-                outboxEvent.fire(SqlOutboxEvent.of(GroupRuleConfigured.of(groupId, rule, config)));
+                outboxEvent.fire(SqlOutboxEvent.of(
+                        GroupRuleConfigured.of(GroupId.displayName(groupId), rule, config)));
 
                 return null;
             });
@@ -266,13 +270,15 @@ public class SqlRuleRepository {
      * Get a group rule.
      */
     public RuleConfigurationDto getGroupRule(String groupId, RuleType rule) throws RegistryStorageException {
-        log.debug("Selecting a single group rule for group: {} and rule: {}", groupId, rule.name());
+        log.debug("Selecting a single group rule for group: {} and rule: {}", GroupId.displayName(groupId),
+                rule.name());
         return handles.withHandle(handle -> {
             Optional<RuleConfigurationDto> res = handle.createQuery(sqlStatements.selectGroupRuleByType())
                     .bind(0, normalizeGroupId(groupId)).bind(1, rule.name())
                     .map(RuleConfigurationDtoMapper.instance).findOne();
             return res.orElseThrow(() -> {
-                if (!groupRepository.isGroupExistsRaw(handle, groupId)) {
+                if (!SqlGroupRepository.isDefaultGroup(groupId)
+                        && !groupRepository.isGroupExistsRaw(handle, groupId)) {
                     return new GroupNotFoundException(groupId);
                 }
                 return new RuleNotFoundException(rule);
@@ -285,20 +291,22 @@ public class SqlRuleRepository {
      */
     public void updateGroupRule(String groupId, RuleType rule, RuleConfigurationDto config)
             throws RegistryStorageException {
-        log.debug("Updating a group rule for group: {} and rule: {}::{}", groupId, rule.name(),
-                config.getConfiguration());
+        log.debug("Updating a group rule for group: {} and rule: {}::{}", GroupId.displayName(groupId),
+                rule.name(), config.getConfiguration());
         handles.withHandle(handle -> {
             int rowCount = handle.createUpdate(sqlStatements.updateGroupRule())
                     .bind(0, config.getConfiguration()).bind(1, normalizeGroupId(groupId))
                     .bind(2, rule.name()).execute();
             if (rowCount == 0) {
-                if (!groupRepository.isGroupExistsRaw(handle, groupId)) {
+                if (!SqlGroupRepository.isDefaultGroup(groupId)
+                        && !groupRepository.isGroupExistsRaw(handle, groupId)) {
                     throw new GroupNotFoundException(groupId);
                 }
                 throw new RuleNotFoundException(rule);
             }
 
-            outboxEvent.fire(SqlOutboxEvent.of(GroupRuleConfigured.of(groupId, rule, config)));
+            outboxEvent.fire(SqlOutboxEvent.of(
+                    GroupRuleConfigured.of(GroupId.displayName(groupId), rule, config)));
 
             return null;
         });
@@ -308,18 +316,20 @@ public class SqlRuleRepository {
      * Delete a group rule.
      */
     public void deleteGroupRule(String groupId, RuleType rule) throws RegistryStorageException {
-        log.debug("Deleting an group rule for group: {} and rule: {}", groupId, rule.name());
+        log.debug("Deleting an group rule for group: {} and rule: {}", GroupId.displayName(groupId),
+                rule.name());
         handles.withHandle(handle -> {
             int rowCount = handle.createUpdate(sqlStatements.deleteGroupRule())
                     .bind(0, normalizeGroupId(groupId)).bind(1, rule.name()).execute();
             if (rowCount == 0) {
-                if (!groupRepository.isGroupExistsRaw(handle, groupId)) {
+                if (!SqlGroupRepository.isDefaultGroup(groupId)
+                        && !groupRepository.isGroupExistsRaw(handle, groupId)) {
                     throw new GroupNotFoundException(groupId);
                 }
                 throw new RuleNotFoundException(rule);
             }
 
-            fireGroupRuleDeletedEvent(rule, groupId);
+            fireGroupRuleDeletedEvent(rule, GroupId.displayName(groupId));
 
             return null;
         });
@@ -329,12 +339,13 @@ public class SqlRuleRepository {
      * Delete all group rules.
      */
     public void deleteGroupRules(String groupId) throws RegistryStorageException {
-        log.debug("Deleting all group rules for group: {}", groupId);
+        log.debug("Deleting all group rules for group: {}", GroupId.displayName(groupId));
         handles.withHandle(handle -> {
             int count = handle.createUpdate(sqlStatements.deleteGroupRules())
                     .bind(0, normalizeGroupId(groupId)).execute();
             if (count == 0) {
-                if (!groupRepository.isGroupExistsRaw(handle, groupId)) {
+                if (!SqlGroupRepository.isDefaultGroup(groupId)
+                        && !groupRepository.isGroupExistsRaw(handle, groupId)) {
                     throw new GroupNotFoundException(groupId);
                 }
             }

@@ -10,8 +10,10 @@ import io.apicurio.registry.rest.client.models.CreateGroup;
 import io.apicurio.registry.rest.client.models.CreateRule;
 import io.apicurio.registry.rest.client.models.CreateVersion;
 import io.apicurio.registry.rest.client.models.EditableArtifactMetaData;
+import io.apicurio.registry.rest.client.models.EditableGroupMetaData;
 import io.apicurio.registry.rest.client.models.GroupMetaData;
 import io.apicurio.registry.rest.client.models.IfArtifactExists;
+import io.apicurio.registry.rest.client.models.Labels;
 import io.apicurio.registry.rest.client.models.RuleType;
 import io.apicurio.registry.rest.client.models.UserInfo;
 import io.apicurio.registry.rest.client.models.VersionContent;
@@ -37,6 +39,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -625,6 +628,52 @@ public class SimpleAuthTest extends AbstractResourceTestBase {
         // Should still be the original owner
         amd = client_dev1.groups().byGroupId(groupId).artifacts().byArtifactId(artifactId).get();
         assertEquals("developer-client", amd.getOwner());
+    }
+
+    @Test
+    public void testDefaultGroupConfigurationPreservesUnownedBehavior() throws Exception {
+        var clientDev = RegistryClientFactory.create(boundedClientOptions(registryV3ApiUrl, vertx)
+                .oauth2(authServerUrlConfigured, KeycloakTestContainerManager.DEVELOPER_CLIENT_ID, "test1"));
+        String artifactId = TestUtils.generateArtifactId();
+
+        try {
+            // Admin configures default group metadata and a group rule
+            EditableGroupMetaData defaultMeta = new EditableGroupMetaData();
+            defaultMeta.setDescription("Auth test default group");
+            Labels labels = new Labels();
+            labels.setAdditionalData(java.util.Map.of("scope", "auth-test"));
+            defaultMeta.setLabels(labels);
+            clientV3.groups().byGroupId("default").put(defaultMeta);
+            GroupMetaData updated = clientV3.groups().byGroupId("default").get();
+            assertEquals("default", updated.getGroupId());
+            assertNull(updated.getOwner());
+
+            // Admin cannot assign an owner to the default group
+            EditableGroupMetaData ownerUpdate = new EditableGroupMetaData();
+            ownerUpdate.setOwner("admin-client");
+            assertThrows(Exception.class, () -> clientV3.groups().byGroupId("default").put(ownerUpdate));
+
+            CreateRule createRule = new CreateRule();
+            createRule.setRuleType(RuleType.VALIDITY);
+            createRule.setConfig(ValidityLevel.SYNTAX_ONLY.name());
+            clientV3.groups().byGroupId("default").rules().post(createRule);
+
+            // Developer can still create artifacts in the unowned default group
+            createArtifact.setArtifactId(artifactId);
+            var created = clientDev.groups().byGroupId("default").artifacts().post(createArtifact).getVersion();
+            assertNotNull(created);
+            assertEquals(artifactId, created.getArtifactId());
+            assertNotNull(clientDev.groups().byGroupId("default").artifacts().byArtifactId(artifactId).get());
+        } finally {
+            try {
+                clientV3.groups().byGroupId("default").rules().delete();
+            } catch (Exception ignored) {
+            }
+            try {
+                clientV3.groups().byGroupId("default").artifacts().byArtifactId(artifactId).delete();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
 }

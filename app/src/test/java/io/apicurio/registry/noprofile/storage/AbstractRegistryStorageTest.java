@@ -11,7 +11,9 @@ import io.apicurio.registry.storage.RegistryStorage.RetrievalBehavior;
 import io.apicurio.registry.storage.dto.*;
 import io.apicurio.registry.storage.error.ArtifactAlreadyExistsException;
 import io.apicurio.registry.storage.error.ArtifactNotFoundException;
+import io.apicurio.registry.storage.error.GroupNotFoundException;
 import io.apicurio.registry.storage.error.InvalidPeerException;
+import io.apicurio.registry.storage.error.NotAllowedException;
 import io.apicurio.registry.storage.error.PeerAlreadyExistsException;
 import io.apicurio.registry.storage.error.PeerNotFoundException;
 import io.apicurio.registry.storage.error.RuleAlreadyExistsException;
@@ -36,6 +38,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
@@ -1854,6 +1859,105 @@ public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBa
                 storage().deleteArtifact(groupId, artifactId);
             } catch (Exception ignored) {
             }
+        }
+    }
+
+    @Test
+    public void testDefaultGroupLazyCreationAndRules() throws Exception {
+        storage().deleteAllUserData();
+        try {
+            // Unconfigured default group returns 404 metadata and empty rules list
+            Assertions.assertFalse(storage().isGroupExists("default"));
+            Assertions.assertFalse(storage().isGroupExists(null));
+            Assertions.assertThrows(GroupNotFoundException.class, () -> storage().getGroupMetaData("default"));
+            Assertions.assertThrows(GroupNotFoundException.class, () -> storage().getGroupMetaData(null));
+            Assertions.assertEquals(Collections.emptyList(), storage().getGroupRules("default"));
+            Assertions.assertThrows(RuleNotFoundException.class,
+                    () -> storage().getGroupRule("default", RuleType.VALIDITY));
+            storage().deleteGroupRules("default");
+
+            // Empty metadata update lazily initializes the row without an owner
+            storage().updateGroupMetaData("default", EditableGroupMetaDataDto.builder().build());
+            Assertions.assertTrue(storage().isGroupExists("default"));
+            GroupMetaDataDto initialMeta = storage().getGroupMetaData("default");
+            Assertions.assertNull(initialMeta.getGroupId());
+            Assertions.assertNull(initialMeta.getOwner());
+            Assertions.assertTrue(initialMeta.getCreatedOn() > 0);
+            Assertions.assertEquals(initialMeta.getCreatedOn(), initialMeta.getModifiedOn());
+
+            // Subsequent update preserves createdOn and owner while updating description and labels
+            storage().updateGroupMetaData("default",
+                    EditableGroupMetaDataDto.builder()
+                            .description("updated-default")
+                            .labels(Map.of("stage", "v1"))
+                            .build());
+            GroupMetaDataDto updatedMeta = storage().getGroupMetaData("default");
+            Assertions.assertEquals(initialMeta.getCreatedOn(), updatedMeta.getCreatedOn());
+            Assertions.assertNull(updatedMeta.getOwner());
+            Assertions.assertEquals("updated-default", updatedMeta.getDescription());
+            Assertions.assertTrue(updatedMeta.getModifiedOn() >= initialMeta.getModifiedOn());
+
+            // Repeated empty update preserves existing metadata, createdOn, modifiedOn, and owner
+            storage().updateGroupMetaData("default", EditableGroupMetaDataDto.builder().build());
+            GroupMetaDataDto repeatedMeta = storage().getGroupMetaData("default");
+            Assertions.assertEquals(updatedMeta.getCreatedOn(), repeatedMeta.getCreatedOn());
+            Assertions.assertEquals(updatedMeta.getModifiedOn(), repeatedMeta.getModifiedOn());
+            Assertions.assertEquals("updated-default", repeatedMeta.getDescription());
+            Assertions.assertNull(repeatedMeta.getOwner());
+
+            // Reset before verifying concurrent first-time initialization
+            storage().deleteAllUserData();
+
+            // Concurrent first-time lazy creation must be idempotent without PK violations
+            ExecutorService executor = Executors.newFixedThreadPool(4);
+            try {
+                List<CompletableFuture<Void>> futures = new ArrayList<>();
+                for (int idx = 0; idx < 4; idx++) {
+                    final int worker = idx;
+                    futures.add(CompletableFuture.runAsync(() -> {
+                        storage().updateGroupMetaData("default",
+                                EditableGroupMetaDataDto.builder()
+                                        .description("concurrent-" + worker)
+                                        .labels(Map.of("env", "test"))
+                                        .build());
+                    }, executor));
+                }
+                CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).get();
+            } finally {
+                executor.shutdownNow();
+            }
+
+            Assertions.assertTrue(storage().isGroupExists("default"));
+            Assertions.assertTrue(storage().isGroupExists(null));
+            GroupMetaDataDto meta = storage().getGroupMetaData("default");
+            Assertions.assertNull(meta.getGroupId());
+            Assertions.assertNull(meta.getOwner());
+            Assertions.assertEquals(Map.of("env", "test"), meta.getLabels());
+            Assertions.assertTrue(meta.getCreatedOn() > 0);
+            Assertions.assertNotNull(storage().getGroupMetaData(null));
+
+            // Setting owner or deleting default group is disallowed
+            Assertions.assertThrows(NotAllowedException.class, () -> storage().updateGroupMetaData("default",
+                    EditableGroupMetaDataDto.builder().owner("alice").build()));
+            Assertions.assertThrows(NotAllowedException.class, () -> storage().deleteGroup("default"));
+
+            // Rule lifecycle on default group
+            storage().createGroupRule("default", RuleType.VALIDITY,
+                    RuleConfigurationDto.builder().configuration("FULL").build());
+            Assertions.assertEquals(List.of(RuleType.VALIDITY), storage().getGroupRules("default"));
+            Assertions.assertEquals("FULL", storage().getGroupRule("default", RuleType.VALIDITY).getConfiguration());
+
+            storage().updateGroupRule("default", RuleType.VALIDITY,
+                    RuleConfigurationDto.builder().configuration("SYNTAX_ONLY").build());
+            Assertions.assertEquals("SYNTAX_ONLY",
+                    storage().getGroupRule("default", RuleType.VALIDITY).getConfiguration());
+
+            storage().deleteGroupRule("default", RuleType.VALIDITY);
+            Assertions.assertEquals(Collections.emptyList(), storage().getGroupRules("default"));
+            Assertions.assertThrows(RuleNotFoundException.class,
+                    () -> storage().getGroupRule("default", RuleType.VALIDITY));
+        } finally {
+            storage().deleteAllUserData();
         }
     }
 

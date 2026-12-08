@@ -23,7 +23,7 @@ public class SearchedGroupMapper implements RowMapper<SearchedGroupDto> {
     @Override
     public SearchedGroupDto map(ResultSet rs) throws SQLException {
         SearchedGroupDto dto = new SearchedGroupDto();
-        dto.setId(rs.getString("groupId"));
+        dto.setId(RegistryContentUtils.denormalizeGroupId(rs.getString("groupId")));
         dto.setOwner(rs.getString("owner"));
         dto.setCreatedOn(rs.getTimestamp("createdOn"));
         dto.setDescription(rs.getString("description"));

@@ -490,4 +490,39 @@ public class GrantsAuthorizationTest extends AbstractResourceTestBase {
                 .body("description", equalTo("ADMIN"));
         as("alice").get(path + "/" + model + "/versions").then().statusCode(200).body("count", equalTo(1));
     }
+
+    @Test
+    public void defaultGroupListingAndMetadataRespectGrants() {
+        try {
+            // Admin configures default group metadata and a rule
+            as("alice").contentType(CT_JSON)
+                    .body(Map.of("description", "Grants default group", "labels", Map.of("grants", "true")))
+                    .put("/registry/v3/groups/default").then().statusCode(204);
+
+            as("alice").contentType(CT_JSON)
+                    .body(Map.of("ruleType", "VALIDITY", "config", "SYNTAX_ONLY"))
+                    .post("/registry/v3/groups/default/rules").then().statusCode(204);
+
+            // Admin can see and read the configured default group (unowned)
+            as("alice").get("/registry/v3/groups/default").then().statusCode(200)
+                    .body("groupId", equalTo("default"))
+                    .body("description", equalTo("Grants default group"));
+            assertNull(as("alice").get("/registry/v3/groups/default").jsonPath().getString("owner"));
+            as("alice").get("/registry/v3/groups").then().statusCode(200)
+                    .body("groups.groupId", hasItem("default"));
+
+            // Developer without a grant on default cannot read, update, rule-configure, or list it
+            as("bob1").get("/registry/v3/groups/default").then().statusCode(403);
+            as("bob1").contentType(CT_JSON)
+                    .body(Map.of("description", "Unauthorized update"))
+                    .put("/registry/v3/groups/default").then().statusCode(403);
+            as("bob1").contentType(CT_JSON)
+                    .body(Map.of("ruleType", "COMPATIBILITY", "config", "BACKWARD"))
+                    .post("/registry/v3/groups/default/rules").then().statusCode(403);
+            as("bob1").get("/registry/v3/groups").then().statusCode(200)
+                    .body("groups.groupId", not(hasItem("default")));
+        } finally {
+            as("alice").delete("/registry/v3/groups/default/rules");
+        }
+    }
 }

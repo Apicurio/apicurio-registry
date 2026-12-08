@@ -3,6 +3,7 @@ package io.apicurio.registry.rest.v3.impl;
 import io.apicurio.common.apps.config.DynamicConfigPropertyDef;
 import io.apicurio.common.apps.config.DynamicConfigPropertyDto;
 import io.apicurio.registry.contracts.ContractLabels;
+import io.apicurio.registry.model.GroupId;
 import io.apicurio.registry.rest.v3.beans.ArtifactMetaData;
 import io.apicurio.registry.rest.v3.beans.ArtifactReference;
 import io.apicurio.registry.rest.v3.beans.ContractMetadata;
@@ -200,7 +201,7 @@ public final class V3ApiUtil {
             sg.setOwner(group.getOwner());
             sg.setCreatedOn(group.getCreatedOn());
             sg.setDescription(group.getDescription());
-            sg.setGroupId(group.getId());
+            sg.setGroupId(GroupId.displayName(group.getId()));
             sg.setModifiedBy(group.getModifiedBy());
             sg.setModifiedOn(group.getModifiedOn());
             sg.setLabels(group.getLabels());
@@ -278,12 +279,12 @@ public final class V3ApiUtil {
 
     public static GroupMetaData groupDtoToGroup(GroupMetaDataDto dto) {
         GroupMetaData group = new GroupMetaData();
-        group.setGroupId(dto.getGroupId());
+        group.setGroupId(GroupId.displayName(dto.getGroupId()));
         group.setDescription(dto.getDescription());
         group.setOwner(dto.getOwner());
         group.setModifiedBy(dto.getModifiedBy());
-        group.setCreatedOn(new Date(dto.getCreatedOn()));
-        group.setModifiedOn(new Date(dto.getModifiedOn()));
+        group.setCreatedOn(dto.getCreatedOn() > 0 ? new Date(dto.getCreatedOn()) : null);
+        group.setModifiedOn(dto.getModifiedOn() > 0 ? new Date(dto.getModifiedOn()) : null);
         group.setLabels(dto.getLabels());
         return group;
     }

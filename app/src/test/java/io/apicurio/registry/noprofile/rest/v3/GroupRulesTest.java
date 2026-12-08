@@ -3,6 +3,7 @@ package io.apicurio.registry.noprofile.rest.v3;
 import io.apicurio.registry.AbstractResourceTestBase;
 import io.apicurio.registry.rest.client.models.CreateGroup;
 import io.apicurio.registry.rest.client.models.CreateRule;
+import io.apicurio.registry.rest.client.models.GroupMetaData;
 import io.apicurio.registry.rest.client.models.ProblemDetails;
 import io.apicurio.registry.rest.client.models.Rule;
 import io.apicurio.registry.rest.client.models.RuleType;
@@ -109,6 +110,64 @@ public class GroupRulesTest extends AbstractResourceTestBase {
             clientV3.groups().byGroupId("group-that-does-not-exist").rules().post(cr);
         });
         Assertions.assertEquals("No group 'group-that-does-not-exist' was found.", error.getTitle());
+    }
+
+    @Test
+    public void testDefaultGroupRulesLifecycle() throws Exception {
+        // Before configuration: list is empty, single rule returns RuleNotFoundException, delete is a no-op
+        List<RuleType> initialRules = clientV3.groups().byGroupId("default").rules().get();
+        Assertions.assertEquals(0, initialRules.size());
+
+        ProblemDetails notFound = Assertions.assertThrows(ProblemDetails.class, () -> {
+            clientV3.groups().byGroupId("default").rules().byRuleType(RuleType.VALIDITY.name()).get();
+        });
+        Assertions.assertEquals("No rule named 'VALIDITY' was found.", notFound.getTitle());
+
+        clientV3.groups().byGroupId("default").rules().delete();
+
+        try {
+            // Creating a rule directly on default lazily creates the group row
+            CreateRule createRule = new CreateRule();
+            createRule.setRuleType(RuleType.VALIDITY);
+            createRule.setConfig(ValidityLevel.FULL.name());
+            clientV3.groups().byGroupId("default").rules().post(createRule);
+
+            GroupMetaData defaultMeta = clientV3.groups().byGroupId("default").get();
+            Assertions.assertEquals("default", defaultMeta.getGroupId());
+
+            Rule rule = clientV3.groups().byGroupId("default").rules().byRuleType(RuleType.VALIDITY.name()).get();
+            Assertions.assertEquals(ValidityLevel.FULL.name(), rule.getConfig());
+
+            // Duplicate rule returns 409
+            ProblemDetails conflict = Assertions.assertThrows(ProblemDetails.class, () -> {
+                CreateRule dup = new CreateRule();
+                dup.setRuleType(RuleType.VALIDITY);
+                dup.setConfig(ValidityLevel.FULL.name());
+                clientV3.groups().byGroupId("default").rules().post(dup);
+            });
+            Assertions.assertEquals("A rule named 'VALIDITY' already exists.", conflict.getTitle());
+
+            // Update rule
+            Rule updateRule = new Rule();
+            updateRule.setRuleType(RuleType.VALIDITY);
+            updateRule.setConfig(ValidityLevel.SYNTAX_ONLY.name());
+            Rule updated = clientV3.groups().byGroupId("default").rules()
+                    .byRuleType(RuleType.VALIDITY.name()).put(updateRule);
+            Assertions.assertEquals(ValidityLevel.SYNTAX_ONLY.name(), updated.getConfig());
+
+            List<RuleType> rules = clientV3.groups().byGroupId("default").rules().get();
+            Assertions.assertEquals(List.of(RuleType.VALIDITY), rules);
+
+            // Delete single rule
+            clientV3.groups().byGroupId("default").rules().byRuleType(RuleType.VALIDITY.name()).delete();
+
+            ProblemDetails afterDelete = Assertions.assertThrows(ProblemDetails.class, () -> {
+                clientV3.groups().byGroupId("default").rules().byRuleType(RuleType.VALIDITY.name()).get();
+            });
+            Assertions.assertEquals("No rule named 'VALIDITY' was found.", afterDelete.getTitle());
+        } finally {
+            clientV3.groups().byGroupId("default").rules().delete();
+        }
     }
 
 }

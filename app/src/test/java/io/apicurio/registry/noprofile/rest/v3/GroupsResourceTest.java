@@ -13,6 +13,7 @@ import io.apicurio.registry.rest.v3.beans.Comment;
 import io.apicurio.registry.rest.v3.beans.CreateGroup;
 import io.apicurio.registry.rest.v3.beans.CreateRule;
 import io.apicurio.registry.rest.v3.beans.EditableArtifactMetaData;
+import io.apicurio.registry.rest.v3.beans.EditableGroupMetaData;
 import io.apicurio.registry.rest.v3.beans.IfArtifactExists;
 import io.apicurio.registry.rest.v3.beans.NewComment;
 import io.apicurio.registry.rest.v3.beans.Rule;
@@ -2605,6 +2606,171 @@ public class GroupsResourceTest extends AbstractResourceTestBase {
             .delete("/registry/v3/groups/{groupId}")
             .then()
             .statusCode(204);
+    }
+
+    @Test
+    public void testDefaultGroupMetadataAndRules() throws Exception {
+        // Before configuration: rules list is empty (200 []), single rule is 404 (RuleNotFoundException),
+        // and deleting empty rules succeeds.
+        given()
+            .when()
+            .get("/registry/v3/groups/default/rules")
+            .then()
+            .statusCode(200)
+            .body("size()", equalTo(0));
+
+        given()
+            .when()
+            .get("/registry/v3/groups/default/rules/VALIDITY")
+            .then()
+            .statusCode(404)
+            .body("name", equalTo("RuleNotFoundException"));
+
+        given()
+            .when()
+            .delete("/registry/v3/groups/default/rules")
+            .then()
+            .statusCode(204);
+
+        try {
+            // Setting owner on default group is rejected with 400
+            EditableGroupMetaData ownerUpdate = new EditableGroupMetaData();
+            ownerUpdate.setOwner("alice");
+            given()
+                .when()
+                .contentType(CT_JSON)
+                .body(ownerUpdate)
+                .put("/registry/v3/groups/default")
+                .then()
+                .statusCode(400);
+
+            // Configure description and labels on default group
+            EditableGroupMetaData update = new EditableGroupMetaData();
+            update.setDescription("Configured default group");
+            update.setLabels(Map.of("env", "test-default"));
+
+            given()
+                .when()
+                .contentType(CT_JSON)
+                .body(update)
+                .put("/registry/v3/groups/default")
+                .then()
+                .statusCode(204);
+
+            // GET /groups/default returns metadata with public groupId "default"
+            given()
+                .when()
+                .get("/registry/v3/groups/default")
+                .then()
+                .statusCode(200)
+                .body("groupId", equalTo("default"))
+                .body("description", equalTo("Configured default group"))
+                .body("labels.env", equalTo("test-default"))
+                .body("owner", Matchers.nullValue())
+                .body("createdOn", Matchers.notNullValue())
+                .body("modifiedOn", Matchers.notNullValue());
+
+            // Group listings in v3 and v2 represent the default group as "default"
+            given()
+                .when()
+                .queryParam("limit", 500)
+                .get("/registry/v3/groups")
+                .then()
+                .statusCode(200)
+                .body("groups.groupId", Matchers.hasItem("default"));
+
+            given()
+                .when()
+                .queryParam("limit", 500)
+                .get("/registry/v2/groups")
+                .then()
+                .statusCode(200)
+                .body("groups.id", Matchers.hasItem("default"));
+
+            // GET /registry/v2/groups/default also returns id "default"
+            given()
+                .when()
+                .get("/registry/v2/groups/default")
+                .then()
+                .statusCode(200)
+                .body("id", equalTo("default"))
+                .body("description", equalTo("Configured default group"));
+
+            // DELETE default group is disallowed in both v3 and v2
+            given()
+                .when()
+                .delete("/registry/v3/groups/default")
+                .then()
+                .statusCode(400);
+
+            given()
+                .when()
+                .delete("/registry/v2/groups/default")
+                .then()
+                .statusCode(400);
+
+            // Create and enforce a VALIDITY rule on the default group
+            CreateRule createRule = new CreateRule();
+            createRule.setRuleType(RuleType.VALIDITY);
+            createRule.setConfig("FULL");
+            given()
+                .when()
+                .contentType(CT_JSON)
+                .body(createRule)
+                .post("/registry/v3/groups/default/rules")
+                .then()
+                .statusCode(204);
+
+            given()
+                .when()
+                .get("/registry/v3/groups/default/rules")
+                .then()
+                .statusCode(200)
+                .body("size()", equalTo(1))
+                .body("[0]", equalTo("VALIDITY"));
+
+            // Invalid JSON content in default group fails with 400 RuleViolationException
+            String invalidArtifactId = "invalid-default-rule-art-" + UUID.randomUUID();
+            given()
+                .when()
+                .contentType(CT_JSON)
+                .body(Map.of(
+                        "artifactId", invalidArtifactId,
+                        "artifactType", "JSON",
+                        "firstVersion", Map.of(
+                                "content", Map.of(
+                                        "content", "{ not valid json",
+                                        "contentType", ContentTypes.APPLICATION_JSON))))
+                .post("/registry/v3/groups/default/artifacts")
+                .then()
+                .statusCode(400)
+                .body("name", equalTo("RuleViolationException"));
+
+            // Valid JSON Schema in default group succeeds
+            String validArtifactId = "valid-default-rule-art-" + UUID.randomUUID();
+            given()
+                .when()
+                .contentType(CT_JSON)
+                .body(Map.of(
+                        "artifactId", validArtifactId,
+                        "artifactType", "JSON",
+                        "firstVersion", Map.of(
+                                "content", Map.of(
+                                        "content", "{\"type\":\"object\"}",
+                                        "contentType", ContentTypes.APPLICATION_JSON))))
+                .post("/registry/v3/groups/default/artifacts")
+                .then()
+                .statusCode(200);
+
+            given()
+                .when()
+                .pathParam("artifactId", validArtifactId)
+                .delete("/registry/v3/groups/default/artifacts/{artifactId}")
+                .then()
+                .statusCode(204);
+        } finally {
+            given().when().delete("/registry/v3/groups/default/rules");
+        }
     }
 
 }

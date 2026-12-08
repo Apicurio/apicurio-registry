@@ -154,7 +154,7 @@ public class EntityWriter {
                 path = String.format("rules/%s.%s.%s", fileName, type.name(), fileExt);
                 break;
             case Group:
-                path = String.format("groups/%s.%s.%s", fileName, type.name(), fileExt);
+                path = String.format("groups/%s.%s.%s", groupOrDefault(fileName), type.name(), fileExt);
                 break;
             case Comment:
                 path = String.format("comments/%s.%s.%s", fileName, type.name(), fileExt);

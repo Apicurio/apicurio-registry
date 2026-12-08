@@ -112,9 +112,6 @@ public class KubernetesTestResourceManager implements QuarkusTestResourceLifecyc
          */
         public void load(String sourceDir) {
             try {
-                // Clear existing ConfigMaps
-                clear();
-
                 var sourcePath = Path.of(
                         requireNonNull(Thread.currentThread().getContextClassLoader().getResource(sourceDir))
                                 .toURI());
@@ -135,22 +132,32 @@ public class KubernetesTestResourceManager implements QuarkusTestResourceLifecyc
                     configMapData.put(dataKey, content);
                 }
 
-                if (!configMapData.isEmpty()) {
-                    String configMapName = "registry-data-" + configMapCounter.incrementAndGet();
-                    ConfigMap configMap = new ConfigMapBuilder()
-                            .withNewMetadata()
-                                .withName(configMapName)
-                                .withNamespace(namespace)
-                                .addToLabels(registryIdLabel, registryId)
-                            .endMetadata()
-                            .withData(configMapData)
-                            .build();
-
-                    client.configMaps().inNamespace(namespace).resource(configMap).create();
-                }
+                loadData(configMapData);
 
             } catch (IOException | URISyntaxException e) {
                 throw new RuntimeException(e);
+            }
+        }
+
+        /**
+         * Replaces all ConfigMaps with a single ConfigMap containing the given data map.
+         */
+        public void loadData(Map<String, String> configMapData) {
+            // Clear existing ConfigMaps
+            clear();
+
+            if (configMapData != null && !configMapData.isEmpty()) {
+                String configMapName = "registry-data-" + configMapCounter.incrementAndGet();
+                ConfigMap configMap = new ConfigMapBuilder()
+                        .withNewMetadata()
+                            .withName(configMapName)
+                            .withNamespace(namespace)
+                            .addToLabels(registryIdLabel, registryId)
+                        .endMetadata()
+                        .withData(configMapData)
+                        .build();
+
+                client.configMaps().inNamespace(namespace).resource(configMap).create();
             }
         }
 

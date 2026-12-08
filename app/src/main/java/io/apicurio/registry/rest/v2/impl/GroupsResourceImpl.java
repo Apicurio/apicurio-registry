@@ -380,7 +380,7 @@ public class GroupsResourceImpl implements GroupsResource {
     @Override
     @Authorized(style = AuthorizedStyle.GroupOnly, level = AuthorizedLevel.Read)
     public GroupMetaData getGroupById(String groupId) {
-        GroupMetaDataDto group = storage.getGroupMetaData(groupId);
+        GroupMetaDataDto group = storage.getGroupMetaData(defaultGroupIdToNull(groupId));
         return V2ApiUtil.groupDtoToGroup(group);
     }
 
@@ -390,6 +390,9 @@ public class GroupsResourceImpl implements GroupsResource {
         if (!restConfig.isGroupDeletionEnabled()) {
             throw new NotAllowedException("Group deletion operation is not enabled.", HttpMethod.GET,
                     (String[]) null);
+        }
+        if (new GroupId(groupId).isDefaultGroup()) {
+            throw new BadRequestException("The default group cannot be deleted.");
         }
 
         accessGuard.requireWriteOnAllArtifacts(groupId);

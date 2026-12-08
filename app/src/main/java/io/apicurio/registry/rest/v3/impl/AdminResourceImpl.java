@@ -15,6 +15,7 @@ import io.apicurio.registry.federation.FederationConfig;
 import io.apicurio.registry.federation.PeerAddressPolicy;
 import io.apicurio.registry.logging.Logged;
 import io.apicurio.registry.logging.audit.Audited;
+import io.apicurio.registry.model.GroupId;
 import io.apicurio.registry.metrics.health.liveness.ResponseErrorLivenessCheck;
 import io.apicurio.registry.metrics.health.readiness.ResponseTimeoutReadinessCheck;
 import io.apicurio.registry.rest.ConflictException;
@@ -466,15 +467,19 @@ public class AdminResourceImpl implements AdminResource {
         }
 
         // If a groupId is specified, validate that the group exists (throws GroupNotFoundException -> 404)
+        String exportGroupId = null;
         if (groupId != null) {
-            storage.getGroupMetaData(groupId);
+            GroupId gid = new GroupId(groupId);
+            storage.getGroupMetaData(gid.getRawGroupIdWithNull());
+            // Keep non-null export filter so default-group exports are not treated as full-registry exports.
+            exportGroupId = gid.getRawGroupIdWithDefaultString();
         }
 
         String acceptHeader = request.getHeader("Accept");
         if (Boolean.TRUE.equals(forBrowser) || MediaType.APPLICATION_JSON.equals(acceptHeader)) {
             long expires = System.currentTimeMillis() + (downloadHrefTtl.get() * 1000);
             DownloadContextDto downloadCtx = DownloadContextDto.builder().type(DownloadContextType.EXPORT)
-                    .groupId(groupId).format(format).expires(expires).build();
+                    .groupId(exportGroupId).format(format).expires(expires).build();
             String downloadId = storage.createDownload(downloadCtx);
             String downloadHref = createDownloadHref(downloadId);
             DownloadRef downloadRef = new DownloadRef();
@@ -482,7 +487,7 @@ public class AdminResourceImpl implements AdminResource {
             downloadRef.setHref(downloadHref);
             return Response.ok(downloadRef).type(MediaType.APPLICATION_JSON_TYPE).build();
         } else {
-            return exporter.exportData(groupId, format);
+            return exporter.exportData(exportGroupId, format);
         }
     }
 

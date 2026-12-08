@@ -2,6 +2,7 @@ package io.apicurio.registry.noprofile.rest.v3;
 
 import io.apicurio.registry.AbstractResourceTestBase;
 import io.apicurio.registry.rest.client.models.CreateGroup;
+import io.apicurio.registry.rest.client.models.EditableGroupMetaData;
 import io.apicurio.registry.rest.client.models.GroupSearchResults;
 import io.apicurio.registry.rest.client.models.Labels;
 import io.quarkus.test.junit.QuarkusTest;
@@ -300,5 +301,44 @@ public class SearchGroupsTest extends AbstractResourceTestBase {
         });
         Assertions.assertEquals(3, results.getGroups().size(),
                 "Key-only label filter should match all 3 groups by key");
+    }
+
+    @Test
+    public void testSearchDefaultGroup() throws Exception {
+        String tag = UUID.randomUUID().toString();
+        String description = "Default group searchable " + tag;
+
+        EditableGroupMetaData meta = new EditableGroupMetaData();
+        meta.setDescription(description);
+        Labels labels = new Labels();
+        labels.setAdditionalData(Map.of("default-tag", tag));
+        meta.setLabels(labels);
+        clientV3.groups().byGroupId("default").put(meta);
+
+        // Search by groupId = default, DEFAULT, and internal __$GROUPID$__
+        for (String queryGroupId : new String[] { "default", "DEFAULT", "__$GROUPID$__" }) {
+            GroupSearchResults results = clientV3.search().groups().get(request -> {
+                request.queryParameters.groupId = queryGroupId;
+            });
+            Assertions.assertEquals(1, results.getCount());
+            Assertions.assertEquals(1, results.getGroups().size());
+            Assertions.assertEquals("default", results.getGroups().get(0).getGroupId());
+            Assertions.assertEquals(description, results.getGroups().get(0).getDescription());
+            Assertions.assertNull(results.getGroups().get(0).getOwner());
+        }
+
+        // Search by label
+        GroupSearchResults results = clientV3.search().groups().get(request -> {
+            request.queryParameters.labels = new String[] { "default-tag:" + tag };
+        });
+        Assertions.assertEquals(1, results.getGroups().size());
+        Assertions.assertEquals("default", results.getGroups().get(0).getGroupId());
+
+        // Search by description
+        results = clientV3.search().groups().get(request -> {
+            request.queryParameters.description = description;
+        });
+        Assertions.assertEquals(1, results.getGroups().size());
+        Assertions.assertEquals("default", results.getGroups().get(0).getGroupId());
     }
 }

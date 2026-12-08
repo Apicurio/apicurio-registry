@@ -55,7 +55,12 @@ jobs:
         run: |
           echo "127.0.0.1 registry.local" | sudo tee -a /etc/hosts
 
-          (sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}') \
+          # Read into a variable first, not piped directly into the write below: as
+          # one pipeline, 'cat' and the final 'tee' (same file, same pipeline) run
+          # concurrently, so tee could start truncating the file before cat finishes
+          # reading it, losing whatever was there.
+          DAEMON_JSON="$(sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}')"
+          echo "${DAEMON_JSON}" \
             | jq '."insecure-registries" += ["registry.local:5000"]' \
             | sudo tee /etc/docker/daemon.json >/dev/null
           echo "📄 /etc/docker/daemon.json:"
@@ -242,7 +247,12 @@ jobs:
         run: |
           echo "127.0.0.1 registry.local" | sudo tee -a /etc/hosts
 
-          (sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}') \
+          # Read into a variable first, not piped directly into the write below: as
+          # one pipeline, 'cat' and the final 'tee' (same file, same pipeline) run
+          # concurrently, so tee could start truncating the file before cat finishes
+          # reading it, losing whatever was there.
+          DAEMON_JSON="$(sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}')"
+          echo "${DAEMON_JSON}" \
             | jq '."insecure-registries" += ["registry.local:5000"]' \
             | sudo tee /etc/docker/daemon.json >/dev/null
           echo "📄 /etc/docker/daemon.json:"
@@ -414,7 +424,12 @@ jobs:
         run: |
           echo "127.0.0.1 registry.local" | sudo tee -a /etc/hosts
 
-          (sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}') \
+          # Read into a variable first, not piped directly into the write below: as
+          # one pipeline, 'cat' and the final 'tee' (same file, same pipeline) run
+          # concurrently, so tee could start truncating the file before cat finishes
+          # reading it, losing whatever was there.
+          DAEMON_JSON="$(sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}')"
+          echo "${DAEMON_JSON}" \
             | jq '."insecure-registries" += ["registry.local:5000"]' \
             | sudo tee /etc/docker/daemon.json >/dev/null
           echo "📄 /etc/docker/daemon.json:"

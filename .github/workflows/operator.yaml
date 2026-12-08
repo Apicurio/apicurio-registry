@@ -12,13 +12,19 @@ permissions:
 
 env:
   KUBERNETES_VERSION: v1.33.3
-  # Operator/operand/gitops-sync: saved as artifacts, pushed to localhost:5000 in test shards.
-  # Bundle/catalog: pushed to ttl.sh by build job (opm requires HTTPS for catalog-build).
+  # All five images are saved/loaded between jobs (apicurio-github-actions/save-docker-image
+  # and load-docker-image) and pushed to a per-job localhost:5000 registry, the same pattern
+  # every other image-sharing workflow here uses — no external registry or credentials needed,
+  # so it works equally for fork PRs. Bundle/catalog used to go through ttl.sh instead, because
+  # `opm` (which renders the catalog) needs network access to read the bundle image's metadata
+  # and the comment here said it required HTTPS; `opm`'s own `--use-http` flag (passed as
+  # OPM_RENDER_OPTS below) removes that requirement, verified by rendering a template against a
+  # local plain-HTTP registry directly.
   REGISTRY_APP_IMAGE: localhost:5000/apicurio-registry:${{ github.sha }}
   REGISTRY_GITOPS_SYNC_IMAGE: localhost:5000/apicurio-registry-gitops-sync:${{ github.sha }}
   IMAGE: localhost:5000/apicurio-registry-3-operator:${{ github.sha }}
-  BUNDLE_IMAGE: ttl.sh/apicurio-registry-3-operator-bundle-${{ github.sha }}:8h
-  CATALOG_IMAGE: ttl.sh/apicurio-registry-3-operator-catalog-${{ github.sha }}:8h
+  BUNDLE_IMAGE: localhost:5000/apicurio-registry-3-operator-bundle-${{ github.sha }}:latest
+  CATALOG_IMAGE: localhost:5000/apicurio-registry-3-operator-catalog-${{ github.sha }}:latest
 
 jobs:
 
@@ -58,9 +64,19 @@ jobs:
         run: |
           make image-build
 
-      # OLM bundle and catalog: opm requires an HTTPS registry to pull the bundle
-      # image during catalog-build. We use ttl.sh for the build step only (opm needs
-      # it), then save the final images as artifacts for test shards.
+      # A local, plain-HTTP registry: used by the bundle push below and by opm's
+      # --use-http render below, same ghcr.io/distribution/distribution:3.0 image every
+      # other job here uses — no credentials needed, so it works for fork PRs too.
+      - name: Start local registry
+        run: |
+          docker run -d -p 5000:5000 --restart=always ghcr.io/distribution/distribution:3.0
+          for i in $(seq 1 20); do
+            curl -sf http://localhost:5000/v2/ >/dev/null 2>&1 && break
+            echo "Waiting for registry... ($i/20)"
+            sleep 0.5
+          done
+          curl -sf http://localhost:5000/v2/ || (echo "Registry not ready after 10s"; exit 1)
+
       - name: Build and push OLM bundle
         working-directory: operator
         run: |
@@ -73,6 +89,9 @@ jobs:
           fi
           make $ROLLING_CHANNEL_ARG bundle
 
+      # OPM_RENDER_OPTS=--use-http: opm needs to read the bundle image's metadata while
+      # rendering the catalog; localhost:5000 is plain HTTP, so this replaces the HTTPS
+      # pull opm defaults to (verified directly against a local registry; see #11627).
       - name: Build and push OLM catalog
         working-directory: operator
         run: |
@@ -83,7 +102,7 @@ jobs:
              || [ "${{ github.event.pull_request.base.ref }}" = "main" ]; then
             ROLLING_CHANNEL_ARG="ROLLING_CHANNEL=3.x"
           fi
-          make $ROLLING_CHANNEL_ARG catalog
+          make $ROLLING_CHANNEL_ARG OPM_RENDER_OPTS=--use-http catalog
 
       - name: Generate install file for tests
         working-directory: operator
@@ -113,20 +132,48 @@ jobs:
             echo "No changes to the install file."
           fi
 
-      # Save operator/operand/gitops-sync images as artifacts for test shards.
-      # Bundle/catalog are already on ttl.sh (pushed by make bundle/catalog above).
-      - name: Save Docker images
-        run: |
-          docker save "$REGISTRY_APP_IMAGE" -o /tmp/operator-test-registry-app.tar
-          docker save "$REGISTRY_GITOPS_SYNC_IMAGE" -o /tmp/operator-test-gitops-sync.tar
-          docker save "$IMAGE" -o /tmp/operator-test-operator.tar
-
-      - name: Upload Docker images
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      # All five images: saved and uploaded as artifacts for the test shards below, via the
+      # shared save-docker-image action (the same one verify.yaml already uses for the main
+      # app image) rather than reinventing docker save/upload-artifact inline.
+      - name: Save operand image
+        uses: apicurio/apicurio-github-actions/save-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
         with:
-          name: operator-test-images
-          path: /tmp/operator-test-*.tar
-          retention-days: 1
+          image-name: localhost:5000/apicurio-registry
+          tag: ${{ github.sha }}
+          output-path: /tmp/operator-test-registry-app.tar
+          artifact-name: operator-test-registry-app-${{ github.sha }}.tar
+
+      - name: Save GitOps sync sidecar image
+        uses: apicurio/apicurio-github-actions/save-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        with:
+          image-name: localhost:5000/apicurio-registry-gitops-sync
+          tag: ${{ github.sha }}
+          output-path: /tmp/operator-test-gitops-sync.tar
+          artifact-name: operator-test-gitops-sync-${{ github.sha }}.tar
+
+      - name: Save operator image
+        uses: apicurio/apicurio-github-actions/save-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        with:
+          image-name: localhost:5000/apicurio-registry-3-operator
+          tag: ${{ github.sha }}
+          output-path: /tmp/operator-test-operator.tar
+          artifact-name: operator-test-operator-${{ github.sha }}.tar
+
+      - name: Save OLM bundle image
+        uses: apicurio/apicurio-github-actions/save-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        with:
+          image-name: localhost:5000/apicurio-registry-3-operator-bundle-${{ github.sha }}
+          tag: latest
+          output-path: /tmp/operator-test-bundle.tar
+          artifact-name: operator-test-bundle-${{ github.sha }}.tar
+
+      - name: Save OLM catalog image
+        uses: apicurio/apicurio-github-actions/save-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        with:
+          image-name: localhost:5000/apicurio-registry-3-operator-catalog-${{ github.sha }}
+          tag: latest
+          output-path: /tmp/operator-test-catalog.tar
+          artifact-name: operator-test-catalog-${{ github.sha }}.tar
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -187,14 +234,6 @@ jobs:
           name: operator-build-artifacts
           path: operator/
 
-      - name: Download Docker images
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: operator-test-images
-          path: /tmp/
-
-
-
       - name: Cache Kubernetes binaries with verified downloads
         timeout-minutes: 20
         run: bash .github/scripts/cache-kubernetes-binaries.sh "$KUBERNETES_VERSION"
@@ -233,14 +272,35 @@ jobs:
           done
           curl -sf http://localhost:5000/v2/ || (echo "Registry not ready after 10s"; exit 1)
 
-      - name: Load and push images to local registry
+      - name: Load and push operator image
+        uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        with:
+          artifact-name: operator-test-operator-${{ github.sha }}.tar
+          image-file: /tmp/operator-test-operator.tar
+          image-name: localhost:5000/apicurio-registry-3-operator
+          tag: ${{ github.sha }}
+
+      - name: Load and push operand image
+        uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        with:
+          artifact-name: operator-test-registry-app-${{ github.sha }}.tar
+          image-file: /tmp/operator-test-registry-app.tar
+          image-name: localhost:5000/apicurio-registry
+          tag: ${{ github.sha }}
+
+      - name: Load and push GitOps sync sidecar image
+        uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        with:
+          artifact-name: operator-test-gitops-sync-${{ github.sha }}.tar
+          image-file: /tmp/operator-test-gitops-sync.tar
+          image-name: localhost:5000/apicurio-registry-gitops-sync
+          tag: ${{ github.sha }}
+
+      - name: Push loaded images to local registry
         run: |
-          docker load -i /tmp/operator-test-operator.tar
-          docker load -i /tmp/operator-test-registry-app.tar
-          docker load -i /tmp/operator-test-gitops-sync.tar
+          docker push "$IMAGE"
           docker push "$REGISTRY_APP_IMAGE"
           docker push "$REGISTRY_GITOPS_SYNC_IMAGE"
-          docker push "$IMAGE"
 
       # -Daether.syncContext.named.factory=noop: prevent Maven 3.9+ resolver lock deadlocks under -T
       # -Dfailsafe.rerunFailingTestsCount=1: retry failed tests once as a safety net for
@@ -335,14 +395,6 @@ jobs:
           name: operator-build-artifacts
           path: operator/
 
-      - name: Download Docker images
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: operator-test-images
-          path: /tmp/
-
-
-
       # driver=none: Kubernetes runs directly on the host, sharing all runner
       # resources (4 vCPU / 16 GB) and the host network (localhost:5000 registry).
       - name: Cache Kubernetes binaries with verified downloads
@@ -407,33 +459,62 @@ jobs:
           done
           curl -sf http://localhost:5000/v2/ || (echo "Registry not ready after 10s"; exit 1)
 
-      # Load pre-built images into Docker, then push to the local registry.
-      # Operator/operand/gitops-sync use localhost:5000; bundle/catalog use ttl.sh.
-      - name: Load and push images to local registry
+      # Load pre-built images (saved by operator-build via save-docker-image) and push them
+      # to the local registry. Bundle/catalog (OLM matrix entries only) used to be pulled
+      # from ttl.sh here instead; now they're loaded the same way as everything else — no
+      # external registry, no pull-stall retries needed, since IfNotPresent never re-pulls
+      # an image docker load already made available to the shared daemon (driver: none).
+      - name: Load and push operator image
+        uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        with:
+          artifact-name: operator-test-operator-${{ github.sha }}.tar
+          image-file: /tmp/operator-test-operator.tar
+          image-name: localhost:5000/apicurio-registry-3-operator
+          tag: ${{ github.sha }}
+
+      - name: Load and push operand image
+        uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        with:
+          artifact-name: operator-test-registry-app-${{ github.sha }}.tar
+          image-file: /tmp/operator-test-registry-app.tar
+          image-name: localhost:5000/apicurio-registry
+          tag: ${{ github.sha }}
+
+      - name: Load and push GitOps sync sidecar image
+        uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        with:
+          artifact-name: operator-test-gitops-sync-${{ github.sha }}.tar
+          image-file: /tmp/operator-test-gitops-sync.tar
+          image-name: localhost:5000/apicurio-registry-gitops-sync
+          tag: ${{ github.sha }}
+
+      - name: Load and push OLM bundle image
+        if: matrix.olm-enable == 'true'
+        uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        with:
+          artifact-name: operator-test-bundle-${{ github.sha }}.tar
+          image-file: /tmp/operator-test-bundle.tar
+          image-name: localhost:5000/apicurio-registry-3-operator-bundle-${{ github.sha }}
+          tag: latest
+
+      - name: Load and push OLM catalog image
+        if: matrix.olm-enable == 'true'
+        uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        with:
+          artifact-name: operator-test-catalog-${{ github.sha }}.tar
+          image-file: /tmp/operator-test-catalog.tar
+          image-name: localhost:5000/apicurio-registry-3-operator-catalog-${{ github.sha }}
+          tag: latest
+
+      - name: Push loaded images to local registry
         run: |
-          docker load -i /tmp/operator-test-operator.tar
-          docker load -i /tmp/operator-test-registry-app.tar
-          docker load -i /tmp/operator-test-gitops-sync.tar
+          docker push "$IMAGE"
           docker push "$REGISTRY_APP_IMAGE"
           docker push "$REGISTRY_GITOPS_SYNC_IMAGE"
-          docker push "$IMAGE"
-
-      # ttl.sh pulls occasionally stall for 10+ minutes mid-test (catalog pod stuck
-      # Pending until the setup timeout). Pull once up front with retries; with
-      # driver=none the kubelet shares the host docker image store, so pods using
-      # these (non-:latest) images get IfNotPresent semantics and never pull during
-      # tests. A stalled attempt is killed after 3 minutes and retried (normal pulls of
-      # both images take under 70s). A pull already done is a no-op on retry.
-      - name: Pre-pull OLM bundle and catalog images
-        if: matrix.olm-enable == 'true'
-        uses: Apitomy/apitomy-github-actions/retry@e10e64b8a9ca86982f45a1ea512847219ae2605e # v1.0.1
-        with:
-          command: |
-            docker pull "$BUNDLE_IMAGE"
-            docker pull "$CATALOG_IMAGE"
-          max-attempts: 3
-          initial-delay: 5
-          timeout-minutes: 3
+          if [ "${{ matrix.olm-enable }}" = "true" ]; then
+            docker push "$BUNDLE_IMAGE"
+            docker push "$CATALOG_IMAGE"
+          fi
 
       # -Dtest.operator.timeout.long=600: extend default Awaitility timeout from 420s (7 min)
       #   to 600s (10 min) for slow Kafka/OLM startups on shared runners. This is read by

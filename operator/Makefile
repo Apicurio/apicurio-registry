@@ -471,6 +471,12 @@ endif
 bundle: bundle-build bundle-image-build bundle-image-push ## TODO
 
 
+# Extra flags for `opm alpha render-template basic`, which pulls the bundle image to read its
+# metadata while rendering the catalog. CI sets this to `--use-http` for a local, plain-HTTP
+# test registry (localhost:5000); left empty, opm pulls over HTTPS as normal, which is what the
+# real publish to IMAGE_REGISTRY (quay.io) needs.
+OPM_RENDER_OPTS ?=
+
 .PHONY: catalog-build
 catalog-build: install-opm install-yq ## TODO
 	$(call target_dir,$(CATALOG_TARGET_DIR))
@@ -480,7 +486,7 @@ catalog-build: install-opm install-yq ## TODO
 	YQ=$(YQ) bash scripts/catalog-channels.sh $(CATALOG_TARGET_DIR)/catalog.template.yaml $(CHANNEL)
 	cat $(CATALOG_TARGET_DIR)/catalog.template.yaml | envsubst >$(CATALOG_TARGET_DIR)/catalog.yaml
 	# Build
-	cd $(CATALOG_TARGET_DIR) && $(OPM) alpha render-template basic catalog.yaml --output=yaml >configs/index.yaml
+	cd $(CATALOG_TARGET_DIR) && $(OPM) alpha render-template basic catalog.yaml --output=yaml $(OPM_RENDER_OPTS) >configs/index.yaml
 	cd $(CATALOG_TARGET_DIR) && $(OPM) generate dockerfile configs
 	# Workaround for Docker error: FromAsCasing: 'as' and 'FROM' keywords' casing do not match (line 3)
 	sed -i 's|^FROM \(.*\) as builder$$|FROM \1 AS builder|g' $(CATALOG_TARGET_DIR)/configs.Dockerfile

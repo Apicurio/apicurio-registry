@@ -76,7 +76,7 @@ jobs:
       - uses: apicurio/apicurio-github-actions/setup-minikube@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
         if: ${{ !matrix.skip-minikube && steps.minikube-setup.outcome == 'failure' }}
 
-      - uses: apicurio/apicurio-github-actions/load-docker-image@e86ec5f96feb824043d04cb7378f8f323ea406ee # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
           artifact-name: apicurio-registry
           minikube: ${{ !matrix.skip-minikube && 'true' || 'false' }}

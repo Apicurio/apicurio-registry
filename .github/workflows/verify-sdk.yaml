@@ -37,7 +37,7 @@ jobs:
         with:
           node-version: '24.23.0'
 
-      - uses: apicurio/apicurio-github-actions/load-docker-image@e86ec5f96feb824043d04cb7378f8f323ea406ee # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
           artifact-name: apicurio-registry
 

@@ -68,6 +68,10 @@ concurrency:
 
 permissions:
   contents: read
+  # Reusable workflows below (verify-extras.yaml, verify-examples.yaml) request this
+  # for load-docker-image's artifact lookup; a reusable workflow can't request more
+  # than the calling (this) workflow grants.
+  actions: read
 
 jobs:
   decide:

@@ -250,7 +250,9 @@ A subclass that loads its providers itself, or uses the constructor without argu
 * `io.apicurio.registry.types.provider.ArtifactTypeUtilProvider` has a new method, `Set<String> getFileExtensions()`.
 It has a default implementation that returns no extensions, so existing providers keep working.
 
-Custom artifact types that use webhooks, or Java classes named in `artifact-types.json`, are not affected.
+Custom artifact types that use webhooks, or Java classes named in `artifact-types.json`, are not affected by these changes.
+
+Two fixes in 3.4 change how webhook providers behave. {registry} now sends the `headers` that you configure for a webhook; earlier versions ignored them. A `contentAccepter` webhook can now return the documented `{"accepted": true}` response; earlier versions accepted only a bare JSON boolean, which still works.
 
 [role="_additional-resources"]
 .Additional resources
@@ -343,6 +345,9 @@ Self-describing validation task IDs (added in 3.3) are now HMAC-signed with `api
 
 Metadata files that fail to parse now fail the load::
 A `*.registry.yaml`, group, or registry metadata file with a syntax error used to be skipped, with its parse error dropped and only a "not processed" warning logged; the load succeeded without it, silently dropping the artifact, group, or (with a broken registry file and `require-registry-config=false`) all data. From 3.4, a file that fails to parse fails the load instead, with an error naming the file. This is stricter: a repository that loaded successfully before the upgrade, despite a broken file, stops loading after it. Fix the file's syntax, or remove it, before you upgrade.
+
+Reading validation tasks requires the admin role::
+In 3.3, a user with read access could list validation tasks and poll a task with `GET /admin/gitops/validate` and `GET /admin/gitops/validate/\{taskId}`. From 3.4, when role-based authorization is enabled, both endpoints require the `sr-admin` role, the same as creating and deleting a task. Give the `sr-admin` role to any user or service account that polls validation results.
 
 [role="_additional-resources"]
 .Additional resources

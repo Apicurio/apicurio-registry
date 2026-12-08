@@ -140,7 +140,7 @@ jobs:
       # ever need the first three; only the OLM matrix entries need the bundle/catalog too,
       # so they don't have to download images they won't use.
       - name: Save operand, operator and GitOps sync images
-        uses: apicurio/apicurio-github-actions/save-docker-image@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/save-docker-image@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: |
             ${{ env.REGISTRY_APP_IMAGE }}
@@ -148,7 +148,7 @@ jobs:
             ${{ env.IMAGE }}
 
       - name: Save OLM bundle and catalog images
-        uses: apicurio/apicurio-github-actions/save-docker-image@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/save-docker-image@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: |
             ${{ env.BUNDLE_IMAGE }}
@@ -217,7 +217,7 @@ jobs:
         timeout-minutes: 20
         run: bash .github/scripts/cache-kubernetes-binaries.sh "$KUBERNETES_VERSION"
 
-      - uses: apicurio/apicurio-github-actions/setup-minikube@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/setup-minikube@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         id: minikube-setup
         continue-on-error: true
         timeout-minutes: 10
@@ -231,7 +231,7 @@ jobs:
       # medyagh/setup-minikube (invoked by the composite action) intermittently
       # fails with transient HTTP 504s while downloading; one retry absorbs it
       # instead of failing the whole job.
-      - uses: apicurio/apicurio-github-actions/setup-minikube@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/setup-minikube@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         if: steps.minikube-setup.outcome == 'failure'
         timeout-minutes: 10
         with:
@@ -256,7 +256,7 @@ jobs:
       # a real registry round-trip -- this is the first real run to confirm that holds
       # (see the discussion on Apicurio/apicurio-github-actions#32).
       - name: Load operand, operator and GitOps sync images
-        uses: apicurio/apicurio-github-actions/load-docker-image@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/load-docker-image@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: |
             ${{ env.REGISTRY_APP_IMAGE }}
@@ -362,7 +362,7 @@ jobs:
         timeout-minutes: 20
         run: bash .github/scripts/cache-kubernetes-binaries.sh "$KUBERNETES_VERSION"
 
-      - uses: apicurio/apicurio-github-actions/setup-minikube@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/setup-minikube@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         id: minikube-setup
         continue-on-error: true
         timeout-minutes: 10
@@ -372,6 +372,7 @@ jobs:
           ingress-enable: 'true'
           olm-enable: ${{ matrix.olm-enable }}
           olm-v1-enable: ${{ matrix.olm-v1-enable }}
+          insecure-registries: 'localhost:5000'
           start-args: '--alsologtostderr --v=2'
 
       # OLM v0's installer rejects an existing installation. Reuse it when healthy
@@ -397,7 +398,7 @@ jobs:
       # medyagh/setup-minikube (invoked by the composite action) intermittently
       # fails with transient HTTP 504s while downloading; one retry absorbs it
       # instead of failing the whole job.
-      - uses: apicurio/apicurio-github-actions/setup-minikube@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/setup-minikube@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         if: steps.minikube-setup.outcome == 'failure'
         timeout-minutes: 10
         with:
@@ -406,6 +407,7 @@ jobs:
           ingress-enable: 'true'
           olm-enable: ${{ steps.retry-olm.outputs.install-v0 || matrix.olm-enable }}
           olm-v1-enable: ${{ matrix.olm-v1-enable }}
+          insecure-registries: 'localhost:5000'
           start-args: '--alsologtostderr --v=2'
 
       # Start a local registry AFTER Minikube setup. The services: block doesn't
@@ -420,17 +422,23 @@ jobs:
           done
           curl -sf http://localhost:5000/v2/ || (echo "Registry not ready after 10s"; exit 1)
 
-      # No push-to for operand/operator/gitops-sync: IfNotPresent, with driver=none sharing
-      # this runner's own Docker daemon as the cluster's, should already make a loaded
-      # image visible to pods without a real registry round-trip -- this is the first real
-      # run to confirm that holds (see Apicurio/apicurio-github-actions#32).
+      # Non-OLM matrix entries: no push-to needed, since the test harness itself patches
+      # the operator's imagePullPolicy to IfNotPresent before applying the install file
+      # (ITBase.java), so driver=none sharing this runner's own Docker daemon is enough.
+      # OLM matrix entries: push-to IS needed here too, despite that -- OLM deploys the
+      # operator from its own bundle/CSV, which bakes in imagePullPolicy: Always (see
+      # operator/controller/src/main/deploy/operator/default/operator.yaml) and which the
+      # test harness has no way to patch, so it always performs a real registry pull
+      # regardless of what's already in the local daemon (confirmed by a real failure:
+      # "manifest unknown" against an empty localhost:5000 when this was left unpushed).
       - name: Load operand, operator and GitOps sync images
-        uses: apicurio/apicurio-github-actions/load-docker-image@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/load-docker-image@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: |
             ${{ env.REGISTRY_APP_IMAGE }}
             ${{ env.REGISTRY_GITOPS_SYNC_IMAGE }}
             ${{ env.IMAGE }}
+          push-to: ${{ matrix.olm-enable == 'true' && 'localhost:5000' || '' }}
 
       # Bundle/catalog (OLM matrix entries only) push-to: localhost:5000, unlike the images
       # above -- the historical ttl.sh-pull-stall issue these two used to hit is itself
@@ -441,7 +449,7 @@ jobs:
       # retries needed now.
       - name: Load and push OLM bundle and catalog images
         if: matrix.olm-enable == 'true'
-        uses: apicurio/apicurio-github-actions/load-docker-image@b1bf13930882b2cc1b5d2b2a5a1201cea32cb2f0 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/load-docker-image@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: |
             ${{ env.BUNDLE_IMAGE }}

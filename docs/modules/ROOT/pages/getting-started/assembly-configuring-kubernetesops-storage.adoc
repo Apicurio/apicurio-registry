@@ -149,6 +149,10 @@ Configure {registry} to use KubernetesOps storage, including the required enviro
 |`APICURIO_POLLING_STORAGE_FILE_SUFFIXES`
 |`registry,ar`
 |Comma-separated list of file suffixes that identify registry metadata files. Each suffix is combined with extensions (`.yaml`, `.yml`, `.json`) to form the full pattern. For example, suffix `registry` matches `*.registry.yaml`, `*.registry.yml`, and `*.registry.json`. Data keys that do not match a recognized suffix are treated as raw content files.
+
+|`APICURIO_POLLING_STORAGE_SOURCE_LABEL_KEY`
+|`system:source`
+|Key of the label that {registry} adds to each loaded group and artifact to identify its source. With KubernetesOps storage, the label value is `kubernetes`. Set to an empty string to disable the label.
 |===
 
 . Example deployment configuration:
@@ -212,16 +216,16 @@ The following `$type` values are supported:
 |Type
 |Description
 
-|`registry-v0`
+|`registry-v1`
 |Registry configuration including global rules, settings, and peer registries
 
-|`group-v0`
+|`group-v1`
 |Group definition
 
-|`artifact-v0`
+|`artifact-v1`
 |Artifact definition with versions
 
-|`content-v0`
+|`content-v1`
 |Content metadata linking to actual schema/API data
 |===
 
@@ -237,7 +241,7 @@ metadata:
     apicurio.io/registry-id: my-registry
 data:
   registry.registry.yaml: |
-    $type: registry-v0
+    $type: registry-v1
     registryId: my-registry
     globalRules:
       - ruleType: VALIDITY
@@ -257,7 +261,7 @@ metadata:
     apicurio.io/registry-id: my-registry
 data:
   group-events.registry.yaml: |
-    $type: group-v0
+    $type: group-v1
     registryIds: [my-registry]
     groupId: com.example.events
     description: "Event schemas for the platform"
@@ -277,7 +281,7 @@ metadata:
     apicurio.io/registry-id: my-registry
 data:
   artifact-user-event.registry.yaml: |
-    $type: artifact-v0
+    $type: artifact-v1
     registryIds: [my-registry]
     groupId: com.example.events
     artifactId: user-event
@@ -305,7 +309,7 @@ data:
 
 NOTE: The `content` field in a version uses a relative path that references another data key in the ConfigMap (or across ConfigMaps). Content data keys should *not* use a metadata suffix (for example, `.registry.yaml`) since they contain raw schema/API data, not registry metadata.
 
-For advanced use cases, you can use `content-v0` metadata to set an explicit `contentId` or define content references. The version's `contentMetadata` field points to a `content-v0` entry, which in turn points to the actual content via its own `content` field.
+For advanced use cases, you can use `content-v1` metadata to set an explicit `contentId` or define content references. The version's `contentMetadata` field points to a `content-v1` entry, which in turn points to the actual content via its own `content` field.
 
 .Example: Artifact with content metadata
 [source,yaml]
@@ -319,7 +323,7 @@ metadata:
     apicurio.io/registry-id: my-registry
 data:
   artifact-user-event.registry.yaml: |
-    $type: artifact-v0
+    $type: artifact-v1
     registryIds: [my-registry]
     groupId: com.example.events
     artifactId: user-event
@@ -331,7 +335,7 @@ data:
         contentMetadata: content-user-event.registry.yaml
 
   content-user-event.registry.yaml: |
-    $type: content-v0
+    $type: content-v1
     contentId: 1
     content: user-event.avsc
     references: []
@@ -349,7 +353,7 @@ data:
     }
 ----
 
-Content references allow one artifact to reference another (for example, an Avro schema that imports another record type). Use the `references` field in a `content-v0` entry to declare these relationships.
+Content references allow one artifact to reference another (for example, an Avro schema that imports another record type). Use the `references` field in a `content-v1` entry to declare these relationships.
 
 .Example: Content references
 [source,yaml]
@@ -363,12 +367,12 @@ metadata:
     apicurio.io/registry-id: my-registry
 data:
   group-refs.registry.yaml: |
-    $type: group-v0
+    $type: group-v1
     registryIds: [my-registry]
     groupId: com.example.refs
 
   artifact-address.registry.yaml: |
-    $type: artifact-v0
+    $type: artifact-v1
     registryIds: [my-registry]
     groupId: com.example.refs
     artifactId: address
@@ -379,7 +383,7 @@ data:
         content: address.avsc
 
   artifact-customer.registry.yaml: |
-    $type: artifact-v0
+    $type: artifact-v1
     registryIds: [my-registry]
     groupId: com.example.refs
     artifactId: customer
@@ -391,7 +395,7 @@ data:
         contentMetadata: content-customer.registry.yaml
 
   content-customer.registry.yaml: |
-    $type: content-v0
+    $type: content-v1
     content: customer.avsc
     references:
       - groupId: com.example.refs
@@ -425,6 +429,24 @@ data:
 [role="_additional-resources"]
 .Additional resources
 * xref:kubernetesops-field-reference_{context}[]
+* xref:kubernetesops-accepted-states_{context}[]
+
+
+[id="kubernetesops-accepted-states_{context}"]
+== Accepted repository states and validation rules
+
+:_mod-docs-content-type: CONCEPT
+
+[role="_abstract"]
+KubernetesOps storage follows the same acceptance rule and data format as GitOps storage.
+
+The KubernetesOps loader accepts a ConfigMap repository state if a user could produce the same registry state deliberately through the REST API. It rejects anything that the REST API would not allow a user to produce:
+
+* When a state is rejected, the entire load fails, no blue-green database swap occurs, and the registry continues serving the last known-good state.
+* The `default` group is implicit and cannot be configured. No `group-v1` (or `group-v0`) ConfigMap is allowed for the default group. Rules that apply to the default group must be configured as global rules in the registry configuration (`registry-v1`).
+* Artifacts without versions are accepted if `artifactType` is explicitly provided, and rejected if `artifactType` is omitted.
+* Empty (zero-byte) content files are rejected.
+* For full details on accepted repository states, validation rules, and error handling, see xref:getting-started/assembly-configuring-gitops-storage.adoc#gitops-accepted-repository-states_{context}[Accepted repository states and validation rules].
 
 
 [id="kubernetesops-field-reference_{context}"]
@@ -433,9 +455,17 @@ data:
 :_mod-docs-content-type: REFERENCE
 
 [role="_abstract"]
-Each KubernetesOps entity type (`registry-v0`, `group-v0`, `artifact-v0`, `content-v0`) supports a specific set of YAML fields. Fields marked with `$type` are required for type identification, and unknown fields cause parse errors.
+Each KubernetesOps entity type (`registry-v1`, `group-v1`, `artifact-v1`, `content-v1`) supports a specific set of YAML fields. Fields marked with `$type` are required for type identification, and unknown fields cause parse errors.
 
-.registry-v0 fields
+The suffix of each type is the data format version. KubernetesOps storage uses the same versions as GitOps storage: `v1` is current, and `v0` is still read but deprecated. A `$type` such as `registry-v0` therefore also loads, with a deprecation warning in the log. For details, see
+ifndef::service-registry-downstream[]
+xref:getting-started/assembly-configuring-gitops-storage.adoc#gitops-data-format-versions_{context}[].
+endif::[]
+ifdef::service-registry-downstream[]
+xref:gitops-data-format-versions_{context}[].
+endif::[]
+
+.registry-v1 fields
 [.table-expandable,width="100%",cols="3,2,5",options="header"]
 |===
 |Field
@@ -444,7 +474,7 @@ Each KubernetesOps entity type (`registry-v0`, `group-v0`, `artifact-v0`, `conte
 
 |`$type`
 |string
-|*Required*. Must be `registry-v0`.
+|*Required*. Must be `registry-v1`.
 
 |`registryId`
 |string
@@ -463,7 +493,7 @@ Each KubernetesOps entity type (`registry-v0`, `group-v0`, `artifact-v0`, `conte
 |Peer registries for federated search. Each peer has `peerId` (required; lowercase letters, digits, `.`, `_`, and `-` only; must be unique and cannot be `local`, which is reserved), `url` (required), optional `name` and `description`, `enabled` (boolean, defaults to `true` when omitted), and an optional `credentialSecretRef` (a reference to a credential, never a secret value). The full list is replaced on every load: omitting the field, or setting it to an empty list, removes all previously loaded peers.
 |===
 
-.group-v0 fields
+.group-v1 fields
 [.table-expandable,width="100%",cols="3,2,5",options="header"]
 |===
 |Field
@@ -472,7 +502,7 @@ Each KubernetesOps entity type (`registry-v0`, `group-v0`, `artifact-v0`, `conte
 
 |`$type`
 |string
-|*Required*. Must be `group-v0`.
+|*Required*. Must be `group-v1`.
 
 |`registryIds`
 |list of strings
@@ -503,7 +533,7 @@ Each KubernetesOps entity type (`registry-v0`, `group-v0`, `artifact-v0`, `conte
 |Group-level rules. Each rule has `ruleType` and `config`.
 |===
 
-.artifact-v0 fields
+.artifact-v1 fields
 [.table-expandable,width="100%",cols="3,2,5",options="header"]
 |===
 |Field
@@ -512,7 +542,7 @@ Each KubernetesOps entity type (`registry-v0`, `group-v0`, `artifact-v0`, `conte
 
 |`$type`
 |string
-|*Required*. Must be `artifact-v0`.
+|*Required*. Must be `artifact-v1`.
 
 |`registryIds`
 |list of strings
@@ -520,7 +550,7 @@ Each KubernetesOps entity type (`registry-v0`, `group-v0`, `artifact-v0`, `conte
 
 |`groupId`
 |string
-|*Required*. Parent group ID.
+|Parent group ID. If omitted or set to `default`, the artifact belongs to the implicit default group.
 
 |`artifactId`
 |string
@@ -528,7 +558,7 @@ Each KubernetesOps entity type (`registry-v0`, `group-v0`, `artifact-v0`, `conte
 
 |`artifactType`
 |string
-|*Required*. Artifact type: `AVRO`, `PROTOBUF`, `JSON`, `OPENAPI`, `ASYNCAPI`, `GRAPHQL`, `KCONNECT`, `THRIFT`, `WSDL`, `XSD`, `XML`.
+|Artifact type (for example, `AVRO`, `PROTOBUF`, `JSON`, `OPENAPI`, `ASYNCAPI`, `GRAPHQL`, `KCONNECT`, `THRIFT`, `WSDL`, `XSD`, `XML`). Required when `versions` is omitted or empty. Optional when versions exist, in which case the type is inferred from the file extension or content.
 
 |`name`
 |string
@@ -548,14 +578,14 @@ Each KubernetesOps entity type (`registry-v0`, `group-v0`, `artifact-v0`, `conte
 
 |`versions`
 |list of versions
-|*Required*. At least one version. See version fields below.
+|List of versions. Optional. An artifact can be defined with no versions if `artifactType` is explicitly provided. See version fields below.
 
 |`rules`
 |list of rules
 |Artifact-level rules. Each rule has `ruleType` and `config`.
 |===
 
-.Version fields (nested in artifact-v0)
+.Version fields (nested in artifact-v1)
 [.table-expandable,width="100%",cols="3,2,5",options="header"]
 |===
 |Field
@@ -588,7 +618,7 @@ Each KubernetesOps entity type (`registry-v0`, `group-v0`, `artifact-v0`, `conte
 
 |`contentMetadata`
 |string
-|Relative path to a `content-v0` metadata entry for advanced content configuration.
+|Relative path to a `content-v1` metadata entry for advanced content configuration.
 
 |`globalId`
 |long
@@ -599,7 +629,7 @@ Each KubernetesOps entity type (`registry-v0`, `group-v0`, `artifact-v0`, `conte
 |Owner of this version (for example, a username or team name).
 |===
 
-.content-v0 fields
+.content-v1 fields
 [.table-expandable,width="100%",cols="3,2,5",options="header"]
 |===
 |Field
@@ -608,7 +638,7 @@ Each KubernetesOps entity type (`registry-v0`, `group-v0`, `artifact-v0`, `conte
 
 |`$type`
 |string
-|*Required*. Must be `content-v0`.
+|*Required*. Must be `content-v1`.
 
 |`contentId`
 |long
@@ -623,7 +653,7 @@ Each KubernetesOps entity type (`registry-v0`, `group-v0`, `artifact-v0`, `conte
 |Content references to other artifacts. Each reference has `groupId`, `artifactId`, `version`, and `name`.
 |===
 
-.Rule fields (nested in registry-v0, group-v0, and artifact-v0)
+.Rule fields (nested in registry-v1, group-v1, and artifact-v1)
 [.table-expandable,width="100%",cols="3,2,5",options="header"]
 |===
 |Field
@@ -638,6 +668,12 @@ Each KubernetesOps entity type (`registry-v0`, `group-v0`, `artifact-v0`, `conte
 |string
 |Rule configuration value (for example, `FULL`, `BACKWARD`, or `FORWARD`).
 |===
+
+ifndef::service-registry-downstream[]
+[role="_additional-resources"]
+.Additional resources
+* xref:getting-started/assembly-a2a-features.adoc#a2a-peer-registries_{context}[Peer registries for federated agent search]
+endif::[]
 
 
 [id="kubernetesops-rbac-requirements_{context}"]

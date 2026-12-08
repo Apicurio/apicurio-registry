@@ -104,10 +104,12 @@ jobs:
       - name: Test scalpel summary script
         run: bash .github/scripts/scalpel-summary.test.sh
 
-      # Same reasoning for the example discovery suite: a discovery regression can drop an
+      # Same reasoning for the example discovery & sharding suites: a regression can drop an
       # example from verify-examples.yaml's matrix while Verify stays green.
-      - name: Test example discovery script
-        run: bash .github/scripts/discover-examples.test.sh
+      - name: Test example discovery and sharding scripts
+        run: |
+          bash .github/scripts/discover-examples.test.sh
+          bash .github/scripts/shard-examples.test.sh
 
       # Discovers the test_*.py files sitting directly in .github/scripts rather
       # than naming one of them. A test that CI does not run stops nothing:
@@ -117,6 +119,11 @@ jobs:
       # which need dependencies this job does not install.
       - name: Test CI helper scripts
         run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
+
+      # Runs on every PR, not only ones touching a Dockerfile: console-plugin uses floating
+      # tags, so its JDK can change without a diff. Pulls three images (~1 min).
+      - name: Check base image JDKs are fixed for CVE-2026-114938
+        run: python3 .github/scripts/check_base_image_jdk.py --engine docker
 
       - name: Test operator catalog automation
         run: |
@@ -274,9 +281,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: '24.22.3'
+          node-version: '24.23.0'
           cache: 'npm'
           cache-dependency-path: 'ui/**/package-lock.json'
 

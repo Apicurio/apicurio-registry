@@ -25,6 +25,13 @@ spec:
         persistence:
           size: 2Gi
           storageClassName: standard
+    podTemplateSpec:
+      spec:
+        containers:
+          - name: apicurio-registry-gitops-sync
+            env:
+              - name: APICURIO_GITOPS_SECURITY
+                value: dev
     ingress:
       host: gitops-push-persistent-app.apps.cluster.example
   ui:

@@ -3632,6 +3632,19 @@ spec:
                                   or an eviction all delete an emptyDir). Only valid
                                   with a single replica and without autoscaling.
                                 type: string
+                              managePermissions:
+                                description: 'Whether the operator sets `fsGroup:
+                                  0` on the pod''s `securityContext` so a freshly
+                                  provisioned PersistentVolumeClaim is writable by
+                                  the non-root GitOps sync sidecar (a fresh PVC is
+                                  typically root-owned by the CSI driver, which otherwise
+                                  blocks the sidecar from creating its git repository
+                                  on it). Defaults to `true`. Set to `false` on a
+                                  CSI driver that doesn''t support `fsGroup`, and
+                                  apply an equivalent fix yourself, for example an
+                                  `initContainer` running `chown -R :0 /repos && chmod
+                                  -R g+rwX /repos` as root, added via `podTemplateSpec`.'
+                                type: boolean
                               size:
                                 description: Size of the PersistentVolumeClaim the
                                   operator creates for the GitOps repository volume,

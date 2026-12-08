@@ -905,6 +905,48 @@ spec:
 
 The {operator} never deletes an operator-managed claim on its own, including when you remove `persistence` from the spec: the claim holds real data, and deleting it could lose it depending on the storage class's reclaim policy. Removing `persistence` leaves the claim in place, unused; delete it yourself once you've confirmed it's no longer needed. Deleting the `ApicurioRegistry3` resource itself still deletes the claim, since the {operator} owns it.
 
+[id="gitops-persistent-volume-permissions_{context}"]
+==== Filesystem ownership on a fresh claim
+
+:_mod-docs-content-type: CONCEPT
+
+[role="_abstract"]
+A freshly provisioned `PersistentVolumeClaim` is typically owned by `root` with mode `0755`, set by the CSI driver at mount time. The GitOps sync sidecar runs as a non-root user, so without any further action it cannot create its Git repository on that volume. The default `emptyDir` volume does not have this problem, because the image itself creates that directory with group `0` and group-write permissions.
+
+To fix this, the {operator} sets `fsGroup: 0` on the pod's `securityContext` whenever `persistence` is configured, matching the group ownership the app and sidecar images already use for their own directories. On a CSI driver that supports `fsGroup`, {kubernetes} recursively changes the volume's group ownership to match after mounting it, making it writable by the sidecar.
+
+This is automatic and needs no configuration. Disable it with `managePermissions: false` if your CSI driver does not support `fsGroup` (some network or legacy drivers silently ignore it) or if it otherwise conflicts with your own security policy:
+
+[source,yaml]
+----
+spec:
+  app:
+    storage:
+      gitops:
+        persistence:
+          size: 2Gi
+          managePermissions: false   # opt out of the operator's automatic fsGroup
+----
+
+With `managePermissions: false`, apply an equivalent fix yourself through `spec.app.podTemplateSpec`, for example a root `initContainer` that fixes ownership before the main containers start:
+
+[source,yaml]
+----
+spec:
+  app:
+    podTemplateSpec:
+      spec:
+        initContainers:
+          - name: fix-gitops-volume-permissions
+            image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+            command: ["sh", "-c", "chown -R :0 /repos && chmod -R g+rwX /repos"]
+            securityContext:
+              runAsUser: 0
+            volumeMounts:
+              - name: gitops-repos
+                mountPath: /repos
+----
+
 
 [id="gitops-convergence-window_{context}"]
 === Convergence window

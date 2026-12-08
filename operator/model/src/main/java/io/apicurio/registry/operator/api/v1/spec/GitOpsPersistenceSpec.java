@@ -21,7 +21,7 @@ import static lombok.AccessLevel.PRIVATE;
 
 @JsonDeserialize(using = None.class)
 @JsonInclude(NON_NULL)
-@JsonPropertyOrder({ "existingClaim", "size", "storageClassName" })
+@JsonPropertyOrder({ "existingClaim", "size", "storageClassName", "managePermissions" })
 @NoArgsConstructor
 @AllArgsConstructor(access = PRIVATE)
 @SuperBuilder(toBuilder = true)
@@ -58,4 +58,16 @@ public class GitOpsPersistenceSpec {
             default storage class is used.""")
     @JsonSetter(nulls = SKIP)
     private String storageClassName;
+
+    @JsonProperty("managePermissions")
+    @JsonPropertyDescription("""
+            Whether the operator sets `fsGroup: 0` on the pod's `securityContext` so a freshly \
+            provisioned PersistentVolumeClaim is writable by the non-root GitOps sync sidecar \
+            (a fresh PVC is typically root-owned by the CSI driver, which otherwise blocks the \
+            sidecar from creating its git repository on it). Defaults to `true`. Set to `false` \
+            on a CSI driver that doesn't support `fsGroup`, and apply an equivalent fix yourself, \
+            for example an `initContainer` running `chown -R :0 /repos && chmod -R g+rwX /repos` \
+            as root, added via `podTemplateSpec`.""")
+    @JsonSetter(nulls = SKIP)
+    private Boolean managePermissions;
 }

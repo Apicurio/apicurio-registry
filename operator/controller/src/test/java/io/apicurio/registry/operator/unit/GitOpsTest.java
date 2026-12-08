@@ -12,6 +12,7 @@ import io.apicurio.registry.operator.status.ValidationErrorConditionManager;
 import io.fabric8.kubernetes.api.model.ContainerBuilder;
 import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
+import io.fabric8.kubernetes.api.model.PodSecurityContextBuilder;
 import io.fabric8.kubernetes.api.model.PodSpec;
 import io.fabric8.kubernetes.api.model.PodTemplateSpec;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
@@ -574,6 +575,68 @@ public class GitOpsTest {
         assertThat(volume.get().getEmptyDir()).isNotNull();
         assertThat(volume.get().getPersistentVolumeClaim()).isNull();
         assertThat(GitOps.isOperatorManagedPersistentVolumeClaim(registry)).isFalse();
+
+        // No fsGroup is set without persistence: the emptyDir case doesn't need it.
+        assertThat(deployment.getSpec().getTemplate().getSpec().getSecurityContext()).isNull();
+    }
+
+    @Test
+    void testPersistenceSetsFsGroupByDefault() {
+        var registry = deserialize("k8s/examples/gitops/example-push-persistent.yaml");
+        lastRegistry = registry;
+        var envVars = new LinkedHashMap<String, EnvVar>();
+        var deployment = createDeployment();
+
+        GitOps.configureGitOps(registry, deployment, envVars);
+
+        var securityContext = deployment.getSpec().getTemplate().getSpec().getSecurityContext();
+        assertThat(securityContext).isNotNull();
+        assertThat(securityContext.getFsGroup()).isEqualTo(0L);
+    }
+
+    @Test
+    void testPersistenceSetsFsGroupForExistingClaimToo() {
+        var registry = deserialize("k8s/examples/gitops/example-pull-existing-claim.yaml");
+        lastRegistry = registry;
+        var envVars = new LinkedHashMap<String, EnvVar>();
+        var deployment = createDeployment();
+
+        GitOps.configureGitOps(registry, deployment, envVars);
+
+        var securityContext = deployment.getSpec().getTemplate().getSpec().getSecurityContext();
+        assertThat(securityContext).isNotNull();
+        assertThat(securityContext.getFsGroup()).isEqualTo(0L);
+    }
+
+    @Test
+    void testManagePermissionsFalseDisablesFsGroup() {
+        var registry = deserialize("k8s/examples/gitops/example-push-persistent.yaml");
+        lastRegistry = registry;
+        registry.getSpec().getApp().getStorage().getGitops().getPersistence().setManagePermissions(false);
+        var envVars = new LinkedHashMap<String, EnvVar>();
+        var deployment = createDeployment();
+
+        GitOps.configureGitOps(registry, deployment, envVars);
+
+        assertThat(deployment.getSpec().getTemplate().getSpec().getSecurityContext()).isNull();
+    }
+
+    @Test
+    void testUserSuppliedFsGroupIsNotOverridden() {
+        var registry = deserialize("k8s/examples/gitops/example-push-persistent.yaml");
+        lastRegistry = registry;
+        var envVars = new LinkedHashMap<String, EnvVar>();
+        var deployment = createDeployment();
+        // Simulate a user-supplied securityContext.fsGroup via podTemplateSpec, already merged
+        // into the deployment before GitOps.configureGitOps() runs.
+        deployment.getSpec().getTemplate().getSpec().setSecurityContext(
+                new PodSecurityContextBuilder().withFsGroup(2000L)
+                        .build());
+
+        GitOps.configureGitOps(registry, deployment, envVars);
+
+        assertThat(deployment.getSpec().getTemplate().getSpec().getSecurityContext().getFsGroup())
+                .isEqualTo(2000L);
     }
 
 

@@ -7,6 +7,7 @@ import io.apicurio.registry.operator.api.v1.spec.AppSpec;
 import io.apicurio.registry.operator.api.v1.spec.AutoscalingSpec;
 import io.apicurio.registry.operator.api.v1.spec.ComponentSpec;
 import io.apicurio.registry.operator.api.v1.spec.GitOpsMode;
+import io.apicurio.registry.operator.api.v1.spec.GitOpsPersistenceSpec;
 import io.apicurio.registry.operator.api.v1.spec.GitOpsPullSpec;
 import io.apicurio.registry.operator.api.v1.spec.GitOpsPushSpec;
 import io.apicurio.registry.operator.api.v1.spec.GitOpsRepoSpec;
@@ -22,6 +23,8 @@ import io.fabric8.kubernetes.api.model.EmptyDirVolumeSource;
 import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.kubernetes.api.model.ExecActionBuilder;
 import io.fabric8.kubernetes.api.model.IntOrString;
+import io.fabric8.kubernetes.api.model.PodSecurityContextBuilder;
+import io.fabric8.kubernetes.api.model.PodSpec;
 import io.fabric8.kubernetes.api.model.ProbeBuilder;
 import io.fabric8.kubernetes.api.model.TCPSocketActionBuilder;
 import io.fabric8.kubernetes.api.model.EnvVarBuilder;
@@ -64,6 +67,10 @@ public class GitOps {
     private static final String DEFAULT_REPO_DIR = "default";
     // Octal 0400 (r--------): read-only for the owner
     private static final int OWNER_READ_ONLY_MODE = 256;
+    // Group 0 ("root" group), matching the group-0 convention the app and GitOps sidecar images
+    // already use for their own baked-in directories. Applied as the pod's fsGroup so a freshly
+    // provisioned PersistentVolumeClaim is writable by the non-root sidecar too.
+    private static final long PERSISTENCE_FS_GROUP = 0L;
     // The key inside the GitOpsValidateHmacSecretResource Secret's data map.
     public static final String HMAC_SECRET_DATA_KEY = "hmac-key";
 
@@ -138,10 +145,11 @@ public class GitOps {
             podSpec.setVolumes(new ArrayList<>());
         }
 
+        var claimName = getEffectivePersistentVolumeClaimName(primary, gitOps);
+
         boolean volumeExists = podSpec.getVolumes().stream()
                 .anyMatch(v -> VOLUME_NAME.equals(v.getName()));
         if (!volumeExists) {
-            var claimName = getEffectivePersistentVolumeClaimName(primary, gitOps);
             var volume = claimName != null
                     ? new VolumeBuilder()
                             .withName(VOLUME_NAME)
@@ -152,6 +160,10 @@ public class GitOps {
                             .withEmptyDir(new EmptyDirVolumeSource())
                             .build();
             podSpec.getVolumes().add(volume);
+        }
+
+        if (claimName != null) {
+            configurePersistenceFsGroup(gitOps, podSpec);
         }
 
         podSpec.getContainers().stream()
@@ -170,6 +182,43 @@ public class GitOps {
                                 .build());
                     }
                 });
+    }
+
+    /**
+     * A freshly provisioned PersistentVolumeClaim is typically root-owned {@code 0755} by the CSI
+     * driver, which hides the image's writable {@code /repos} and blocks the non-root GitOps sync
+     * sidecar from creating its git repository there (the sidecar and the app container both run
+     * under group {@code 0}, following the images' own "arbitrary UID, group 0" convention, but a
+     * PVC mount replaces the image's directory entirely and brings none of that with it).
+     * <p>
+     * Setting {@code fsGroup: 0} on the pod matches that same group-0 convention and is the
+     * standard Kubernetes mechanism for this: on CSI drivers that support it, the kubelet
+     * recursively chgrp's the volume to the given GID after mounting. Not every driver honors
+     * {@code fsGroup}, so {@code persistence.managePermissions} (default {@code true}) lets a user
+     * opt out and apply their own fix instead, such as a root {@code initContainer} doing
+     * {@code chown -R :0 /repos && chmod -R g+rwX /repos} via {@code podTemplateSpec}.
+     * <p>
+     * Only ever sets {@code fsGroup} when the pod's {@code securityContext} doesn't already specify
+     * one, so a value the user set directly via {@code podTemplateSpec} always wins.
+     */
+    private static void configurePersistenceFsGroup(GitOpsSpec gitOps, PodSpec podSpec) {
+        if (!isManagePermissionsEnabled(gitOps)) {
+            return;
+        }
+
+        if (podSpec.getSecurityContext() == null) {
+            podSpec.setSecurityContext(new PodSecurityContextBuilder().build());
+        }
+
+        if (podSpec.getSecurityContext().getFsGroup() == null) {
+            podSpec.getSecurityContext().setFsGroup(PERSISTENCE_FS_GROUP);
+        }
+    }
+
+    private static boolean isManagePermissionsEnabled(GitOpsSpec gitOps) {
+        return ofNullable(gitOps.getPersistence())
+                .map(GitOpsPersistenceSpec::getManagePermissions)
+                .orElse(true);
     }
 
     private static void configureSidecar(GitOpsSpec gitOps, List<GitOpsRepoSpec> repos,

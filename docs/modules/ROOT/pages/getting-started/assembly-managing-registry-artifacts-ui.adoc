@@ -213,6 +213,9 @@ The web console opens the draft in the editor. To edit an existing draft, select
 . Edit the content, and then click *Save*.
 +
 Studio provides dedicated editors for OpenAPI, AsyncAPI, and Protobuf, a prompt template editor for `PROMPT_TEMPLATE` drafts, and a text editor for other types. The prompt template editor highlights `+{{variable}}+` placeholders and the `+{{#if}}+`, `+{{else}}+`, and `+{{#unless}}+` conditional blocks. It marks unsupported placeholder syntax, such as dotted names, but does not validate the content. Saving updates the same draft version. It does not publish the draft.
++
+Above the content, the prompt template editor shows a *Variables* bar. *synced* counts the placeholders that have a declaration under `variables`, *missing* counts the placeholders without one, and *unused* counts the declarations that the template does not use. A *conditional* count shows names that the template uses only in `+{{#if}}+` or `+{{#unless}}+` blocks.
+To declare the missing placeholders, click *Sync Variables*. The editor adds an entry with type `string` and an empty description for each missing placeholder, and does not change or remove other content. It does not add conditional-only names. If the `variables` section is not a mapping of variable names to schemas, the editor shows a *Synchronization Error* alert and changes nothing. In that case, add the declarations manually.
 
 .Verification
 * Return to the *Drafts* tab, select *Edit draft* for the same version, and verify that the editor displays your saved content.

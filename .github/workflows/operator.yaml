@@ -42,6 +42,28 @@ jobs:
       - name: Checkout ${{ github.ref }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      # Configured before Docker or Minikube do anything with this hostname (restarting
+      # the daemon once a driver: none cluster is already using it would risk disrupting
+      # that cluster). Gives 'registry.local' a fixed meaning everywhere below instead of
+      # 'localhost', which Docker's daemon only auto-trusts as insecure/HTTP for the
+      # literal string 'localhost' (or a 127.0.0.0/8 IP) -- a hostname alias that merely
+      # resolves there still needs an explicit entry, confirmed by a real failure ("server
+      # gave HTTP response to HTTPS client"). The /etc/hosts entry is what the alias
+      # resolves to on this runner itself; OLM v1's own pods resolve it differently (see
+      # setup-minikube's registry-host-aliases input).
+      - name: Configure Docker for the local registry hostname
+        run: |
+          echo "127.0.0.1 registry.local" | sudo tee -a /etc/hosts
+          echo "$(sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}')" \
+            | jq '."insecure-registries" += ["registry.local:5000"]' \
+            | sudo tee /etc/docker/daemon.json >/dev/null
+          sudo systemctl restart docker
+          for i in $(seq 1 20); do
+            docker info >/dev/null 2>&1 && break
+            echo "Waiting for Docker to restart... ($i/20)"
+            sleep 0.5
+          done
+
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
@@ -74,12 +96,6 @@ jobs:
       - name: Start local registry
         run: |
           docker run -d -p 5000:5000 --restart=always ghcr.io/distribution/distribution:3.0
-          # Docker only publishes to this runner's own loopback; give the registry a
-          # fixed hostname there too, so every reference below (and the ones baked into
-          # the OLM bundle/catalog images, rendered once in operator-build) uses the same
-          # name regardless of whether it means loopback (here) or the cluster's node IP
-          # (OLM v1's own pods, see setup-minikube's registry-host-aliases input).
-          echo "127.0.0.1 registry.local" | sudo tee -a /etc/hosts
           for i in $(seq 1 20); do
             curl -sf http://registry.local:5000/v2/ >/dev/null 2>&1 && break
             echo "Waiting for registry... ($i/20)"
@@ -206,6 +222,28 @@ jobs:
       - name: Checkout ${{ github.ref }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      # Configured before Docker or Minikube do anything with this hostname (restarting
+      # the daemon once a driver: none cluster is already using it would risk disrupting
+      # that cluster). Gives 'registry.local' a fixed meaning everywhere below instead of
+      # 'localhost', which Docker's daemon only auto-trusts as insecure/HTTP for the
+      # literal string 'localhost' (or a 127.0.0.0/8 IP) -- a hostname alias that merely
+      # resolves there still needs an explicit entry, confirmed by a real failure ("server
+      # gave HTTP response to HTTPS client"). The /etc/hosts entry is what the alias
+      # resolves to on this runner itself; OLM v1's own pods resolve it differently (see
+      # setup-minikube's registry-host-aliases input).
+      - name: Configure Docker for the local registry hostname
+        run: |
+          echo "127.0.0.1 registry.local" | sudo tee -a /etc/hosts
+          echo "$(sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}')" \
+            | jq '."insecure-registries" += ["registry.local:5000"]' \
+            | sudo tee /etc/docker/daemon.json >/dev/null
+          sudo systemctl restart docker
+          for i in $(seq 1 20); do
+            docker info >/dev/null 2>&1 && break
+            echo "Waiting for Docker to restart... ($i/20)"
+            sleep 0.5
+          done
+
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
@@ -250,12 +288,6 @@ jobs:
       - name: Start local registry
         run: |
           docker run -d -p 5000:5000 --restart=always ghcr.io/distribution/distribution:3.0
-          # Docker only publishes to this runner's own loopback; give the registry a
-          # fixed hostname there too, so every reference below (and the ones baked into
-          # the OLM bundle/catalog images, rendered once in operator-build) uses the same
-          # name regardless of whether it means loopback (here) or the cluster's node IP
-          # (OLM v1's own pods, see setup-minikube's registry-host-aliases input).
-          echo "127.0.0.1 registry.local" | sudo tee -a /etc/hosts
           for i in $(seq 1 20); do
             curl -sf http://registry.local:5000/v2/ >/dev/null 2>&1 && break
             echo "Waiting for registry... ($i/20)"
@@ -355,6 +387,28 @@ jobs:
       - name: Checkout ${{ github.ref }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      # Configured before Docker or Minikube do anything with this hostname (restarting
+      # the daemon once a driver: none cluster is already using it would risk disrupting
+      # that cluster). Gives 'registry.local' a fixed meaning everywhere below instead of
+      # 'localhost', which Docker's daemon only auto-trusts as insecure/HTTP for the
+      # literal string 'localhost' (or a 127.0.0.0/8 IP) -- a hostname alias that merely
+      # resolves there still needs an explicit entry, confirmed by a real failure ("server
+      # gave HTTP response to HTTPS client"). The /etc/hosts entry is what the alias
+      # resolves to on this runner itself; OLM v1's own pods resolve it differently (see
+      # setup-minikube's registry-host-aliases input).
+      - name: Configure Docker for the local registry hostname
+        run: |
+          echo "127.0.0.1 registry.local" | sudo tee -a /etc/hosts
+          echo "$(sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}')" \
+            | jq '."insecure-registries" += ["registry.local:5000"]' \
+            | sudo tee /etc/docker/daemon.json >/dev/null
+          sudo systemctl restart docker
+          for i in $(seq 1 20); do
+            docker info >/dev/null 2>&1 && break
+            echo "Waiting for Docker to restart... ($i/20)"
+            sleep 0.5
+          done
+
       - name: Set up JDK 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
@@ -429,12 +483,6 @@ jobs:
       - name: Start local registry
         run: |
           docker run -d -p 5000:5000 --restart=always ghcr.io/distribution/distribution:3.0
-          # Docker only publishes to this runner's own loopback; give the registry a
-          # fixed hostname there too, so every reference below (and the ones baked into
-          # the OLM bundle/catalog images, rendered once in operator-build) uses the same
-          # name regardless of whether it means loopback (here) or the cluster's node IP
-          # (OLM v1's own pods, see setup-minikube's registry-host-aliases input).
-          echo "127.0.0.1 registry.local" | sudo tee -a /etc/hosts
           for i in $(seq 1 20); do
             curl -sf http://registry.local:5000/v2/ >/dev/null 2>&1 && break
             echo "Waiting for registry... ($i/20)"

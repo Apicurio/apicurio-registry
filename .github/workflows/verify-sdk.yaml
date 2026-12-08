@@ -37,12 +37,9 @@ jobs:
         with:
           node-version: '24.23.0'
 
-      - uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+      - uses: apicurio/apicurio-github-actions/load-docker-image@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
-          artifact-name: 'apicurio-registry-${{ inputs.image-tag }}.tar'
-          image-file: '/tmp/apicurio-registry-${{ inputs.image-tag }}.tar'
-          image-name: 'apicurio/apicurio-registry'
-          tag: '${{ inputs.image-tag }}'
+          artifact-name: apicurio-registry
 
       - name: Verify Python SDK
         working-directory: python-sdk

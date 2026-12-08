@@ -76,17 +76,17 @@ jobs:
       - uses: apicurio/apicurio-github-actions/setup-minikube@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
         if: ${{ !matrix.skip-minikube && steps.minikube-setup.outcome == 'failure' }}
 
-      - uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+      - uses: apicurio/apicurio-github-actions/load-docker-image@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
-          artifact-name: 'apicurio-registry-${{ inputs.image-tag }}.tar'
-          image-file: '/tmp/apicurio-registry-${{ inputs.image-tag }}.tar'
+          artifact-name: apicurio-registry
           minikube: ${{ !matrix.skip-minikube && 'true' || 'false' }}
-          image-name: 'apicurio/apicurio-registry'
-          tag: '${{ inputs.image-tag }}'
 
+      # Belt-and-suspenders reload, kept from the pre-v3 workflow: loads the same
+      # downloaded tar again in case this step's docker context differs from the
+      # one load-docker-image's own internal load used.
       - name: Load registry image into Docker for topology tests
         if: matrix.storage == 'gitops'
-        run: docker load -i /tmp/apicurio-registry-${{ inputs.image-tag }}.tar
+        run: docker load -i /tmp/apicurio-docker-images-download/apicurio-registry.tar
 
       - name: Build GitOps sidecar image
         if: matrix.storage == 'gitops'

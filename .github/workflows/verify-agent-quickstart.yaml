@@ -33,12 +33,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Load Registry image for this commit
-        uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        uses: apicurio/apicurio-github-actions/load-docker-image@1687f9d23e6b182844f853ca1d57e0999d45a9b6 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
-          artifact-name: apicurio-registry-${{ inputs.image-tag }}.tar
-          image-file: /tmp/apicurio-registry-${{ inputs.image-tag }}.tar
-          image-name: apicurio/apicurio-registry
-          tag: ${{ inputs.image-tag }}
+          artifact-name: apicurio-registry
 
       - name: Start the quickstart stack
         run: |

@@ -68,19 +68,19 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: apicurio/apicurio-github-actions/load-docker-image@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/load-docker-image@e86ec5f96feb824043d04cb7378f8f323ea406ee # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           artifact-name: apicurio-registry
 
-      - uses: apicurio/apicurio-github-actions/load-docker-image@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/load-docker-image@e86ec5f96feb824043d04cb7378f8f323ea406ee # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: apicurio/apicurio-registry-ui:${{ inputs.image-tag }}
 
-      - uses: apicurio/apicurio-github-actions/load-docker-image@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/load-docker-image@e86ec5f96feb824043d04cb7378f8f323ea406ee # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: apicurio/apicurio-registry-mcp-server:${{ inputs.image-tag }}
 
-      - uses: apicurio/apicurio-github-actions/load-docker-image@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/load-docker-image@e86ec5f96feb824043d04cb7378f8f323ea406ee # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         if: matrix.shard.mutableImage
         with:
           images: apicurio/apicurio-registry:${{ inputs.image-tag }}-mutable
@@ -163,7 +163,7 @@ jobs:
           find . -name "protoc-*" -type f -exec chmod +x {} \; 2>/dev/null || true
           find . -name "*.exe" -path "*/protoc-plugins/*" -type f -exec chmod +x {} \; 2>/dev/null || true
 
-      - uses: apicurio/apicurio-github-actions/load-docker-image@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/load-docker-image@e86ec5f96feb824043d04cb7378f8f323ea406ee # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           artifact-name: apicurio-registry
 

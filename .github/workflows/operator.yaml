@@ -16,7 +16,7 @@ env:
   # All five images are saved/loaded between jobs via apicurio-github-actions'
   # save-docker-image/load-docker-image (the same pattern every other image-sharing
   # workflow here uses) -- no external registry or credentials needed, so it works
-  # equally for fork PRs. Only bundle/catalog are pushed to a per-job localhost:5000
+  # equally for fork PRs. Only bundle/catalog are pushed to a per-job registry.local:5000
   # registry afterward (load-docker-image's push-to); operand/operator/gitops-sync rely
   # on driver=none sharing this runner's own Docker daemon with the cluster, so a loaded
   # image is already visible to pods without a push. Bundle/catalog used to go through
@@ -24,11 +24,11 @@ env:
   # read the bundle image's metadata and the comment here said it required HTTPS; `opm`'s
   # own `--use-http` flag (passed as OPM_RENDER_OPTS below) removes that requirement,
   # verified by rendering a template against a local plain-HTTP registry directly.
-  REGISTRY_APP_IMAGE: localhost:5000/apicurio-registry:${{ github.sha }}
-  REGISTRY_GITOPS_SYNC_IMAGE: localhost:5000/apicurio-registry-gitops-sync:${{ github.sha }}
-  IMAGE: localhost:5000/apicurio-registry-3-operator:${{ github.sha }}
-  BUNDLE_IMAGE: localhost:5000/apicurio-registry-3-operator-bundle-${{ github.sha }}:latest
-  CATALOG_IMAGE: localhost:5000/apicurio-registry-3-operator-catalog-${{ github.sha }}:latest
+  REGISTRY_APP_IMAGE: registry.local:5000/apicurio-registry:${{ github.sha }}
+  REGISTRY_GITOPS_SYNC_IMAGE: registry.local:5000/apicurio-registry-gitops-sync:${{ github.sha }}
+  IMAGE: registry.local:5000/apicurio-registry-3-operator:${{ github.sha }}
+  BUNDLE_IMAGE: registry.local:5000/apicurio-registry-3-operator-bundle-${{ github.sha }}:latest
+  CATALOG_IMAGE: registry.local:5000/apicurio-registry-3-operator-catalog-${{ github.sha }}:latest
 
 jobs:
 
@@ -74,12 +74,18 @@ jobs:
       - name: Start local registry
         run: |
           docker run -d -p 5000:5000 --restart=always ghcr.io/distribution/distribution:3.0
+          # Docker only publishes to this runner's own loopback; give the registry a
+          # fixed hostname there too, so every reference below (and the ones baked into
+          # the OLM bundle/catalog images, rendered once in operator-build) uses the same
+          # name regardless of whether it means loopback (here) or the cluster's node IP
+          # (OLM v1's own pods, see setup-minikube's registry-host-aliases input).
+          echo "127.0.0.1 registry.local" | sudo tee -a /etc/hosts
           for i in $(seq 1 20); do
-            curl -sf http://localhost:5000/v2/ >/dev/null 2>&1 && break
+            curl -sf http://registry.local:5000/v2/ >/dev/null 2>&1 && break
             echo "Waiting for registry... ($i/20)"
             sleep 0.5
           done
-          curl -sf http://localhost:5000/v2/ || (echo "Registry not ready after 10s"; exit 1)
+          curl -sf http://registry.local:5000/v2/ || (echo "Registry not ready after 10s"; exit 1)
 
       - name: Build and push OLM bundle
         working-directory: operator
@@ -94,7 +100,7 @@ jobs:
           make $ROLLING_CHANNEL_ARG bundle
 
       # OPM_RENDER_OPTS=--use-http: opm needs to read the bundle image's metadata while
-      # rendering the catalog; localhost:5000 is plain HTTP, so this replaces the HTTPS
+      # rendering the catalog; registry.local:5000 is plain HTTP, so this replaces the HTTPS
       # pull opm defaults to (verified directly against a local registry; see #11627).
       - name: Build and push OLM catalog
         working-directory: operator
@@ -140,7 +146,7 @@ jobs:
       # ever need the first three; only the OLM matrix entries need the bundle/catalog too,
       # so they don't have to download images they won't use.
       - name: Save operand, operator and GitOps sync images
-        uses: apicurio/apicurio-github-actions/save-docker-image@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/save-docker-image@e86ec5f96feb824043d04cb7378f8f323ea406ee # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: |
             ${{ env.REGISTRY_APP_IMAGE }}
@@ -148,7 +154,7 @@ jobs:
             ${{ env.IMAGE }}
 
       - name: Save OLM bundle and catalog images
-        uses: apicurio/apicurio-github-actions/save-docker-image@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/save-docker-image@e86ec5f96feb824043d04cb7378f8f323ea406ee # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: |
             ${{ env.BUNDLE_IMAGE }}
@@ -217,7 +223,7 @@ jobs:
         timeout-minutes: 20
         run: bash .github/scripts/cache-kubernetes-binaries.sh "$KUBERNETES_VERSION"
 
-      - uses: apicurio/apicurio-github-actions/setup-minikube@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/setup-minikube@e86ec5f96feb824043d04cb7378f8f323ea406ee # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         id: minikube-setup
         continue-on-error: true
         timeout-minutes: 10
@@ -231,7 +237,7 @@ jobs:
       # medyagh/setup-minikube (invoked by the composite action) intermittently
       # fails with transient HTTP 504s while downloading; one retry absorbs it
       # instead of failing the whole job.
-      - uses: apicurio/apicurio-github-actions/setup-minikube@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/setup-minikube@e86ec5f96feb824043d04cb7378f8f323ea406ee # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         if: steps.minikube-setup.outcome == 'failure'
         timeout-minutes: 10
         with:
@@ -244,19 +250,25 @@ jobs:
       - name: Start local registry
         run: |
           docker run -d -p 5000:5000 --restart=always ghcr.io/distribution/distribution:3.0
+          # Docker only publishes to this runner's own loopback; give the registry a
+          # fixed hostname there too, so every reference below (and the ones baked into
+          # the OLM bundle/catalog images, rendered once in operator-build) uses the same
+          # name regardless of whether it means loopback (here) or the cluster's node IP
+          # (OLM v1's own pods, see setup-minikube's registry-host-aliases input).
+          echo "127.0.0.1 registry.local" | sudo tee -a /etc/hosts
           for i in $(seq 1 20); do
-            curl -sf http://localhost:5000/v2/ >/dev/null 2>&1 && break
+            curl -sf http://registry.local:5000/v2/ >/dev/null 2>&1 && break
             echo "Waiting for registry... ($i/20)"
             sleep 0.5
           done
-          curl -sf http://localhost:5000/v2/ || (echo "Registry not ready after 10s"; exit 1)
+          curl -sf http://registry.local:5000/v2/ || (echo "Registry not ready after 10s"; exit 1)
 
       # No push-to here: IfNotPresent, with driver=none sharing this runner's own Docker
       # daemon as the cluster's, should already make a loaded image visible to pods without
       # a real registry round-trip -- this is the first real run to confirm that holds
       # (see the discussion on Apicurio/apicurio-github-actions#32).
       - name: Load operand, operator and GitOps sync images
-        uses: apicurio/apicurio-github-actions/load-docker-image@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/load-docker-image@e86ec5f96feb824043d04cb7378f8f323ea406ee # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: |
             ${{ env.REGISTRY_APP_IMAGE }}
@@ -357,12 +369,12 @@ jobs:
           path: operator/
 
       # driver=none: Kubernetes runs directly on the host, sharing all runner
-      # resources (4 vCPU / 16 GB) and the host network (localhost:5000 registry).
+      # resources (4 vCPU / 16 GB) and the host network (registry.local:5000 registry).
       - name: Cache Kubernetes binaries with verified downloads
         timeout-minutes: 20
         run: bash .github/scripts/cache-kubernetes-binaries.sh "$KUBERNETES_VERSION"
 
-      - uses: apicurio/apicurio-github-actions/setup-minikube@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/setup-minikube@e86ec5f96feb824043d04cb7378f8f323ea406ee # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         id: minikube-setup
         continue-on-error: true
         timeout-minutes: 10
@@ -372,7 +384,8 @@ jobs:
           ingress-enable: 'true'
           olm-enable: ${{ matrix.olm-enable }}
           olm-v1-enable: ${{ matrix.olm-v1-enable }}
-          insecure-registries: 'localhost:5000'
+          insecure-registries: 'registry.local:5000'
+          registry-host-aliases: 'registry.local'
           start-args: '--alsologtostderr --v=2'
 
       # OLM v0's installer rejects an existing installation. Reuse it when healthy
@@ -398,7 +411,7 @@ jobs:
       # medyagh/setup-minikube (invoked by the composite action) intermittently
       # fails with transient HTTP 504s while downloading; one retry absorbs it
       # instead of failing the whole job.
-      - uses: apicurio/apicurio-github-actions/setup-minikube@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+      - uses: apicurio/apicurio-github-actions/setup-minikube@e86ec5f96feb824043d04cb7378f8f323ea406ee # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         if: steps.minikube-setup.outcome == 'failure'
         timeout-minutes: 10
         with:
@@ -407,7 +420,8 @@ jobs:
           ingress-enable: 'true'
           olm-enable: ${{ steps.retry-olm.outputs.install-v0 || matrix.olm-enable }}
           olm-v1-enable: ${{ matrix.olm-v1-enable }}
-          insecure-registries: 'localhost:5000'
+          insecure-registries: 'registry.local:5000'
+          registry-host-aliases: 'registry.local'
           start-args: '--alsologtostderr --v=2'
 
       # Start a local registry AFTER Minikube setup. The services: block doesn't
@@ -415,12 +429,18 @@ jobs:
       - name: Start local registry
         run: |
           docker run -d -p 5000:5000 --restart=always ghcr.io/distribution/distribution:3.0
+          # Docker only publishes to this runner's own loopback; give the registry a
+          # fixed hostname there too, so every reference below (and the ones baked into
+          # the OLM bundle/catalog images, rendered once in operator-build) uses the same
+          # name regardless of whether it means loopback (here) or the cluster's node IP
+          # (OLM v1's own pods, see setup-minikube's registry-host-aliases input).
+          echo "127.0.0.1 registry.local" | sudo tee -a /etc/hosts
           for i in $(seq 1 20); do
-            curl -sf http://localhost:5000/v2/ >/dev/null 2>&1 && break
+            curl -sf http://registry.local:5000/v2/ >/dev/null 2>&1 && break
             echo "Waiting for registry... ($i/20)"
             sleep 0.5
           done
-          curl -sf http://localhost:5000/v2/ || (echo "Registry not ready after 10s"; exit 1)
+          curl -sf http://registry.local:5000/v2/ || (echo "Registry not ready after 10s"; exit 1)
 
       # Non-OLM matrix entries: no push-to needed, since the test harness itself patches
       # the operator's imagePullPolicy to IfNotPresent before applying the install file
@@ -430,17 +450,17 @@ jobs:
       # operator/controller/src/main/deploy/operator/default/operator.yaml) and which the
       # test harness has no way to patch, so it always performs a real registry pull
       # regardless of what's already in the local daemon (confirmed by a real failure:
-      # "manifest unknown" against an empty localhost:5000 when this was left unpushed).
+      # "manifest unknown" against an empty registry.local:5000 when this was left unpushed).
       - name: Load operand, operator and GitOps sync images
-        uses: apicurio/apicurio-github-actions/load-docker-image@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/load-docker-image@e86ec5f96feb824043d04cb7378f8f323ea406ee # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: |
             ${{ env.REGISTRY_APP_IMAGE }}
             ${{ env.REGISTRY_GITOPS_SYNC_IMAGE }}
             ${{ env.IMAGE }}
-          push-to: ${{ matrix.olm-enable == 'true' && 'localhost:5000' || '' }}
+          push-to: ${{ matrix.olm-enable == 'true' && 'registry.local:5000' || '' }}
 
-      # Bundle/catalog (OLM matrix entries only) push-to: localhost:5000, unlike the images
+      # Bundle/catalog (OLM matrix entries only) push-to: registry.local:5000, unlike the images
       # above -- the historical ttl.sh-pull-stall issue these two used to hit is itself
       # evidence that whatever pulls them (most likely OLM's catalog/bundle-unpack
       # machinery, probably with imagePullPolicy: Always) performs a real registry pull
@@ -449,12 +469,12 @@ jobs:
       # retries needed now.
       - name: Load and push OLM bundle and catalog images
         if: matrix.olm-enable == 'true'
-        uses: apicurio/apicurio-github-actions/load-docker-image@3eaa5c392c2db1bc25e2239b57b972aa831edaa5 # v3 (pre-release: Apicurio/apicurio-github-actions#32)
+        uses: apicurio/apicurio-github-actions/load-docker-image@e86ec5f96feb824043d04cb7378f8f323ea406ee # v3 (pre-release: Apicurio/apicurio-github-actions#32)
         with:
           images: |
             ${{ env.BUNDLE_IMAGE }}
             ${{ env.CATALOG_IMAGE }}
-          push-to: localhost:5000
+          push-to: registry.local:5000
 
       # -Dtest.operator.timeout.long=600: extend default Awaitility timeout from 420s (7 min)
       #   to 600s (10 min) for slow Kafka/OLM startups on shared runners. This is read by

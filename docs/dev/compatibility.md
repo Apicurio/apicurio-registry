@@ -112,9 +112,12 @@ Treat `common/src/main/resources/META-INF/openapi.json` as a public contract.
 - **Exception process, used once for 3.4.0:** the project deliberately removed
   `spec.app.sql`/`spec.app.kafkasql` (long deprecated, with a working migration
   path since 3.0.7) and dropped "experimental" from `spec.app.storage.gitops`'s and
-  `spec.app.storage.type`'s descriptions together, in the same minor release, using
+  `spec.app.storage.type`'s descriptions, and corrected a stale description on
+  `spec.app.auth.tls.tlsVerificationType` (intended by #10283 but dropped from it
+  for the same OLM v1 reason, and never applied afterward), together, in the same
+  minor release, using
   the `ClusterExtension`-level `spec.install.preflight.crdUpgradeSafety.enforcement:
-  None` override to get OLM v1 past both in CI and documenting the same override
+  None` override to get OLM v1 past all three in CI and documenting the same override
   for real OLM v1 users in the 3.4 upgrade guide. This is a deliberate, rare,
   user-visible exception to the rule above, not a precedent for routine field
   removals or description edits going forward -- reverting the CI override

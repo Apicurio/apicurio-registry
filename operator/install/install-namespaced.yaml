@@ -202,7 +202,11 @@ spec:
                           When custom certificates are used, this is the field to be used to configure the trustore
                         properties:
                           tlsVerificationType:
-                            description: Verify the identity server certificate.
+                            description: 'TLS verification type: `required` (validate
+                              the certificate chain and verify the hostname), `certificate-validation`
+                              (validate the certificate chain; hostname verification
+                              is skipped only when a custom truststore is configured),
+                              `none` (disable verification).'
                             type: string
                           truststorePasswordSecretRef:
                             description: Name of a Secret that contains the TLS truststore

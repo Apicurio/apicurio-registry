@@ -23,11 +23,17 @@ import static lombok.AccessLevel.PRIVATE;
 public class AuthTLSSpec {
 
     /**
-     * Type of TLS verification.
+     * TLS verification type: {@code required} (validate the certificate chain and verify the
+     * hostname), {@code certificate-validation} (validate the certificate chain; hostname
+     * verification is skipped only when a custom truststore is configured), {@code none} (disable
+     * verification).
      */
     @JsonProperty("tlsVerificationType")
     @JsonPropertyDescription("""
-            Verify the identity server certificate.""")
+            TLS verification type: `required` (validate the certificate chain and verify the \
+            hostname), `certificate-validation` (validate the certificate chain; hostname \
+            verification is skipped only when a custom truststore is configured), `none` \
+            (disable verification).""")
     @JsonSetter(nulls = Nulls.SKIP)
     private String tlsVerificationType;
 

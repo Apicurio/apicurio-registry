@@ -367,7 +367,7 @@ check, and applying manifests directly bypasses it entirely.
 [id="gitops-olm-v1-crd-breaking-changes_{context}"]
 === Breaking CRD changes and OLM v1
 
-The two changes:
+Three changes:
 
 * `spec.app.sql` and `spec.app.kafkasql` (deprecated since {operator} 3.0.7, automatically migrated
   to `spec.app.storage` since then) are removed from the CRD. See
@@ -378,8 +378,11 @@ The two changes:
   description, no longer say "experimental" (GitOps storage graduates to supported in 3.4 -- see
   "Changes to GitOps storage" above). This is a description-only change: no field, type, or enum
   changed.
+* `spec.app.auth.tls.tlsVerificationType`'s description is corrected to name its actual accepted
+  values (`required`, `certificate-validation`, `none`) instead of a generic placeholder. Also
+  description-only.
 
-OLM v1's CRD upgrade-safety preflight check rejects both, for different reasons:
+OLM v1's CRD upgrade-safety preflight check rejects all three, for two different reasons:
 
 * The field removal is flagged as `existingFieldRemoval` -- correctly: OLM v1 can't tell whether
   you still have a CR relying on the removed fields, and removing a field a CR still sets would
@@ -414,7 +417,7 @@ cluster's `operator-controller` version against the fix date above)
 |No
 |===
 
-If either check blocks your upgrade (the `ClusterExtension`'s `Progressing` condition stays
+If any of these checks blocks your upgrade (the `ClusterExtension`'s `Progressing` condition stays
 `Retrying`, naming the CRD and the field or description it flags), work around it:
 
 . *Before upgrading*, confirm every `ApicurioRegistry3` CR has `spec.app.storage` set and does not

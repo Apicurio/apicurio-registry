@@ -497,40 +497,35 @@ $ acr server-config reset apicurio.log.level
 :_mod-docs-content-type: CONCEPT
 
 [role="_abstract"]
-{registry} 3.3.2 and later gzip-compresses REST API responses for clients that accept gzip, and decompresses gzip-encoded request bodies. Compression reduces the bandwidth that large schemas and search results consume.
+{registry} 3.3.2 and later compresses REST API responses for clients that accept compression, and decompresses gzip-encoded request bodies. Compression reduces the bandwidth that large schemas and search results consume.
 
 *Response compression*
 
-{registry} compresses a REST API response only when all of the following conditions are true:
+The Quarkus HTTP layer compresses a REST API response only when all of the following conditions are true:
 
-* The request includes an `Accept-Encoding` header that accepts gzip. The header accepts gzip when it lists `gzip` with a quality value greater than `0`. If the header does not list `gzip`, the wildcard `*` with a quality value greater than `0` also accepts it. The check is case-insensitive.
+* The request includes an `Accept-Encoding` header that accepts `gzip` or `deflate`, either by name or through the wildcard `*`, with a quality value greater than `0`. When the header accepts both, the coding with the higher quality value is used, and `gzip` is used when the values are equal. Coding names are matched case-sensitively, so use lowercase names.
 * The response does not already carry a `Content-Encoding` header.
 * The media type of the response is in the `quarkus.http.compress-media-types` list. The list covers text-based content such as JSON, XML, YAML, GraphQL, and Protobuf schema definitions, but not opaque binary content such as `application/zip` or `application/octet-stream`.
-* The dynamic `apicurio.rest.compression.enabled` property is `true`, which is the default.
 
 {registry} does not apply a minimum size threshold. It compresses every response that meets the preceding conditions, including small ones.
 
-When {registry} compresses a response, it sets the `Content-Encoding: gzip` header, removes the `Content-Length` header that described the uncompressed body, and adds `Vary: Accept-Encoding` so that caches and content delivery networks store the compressed and uncompressed variants separately.
+When {registry} compresses a response, it sets the `Content-Encoding` header to the coding that it used. {registry} adds `Vary: Accept-Encoding` to every REST API response under `/apis`, so that caches and content delivery networks store the compressed and uncompressed variants separately.
 
 *Request decompression*
 
-The Quarkus HTTP layer decompresses request bodies that carry the `Content-Encoding: gzip` header before {registry} processes them. Request decompression is always on. The `apicurio.rest.compression.enabled` property does not affect it. The `quarkus.http.limits.max-body-size` limit of 50 MB applies to the decompressed payload, so {registry} rejects a small gzip payload that expands beyond the limit with an HTTP `400` or `413` status code.
+The Quarkus HTTP layer decompresses request bodies that carry the `Content-Encoding: gzip` header before {registry} processes them. Request decompression is always on. The `quarkus.http.limits.max-body-size` limit of 50 MB applies to the decompressed payload, so {registry} rejects a small gzip payload that expands beyond the limit with an HTTP `400` or `413` status code.
 
 The TypeScript SDK and the Go SDK gzip-compress request bodies by default. Web browsers send the `Accept-Encoding` header automatically, and command-line tools such as `curl` send it when you use the `--compressed` option.
 
-*{registry} property and Quarkus HTTP settings*
+*Configuration*
 
-Two configuration layers control compression:
+The `quarkus.http.enable-compression`, `quarkus.http.enable-decompression`, and `quarkus.http.compress-media-types` Quarkus HTTP settings control compression. The {registry} build sets `quarkus.http.enable-compression` and `quarkus.http.enable-decompression` to `true`. Quarkus fixes these settings at build time, so you cannot change the values in the {registry} image by setting environment variables on a running instance, and you cannot turn response compression off at runtime. If a proxy in front of {registry} must compress responses itself, configure the proxy to skip responses that already carry a `Content-Encoding` header.
 
-* {registry} defines the `apicurio.rest.compression.enabled` property. The property is dynamic, so you can change it at runtime without a restart by using the admin configuration REST API, the CLI, or the *Settings* tab of the web console. It turns response compression on or off and does not affect request decompression.
-* The `quarkus.http.enable-compression`, `quarkus.http.enable-decompression`, and `quarkus.http.compress-media-types` properties are Quarkus HTTP settings. Quarkus fixes them at build time, so you cannot change the values in the {registry} image by setting environment variables on a running instance. The {registry} build sets `quarkus.http.enable-compression` to `false` and `quarkus.http.enable-decompression` to `true`.
-
-{registry} serves its REST API through RESTEasy Classic, which writes responses outside the Quarkus HTTP route chain that `quarkus.http.enable-compression` acts on. For this reason, a writer interceptor in {registry} performs the response compression, and it reads the `quarkus.http.compress-media-types` list to decide which media types to compress.
+NOTE: Before {registry} 3.5, the dynamic `apicurio.rest.compression.enabled` property turned response compression on and off at runtime. The property no longer exists, and {registry} ignores it.
 
 [role="_additional-resources"]
 .Additional resources
 * xref:registry-http-compression-properties_{context}[]
-* xref:disabling-http-response-compression_{context}[]
 * xref:verifying-http-compression_{context}[]
 
 
@@ -541,25 +536,7 @@ Two configuration layers control compression:
 :_mod-docs-content-type: REFERENCE
 
 [role="_abstract"]
-The following tables list the {registry} and Quarkus properties that control HTTP compression, the media types that {registry} compresses, the HTTP headers involved, and how {registry} interprets common `Accept-Encoding` values.
-
-.{registry} REST compression property
-[.table-expandable,width="100%",cols="4,3,2,5",options="header"]
-|===
-|Property
-|Environment variable
-|Default
-|Description
-
-|`apicurio.rest.compression.enabled`
-|`APICURIO_REST_COMPRESSION_ENABLED`
-|`true`
-|Enables gzip compression of REST API responses. This property is dynamic. You can change it at runtime by using the admin configuration REST API, the CLI, or the web console. Available since 3.3.2.
-|===
-
-To set the default for a deployment, set the `APICURIO_REST_COMPRESSION_ENABLED` environment variable to `false` on the {registry} container, for example in the `env` block of the custom resource that the {operator} manages. A value that you set at runtime takes precedence over the environment variable.
-
-{registry} exposes a dynamic property for runtime changes only when the matching `.dynamic.allow` property is `true`. For this property, `apicurio.rest.compression.enabled.dynamic.allow` defaults to the value of `apicurio.config.dynamic.allow-all`, which is `true`. Replicas that did not make a runtime change pick it up within the configuration refresh interval, which is one minute by default.
+The following tables list the Quarkus properties that control HTTP compression, the media types that {registry} compresses, the HTTP headers involved, and how {registry} interprets common `Accept-Encoding` values.
 
 .Quarkus HTTP compression properties
 [.table-expandable,width="100%",cols="4,3,2,5",options="header"]
@@ -571,8 +548,8 @@ To set the default for a deployment, set the `APICURIO_REST_COMPRESSION_ENABLED`
 
 |`quarkus.http.enable-compression`
 |`QUARKUS_HTTP_ENABLE_COMPRESSION`
-|`false`
-|Enables response compression in the Quarkus HTTP layer. Fixed at build time. The {registry} writer interceptor, not this setting, compresses REST API responses.
+|`true`
+|Enables response compression in the Quarkus HTTP layer, which compresses REST API responses. Fixed at build time.
 
 |`quarkus.http.enable-decompression`
 |`QUARKUS_HTTP_ENABLE_DECOMPRESSION`
@@ -608,7 +585,7 @@ Binary media types, such as the `application/zip` that the admin export endpoint
 
 |`Accept-Encoding`
 |Request
-|Tells {registry} which content codings the client accepts. {registry} compresses the response only when this header accepts gzip.
+|Tells {registry} which content codings the client accepts. {registry} compresses the response only when this header accepts `gzip` or `deflate`.
 
 |`Content-Encoding`
 |Request
@@ -616,15 +593,11 @@ Binary media types, such as the `application/zip` that the admin export endpoint
 
 |`Content-Encoding`
 |Response
-|{registry} sets `Content-Encoding: gzip` on every compressed response. A response without this header is uncompressed.
+|{registry} sets `Content-Encoding: gzip` or `Content-Encoding: deflate` on every compressed response. A response without this header is uncompressed.
 
 |`Vary`
 |Response
-|{registry} adds `Vary: Accept-Encoding` to every compressed response so that caches store the compressed and uncompressed variants separately.
-
-|`Content-Length`
-|Response
-|{registry} removes the `Content-Length` header of the uncompressed body from a compressed response.
+|{registry} adds `Vary: Accept-Encoding` to every REST API response under `/apis` so that caches store the compressed and uncompressed variants separately.
 |===
 
 .Accept-Encoding values and the resulting response
@@ -634,33 +607,37 @@ Binary media types, such as the `application/zip` that the admin export endpoint
 |Compressed
 |Reason
 
-|`gzip`
-|Yes
-|Explicit gzip acceptance.
+|`gzip` or `gzip, deflate`
+|Yes, gzip
+|Gzip is accepted. When gzip and deflate have the same quality value, gzip is used.
 
-|`gzip, deflate` or `deflate, gzip;q=0.8`
-|Yes
-|Gzip is listed with a quality value greater than `0`. The order and the other codings do not matter.
+|`deflate`
+|Yes, deflate
+|Deflate is accepted.
 
-|`GZIP`
-|Yes
-|Token matching is case-insensitive.
+|`deflate, gzip;q=0.8`
+|Yes, deflate
+|The coding with the higher quality value is used.
 
 |`*` or `br, *`
-|Yes
-|The wildcard accepts any coding that the header does not list explicitly, including gzip.
+|Yes, gzip
+|The wildcard accepts any coding that the header does not list explicitly.
 
-|`gzip;q=0` or `gzip;q=0, *;q=0.5`
-|No
-|An explicit `gzip;q=0` refuses gzip and takes precedence over the wildcard.
+|`gzip;q=0, *;q=0.5`
+|Yes, deflate
+|An explicit `gzip;q=0` refuses gzip, and the wildcard accepts deflate.
 
-|`*;q=0`
+|`gzip;q=0` or `*;q=0`
 |No
-|The wildcard refuses every coding that the header does not list explicitly.
+|No supported coding is accepted.
 
-|`deflate`, `br`, or `identity`
+|`br` or `identity`
 |No
-|Gzip is not listed and there is no wildcard.
+|Neither gzip nor deflate is accepted.
+
+|`GZIP`
+|No
+|Coding names are matched case-sensitively.
 
 |Header absent
 |No
@@ -671,69 +648,6 @@ Binary media types, such as the `application/zip` that the admin export endpoint
 .Additional resources
 * xref:registry-http-compression_{context}[]
 * {registry-config-reference}
-
-
-// proc-disabling-http-response-compression
-[id="disabling-http-response-compression_{context}"]
-== Disabling HTTP response compression at runtime
-
-:_mod-docs-content-type: PROCEDURE
-
-[role="_abstract"]
-You can turn gzip compression of REST API responses off and on without restarting {registry} by changing the dynamic `apicurio.rest.compression.enabled` property. Disable it when a proxy in front of {registry} already compresses responses, or when you need to inspect uncompressed responses.
-
-Request decompression stays active regardless of this setting.
-
-.Prerequisites
-* You have administrator access to the {registry} instance.
-* The {registry} version is 3.3.2 or later.
-
-.Procedure
-. Check the current value of the property:
-+
-[source,bash]
-----
-$ curl http://localhost:8080/apis/registry/v3/admin/config/properties/apicurio.rest.compression.enabled
-----
-+
-The response is a JSON object with `name`, `value`, `type`, `label`, and `description` fields. The default `value` is `"true"`.
-. Set the property to `false` by using the admin configuration REST API:
-+
-[source,bash]
-----
-$ curl -X PUT -H "Content-Type: application/json" \
-  -d '{"value": "false"}' \
-  http://localhost:8080/apis/registry/v3/admin/config/properties/apicurio.rest.compression.enabled
-----
-+
-Alternatively, use the CLI:
-+
-[source,bash]
-----
-$ acr server-config set apicurio.rest.compression.enabled false
-----
-+
-To use the {registry} web console instead, click the *Settings* tab, and in the *Additional properties* section, set the *Compression* switch to *Off*.
-+
-{registry} stores the value in its storage, so the setting persists across restarts. Other replicas apply the change within the configuration refresh interval, which is one minute by default.
-. To restore the default, reset the property:
-+
-[source,bash]
-----
-$ acr server-config reset apicurio.rest.compression.enabled
-----
-+
-The equivalent REST API call is `DELETE /apis/registry/v3/admin/config/properties/apicurio.rest.compression.enabled`.
-
-.Verification
-* A request that includes the `Accept-Encoding: gzip` header returns a response without a `Content-Encoding` header while the property is `false`.
-
-[role="_additional-resources"]
-.Additional resources
-* xref:verifying-http-compression_{context}[]
-ifndef::service-registry-downstream[]
-* {managing-registry-artifacts-ui}
-endif::[]
 
 
 // proc-verifying-http-compression
@@ -815,7 +729,6 @@ $ curl -sS -X POST -H "Content-Type: application/json" \
 [role="_additional-resources"]
 .Additional resources
 * xref:registry-http-compression-troubleshooting_{context}[]
-* xref:disabling-http-response-compression_{context}[]
 
 
 // ref-registry-http-compression-troubleshooting
@@ -837,11 +750,10 @@ The following table lists common symptoms that clients and proxies produce when 
 |The client sends `Accept-Encoding: gzip`, but the response has no `Content-Encoding` header.
 a|One of the following:
 
-* The `apicurio.rest.compression.enabled` property is `false`.
 * The response media type is not in the `quarkus.http.compress-media-types` list, for example the `application/zip` that the admin export endpoint returns.
-* The header refuses gzip, for example `gzip;q=0` or `*;q=0`.
+* The header refuses gzip, for example `gzip;q=0` or `*;q=0`, or names it in uppercase, such as `GZIP`.
 * A proxy between the client and {registry} removed or rewrote the `Accept-Encoding` header, or decompressed the response before forwarding it.
-|Check the property value with `GET /apis/registry/v3/admin/config/properties/apicurio.rest.compression.enabled`. Send the same request directly to the {registry} service, bypassing the proxy, and compare the headers. Configure the proxy to forward `Accept-Encoding` unchanged.
+|Send the same request directly to the {registry} service, bypassing the proxy, and compare the headers. Configure the proxy to forward `Accept-Encoding` unchanged.
 
 |`curl` prints binary characters instead of JSON.
 |The response is gzip-compressed, and `curl` does not decode it unless you ask it to.
@@ -849,11 +761,11 @@ a|One of the following:
 
 |A client receives a response that is gzip-compressed twice, or a client library reports a decoding error.
 |A reverse proxy, ingress controller, or content delivery network in front of {registry} compresses responses that already carry `Content-Encoding: gzip`. {registry} itself never compresses a response that already has a `Content-Encoding` header.
-|Configure the proxy to skip responses that already have a `Content-Encoding` header, or set `apicurio.rest.compression.enabled` to `false` and let the proxy compress.
+|Configure the proxy to skip responses that already have a `Content-Encoding` header.
 
 |A cache or content delivery network serves a compressed response to a client that did not accept gzip, or the reverse.
-|The cache ignores the `Vary: Accept-Encoding` header that {registry} sets on compressed responses.
-|Configure the cache to key stored responses on the `Accept-Encoding` header, or set `apicurio.rest.compression.enabled` to `false`.
+|The cache ignores the `Vary: Accept-Encoding` header that {registry} sets on REST API responses.
+|Configure the cache to key stored responses on the `Accept-Encoding` header.
 
 |A gzip-compressed request body fails with an HTTP `400` status code, or {registry} closes the connection without sending a response.
 a|One of the following:
@@ -869,7 +781,7 @@ a|One of the following:
 
 |Setting `QUARKUS_HTTP_ENABLE_COMPRESSION`, `QUARKUS_HTTP_ENABLE_DECOMPRESSION`, or `QUARKUS_HTTP_COMPRESS_MEDIA_TYPES` on a running instance has no effect.
 |Quarkus fixes these properties at build time, so the values in the {registry} image cannot change at runtime.
-|Use the dynamic `apicurio.rest.compression.enabled` property to control response compression at runtime.
+|Build a custom {registry} image with different values, or handle compression in a proxy in front of {registry}.
 |===
 
 [role="_additional-resources"]

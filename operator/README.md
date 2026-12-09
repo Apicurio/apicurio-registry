@@ -515,7 +515,7 @@ env:
 
 ### HTTP Compression
 
-Apicurio Registry compresses REST API responses by default at the application level, with a JAX-RS interceptor that applies `quarkus.http.compress-media-types` when the client sends `Accept-Encoding: gzip`, and decompresses gzip request bodies (`quarkus.http.enable-decompression=true`). Vert.x-level response compression (`quarkus.http.enable-compression`) is off: it intermittently lost responses (issues #10855 and #10992).
+Apicurio Registry compresses REST API responses by default in the Quarkus HTTP layer (`quarkus.http.enable-compression=true`), with gzip or deflate as the client's `Accept-Encoding` header allows, for the media types in `quarkus.http.compress-media-types`. It also decompresses gzip request bodies (`quarkus.http.enable-decompression=true`).
 
 **Note for Operator Deployments:** If your deployment is fronted by an Ingress controller, reverse proxy (e.g., Nginx), or CDN that also performs gzip compression, you may experience double-compression or unnecessary CPU overhead. `quarkus.http.enable-compression`, `quarkus.http.enable-decompression`, and `quarkus.http.compress-media-types` are all `BUILD_AND_RUN_TIME_FIXED` properties in Quarkus — they can be set via environment variable at build time, but once the Registry image is built, that value is baked in and setting the environment variable on a running Pod (via `env:` in the CR) has no effect. In such cases, you should configure your Ingress or proxy to pass through the compressed responses or handle decompression at the edge appropriately.
 

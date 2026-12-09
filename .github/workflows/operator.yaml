@@ -331,13 +331,39 @@ jobs:
             ${{ env.REGISTRY_GITOPS_SYNC_IMAGE }}
             ${{ env.IMAGE }}
 
+      # GitOpsPersistentVolumeITTest (feature-a) needs fsGroup to actually be applied to a
+      # PersistentVolumeClaim to verify the operator's fix for #11132's permission gap --
+      # kubelet skips fsGroup handling entirely for hostPath/local volumes, which is what
+      # minikube's bundled "standard" storage class is backed by, so without a real CSI driver
+      # the test could only ever observe a false pass or an environment-induced failure that
+      # has nothing to do with the code under test. csi-driver-host-path is the same reference
+      # CSI driver upstream Kubernetes uses for its own fsGroup conformance tests; it advertises
+      # fsGroupPolicy: File, so the kubelet actually performs the recursive chgrp/chmod this
+      # test needs to see. Harmless (and unused) on every other shard.
+      - name: Install a CSI driver with fsGroup support (for the GitOps PVC permission test)
+        if: matrix.name == 'feature-a'
+        run: |
+          git clone --depth 1 --branch v1.19.0 \
+            https://github.com/kubernetes-csi/csi-driver-host-path.git /tmp/csi-driver-host-path
+          bash /tmp/csi-driver-host-path/deploy/kubernetes-latest/deploy.sh || true
+          kubectl wait --for=condition=Ready pod -l app.kubernetes.io/name=csi-hostpathplugin --timeout=180s
+          cat <<'EOF' | kubectl apply -f -
+          apiVersion: storage.k8s.io/v1
+          kind: StorageClass
+          metadata:
+            name: csi-hostpath-sc
+          provisioner: hostpath.csi.k8s.io
+          reclaimPolicy: Delete
+          volumeBindingMode: Immediate
+          EOF
+
       # -Daether.syncContext.named.factory=noop: prevent Maven 3.9+ resolver lock deadlocks under -T
       # -Dfailsafe.rerunFailingTestsCount=1: retry failed tests once as a safety net for
       #   transient resource-related flakes, same as Remote Tests below.
       - name: Run ${{ matrix.name }} local tests on Minikube
         working-directory: operator
         run: |
-          make BUILD_OPTS="--no-transfer-progress -Daether.syncContext.named.factory=noop -Dfailsafe.rerunFailingTestsCount=1" \
+          make BUILD_OPTS="--no-transfer-progress -Daether.syncContext.named.factory=noop -Dfailsafe.rerunFailingTestsCount=1 -Dtest.operator.gitops.pv.storage-class=csi-hostpath-sc" \
             GROUPS="${{ matrix.groups }}" \
             EXCLUDED_GROUPS="${{ matrix.excluded-groups }}" \
             test-local-group
@@ -560,6 +586,24 @@ jobs:
             ${{ env.CATALOG_IMAGE }}
           push-to: registry.local:5000
 
+      # See the identical step in operator-test-local above for why this is needed.
+      - name: Install a CSI driver with fsGroup support (for the GitOps PVC permission test)
+        if: matrix.name == 'feature-a'
+        run: |
+          git clone --depth 1 --branch v1.19.0 \
+            https://github.com/kubernetes-csi/csi-driver-host-path.git /tmp/csi-driver-host-path
+          bash /tmp/csi-driver-host-path/deploy/kubernetes-latest/deploy.sh || true
+          kubectl wait --for=condition=Ready pod -l app.kubernetes.io/name=csi-hostpathplugin --timeout=180s
+          cat <<'EOF' | kubectl apply -f -
+          apiVersion: storage.k8s.io/v1
+          kind: StorageClass
+          metadata:
+            name: csi-hostpath-sc
+          provisioner: hostpath.csi.k8s.io
+          reclaimPolicy: Delete
+          volumeBindingMode: Immediate
+          EOF
+
       # -Dtest.operator.timeout.long=600: extend default Awaitility timeout from 420s (7 min)
       #   to 600s (10 min) for slow Kafka/OLM startups on shared runners. This is read by
       #   ITBase.LONG_DURATION via Integer.getInteger().
@@ -568,7 +612,7 @@ jobs:
       - name: Run ${{ matrix.name }} tests on Minikube
         working-directory: operator
         run: |
-          make BUILD_OPTS="--no-transfer-progress -Daether.syncContext.named.factory=noop -Dtest.operator.deployment-target=minikube -Dtest.operator.timeout.long=600 -Dfailsafe.rerunFailingTestsCount=1 ${{ matrix.extra-build-opts }}" \
+          make BUILD_OPTS="--no-transfer-progress -Daether.syncContext.named.factory=noop -Dtest.operator.deployment-target=minikube -Dtest.operator.timeout.long=600 -Dfailsafe.rerunFailingTestsCount=1 -Dtest.operator.gitops.pv.storage-class=csi-hostpath-sc ${{ matrix.extra-build-opts }}" \
             REMOTE_TESTS_ALL_INSTALL_FILE=controller/target/test-install.yaml \
             GROUPS="${{ matrix.groups }}" \
             EXCLUDED_GROUPS="${{ matrix.excluded-groups }}" \

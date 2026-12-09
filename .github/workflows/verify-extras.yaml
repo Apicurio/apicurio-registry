@@ -36,7 +36,7 @@ jobs:
 
       - uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
-          artifact-name: apicurio-registry
+          images: apicurio/apicurio-registry:${{ inputs.image-tag }}
 
       - uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
@@ -89,7 +89,7 @@ jobs:
 
       - uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
-          artifact-name: apicurio-registry
+          images: apicurio/apicurio-registry:${{ inputs.image-tag }}
 
       - name: Run Legacy Integration Tests (Core API v2)
         run: |

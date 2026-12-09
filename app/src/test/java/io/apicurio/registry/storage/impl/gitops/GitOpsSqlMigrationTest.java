@@ -40,11 +40,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @QuarkusTest
 // Restricted (not shared via GitopsTestProfile): this test calls GitTestRepository.load()
 // repeatedly within a single test method (fixture -> empty -> re-imported export), each a
-// non-atomic working-tree mutation. Sharing the single static GitTestRepository that
-// GitopsTestProfile's other 10+ tests use risks the background GitOps poller (on its own
-// schedule, independent of any one test) reading mid-mutation state left by -- or racing
-// against -- a different test class. restrictToAnnotatedClass forces a dedicated app
-// instance (and so a dedicated GitTestRepository) for this class alone. See #11667.
+// separate commit to the one git repository that GitopsTestProfile's other 10+ tests also
+// share. GitOps storage polls and reacts to that repository asynchronously, on its own
+// schedule, independent of which test method is "currently" running -- so sharing the static
+// GitTestRepository risks the poller's state (and this test's assertions) racing against a
+// different test class's commits, not just this test's own three in quick succession.
+// restrictToAnnotatedClass forces a dedicated app instance (and so a dedicated
+// GitTestRepository and GitOps poller) for this class alone, removing the sharing entirely
+// rather than relying on timing to avoid it. See #11667.
 @QuarkusTestResource(value = GitTestRepositoryManager.class, restrictToAnnotatedClass = true)
 public class GitOpsSqlMigrationTest {
 

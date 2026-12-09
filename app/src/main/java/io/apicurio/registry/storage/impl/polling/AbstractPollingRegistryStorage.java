@@ -462,8 +462,9 @@ public abstract class AbstractPollingRegistryStorage<MARKER extends SourceMarker
      * sidecar died) is currently swallowed as "no change" rather than surfaced as a poll failure
      * -- see {@code GitRepo#checkForChanges()}. As long as at least one *other* configured repo
      * keeps changing more often than {@code stale-after}, a dead repo in the same deployment can
-     * go undetected here indefinitely. Tracked for a follow-up: per-repository freshness, not a
-     * single combined timestamp.
+     * go undetected here indefinitely. Tracked in
+     * <a href="https://github.com/Apicurio/apicurio-registry/issues/11658">#11658</a>: per-repository
+     * freshness, not a single combined timestamp.
      */
     private boolean isStale() {
         var lastPoll = lastSuccessfulPoll;

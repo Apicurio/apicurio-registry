@@ -195,26 +195,35 @@ endif::[]
 :_mod-docs-content-type: CONCEPT
 
 [role="_abstract"]
-When a `content-v1` file omits `contentId`, or an `artifact-v1` version omits `globalId`, the registry generates one deterministically from the content or from the artifact's coordinates, as long as `apicurio.polling-storage.deterministic-ids-enabled` (the default) is `true`. The same input always generates the same ID, so this is reproducible across registries and restarts -- normally you don't need to think about it.
+When a `content-v1` file omits `contentId`, or an `artifact-v1` version omits `globalId`, the registry generates one deterministically from the content or from the artifact's coordinates, as long as `apicurio.polling-storage.deterministic-ids-enabled` (the default) is `true`. The same input always generates the same ID, so this is reproducible across registries and restarts. This is a convenience: it saves you from assigning and tracking IDs yourself for every version, which is why it's the default.
 
-It matters once a client has actually used a generated ID: with deterministic IDs, serializers write `contentId`/`globalId` into every message they produce. A message that exists with one of these IDs inside it has to keep resolving to the same content indefinitely. The generator's algorithm is a compatibility contract for that reason, not an implementation detail -- but it's generated from the content *as stored*, which for most schema files (anything other than `.yaml`/`.yml`) means after an internal YAML-to-JSON conversion step, not from your file's bytes as committed. An upgrade that changes that conversion's output -- for example a dependency bump that reformats numbers or field order differently -- would regenerate different IDs for the same logical content, breaking every message already produced with the old ones. The project tests against pinned, known values to catch this before it ships, but if you have reason to believe a specific upgrade affected it, or want to stop depending on the generator's stability entirely, pin your IDs explicitly.
+It matters once a client has actually used a generated ID. The default serializer configuration embeds `contentId`/`globalId` into every message it produces, so a message that exists with one of these IDs inside it has to keep resolving to the same content indefinitely. (Serializers that use the group/artifact/version coordinates instead, through the `GAV` ID handling strategy, don't depend on the generated IDs at all, and aren't affected by anything in this section.) The generator's algorithm is a compatibility contract for that reason, not an implementation detail -- we try our best to keep it stable and treat an unintended change to it as seriously as any other breaking change, pinning its output in our own tests and documenting it for reviewers. But we can't guarantee we will never have to fix a bug in it, and `contentId` specifically is generated from the content *as stored*, which for some schema files means after an internal YAML-to-JSON conversion step, not from your file's bytes as committed (see "Which files this affects" below) -- a dependency upgrade that changes that conversion's output could regenerate different IDs for the same logical content without us intending it to.
+
+[IMPORTANT]
+====
+If the generator's output for existing content ever changes, whether through a deliberate fix or an unintended one, every message already produced with the old ID would need to keep resolving using that old value. We have no mechanism to make that happen automatically. Pinning IDs explicitly, as described below, is the only way to make a given version's ID permanently independent of the generator, regardless of what happens to it later.
+====
+
+=== Which files this affects
+
+The YAML-to-JSON conversion step only runs for content that `ContentTypeUtil.isParsableYaml()` accepts, which excludes content that already looks like JSON or XML: anything starting with `{` or `<` (after trimming whitespace) is left unconverted. In practice, most `.avsc`/`.json` files are written as JSON objects and already start with `{`, so they're hashed as committed, same as `.yaml`/`.yml` files. The conversion -- and the risk described above -- only affects content written in genuine YAML syntax that isn't JSON-object- or XML-shaped, which is uncommon for schema files but can happen, for example a file with no recognized extension.
 
 === Pinning procedure
 
-Do this before a minor-version upgrade if you're not confident the release notes already ruled out an effect on generated IDs, or whenever release notes call it out directly:
+It's good practice to pin a version's IDs explicitly once you've started relying on them, even when release notes don't call out a change to the generator -- not because we expect to change it carelessly, but because pinning removes the dependency entirely, for good, with little effort. Consider doing it in particular before a minor-version upgrade.
 
 . For each artifact version that doesn't already have an explicit ID, look up its current `contentId` and `globalId`. The version metadata endpoint returns both:
 +
 [source,bash]
 ----
-$ curl http://localhost:8080/apis/registry/v3/groups/{groupId}/artifacts/{artifactId}/versions/{version}
+$ curl http://localhost:8080/apis/registry/v3/groups/my-schemas/artifacts/order-event/versions/1.0.0
 ----
 +
 or use the CLI:
 +
 [source,bash]
 ----
-$ acr version get {version} -g {groupId} -a {artifactId}
+$ acr version get 1.0.0 -g my-schemas -a order-event
 ----
 
 . Add the returned values to the corresponding files in your GitOps repository: `contentId` in the version's `content-v1` file (create one if the version doesn't have one yet, and point the artifact version's `contentMetadata` field at it), and `globalId` directly on the artifact version entry in its `artifact-v1` file.

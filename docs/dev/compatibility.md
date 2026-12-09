@@ -505,12 +505,15 @@ When reviewing a PR, check the compatibility impact of the affected areas:
   has to keep resolving to the same content indefinitely — there is no way to
   retroactively fix an ID that has already shipped in production traffic.
 - `contentId`'s input is **not simply the source file's bytes**. In
-  `AbstractPollingDataSourceManager.processVersionContent()`, any file whose
-  content type isn't YAML (`.avsc`, `.json`, or anything with no YAML
-  extension — in practice, most schema files) is first run through
-  `ContentTypeUtil.yamlToJson()`, and `contentId` is computed on *that* output,
-  not on the file as committed to the repository. `.yaml`/`.yml` files are the
-  one exception, hashed as committed.
+  `AbstractPollingDataSourceManager.processVersionContent()`, `ContentTypeUtil.yamlToJson()`
+  runs for any file whose content type isn't YAML *and* whose trimmed content passes
+  `ContentTypeUtil.isParsableYaml()` -- which explicitly rejects content starting with
+  `{` or `<` (JSON objects and XML). In practice this means most `.avsc`/`.json`
+  files, being JSON objects, are hashed as committed, same as `.yaml`/`.yml` files; the
+  conversion only reaches content written in genuine YAML syntax that isn't
+  JSON-object- or XML-shaped (uncommon for schema files, but possible, e.g. a file with
+  no recognized extension). Where it does apply, `contentId` is computed on the
+  conversion's output, not on the file as committed to the repository.
 - That conversion step was written to normalize input formats for storage, not
   to be a stable, versioned hashing contract. Its exact byte-for-byte output
   depends on the Jackson/SnakeYAML versions in use. A dependency bump that
@@ -556,6 +559,12 @@ When reviewing a PR, check the compatibility impact of the affected areas:
   relying on the current scheme. It also doesn't eliminate the risk on its own:
   a canonicalizer bug fix becomes a new source of drift, and artifact types
   without a canonicalizer inherit the original risk through the fallback above.
+- Worth considering for later: a CLI command to re-pin a version's `contentId`/
+  `globalId` (and rewrite the corresponding `content-v1`/`artifact-v1` files)
+  would make the manual pinning procedure in the user docs less error-prone,
+  and the same mechanism would be reusable if the GitOps file format itself
+  ever needs a migration tool (e.g. a future `v2` data format). Not started;
+  no issue filed yet.
 
 ### What to update when this area changes
 
@@ -564,6 +573,10 @@ When reviewing a PR, check the compatibility impact of the affected areas:
   (`processVersionContent()`, the `yamlToJson()` call site and `resolveContentId()`)
 - `app/src/test/java/io/apicurio/registry/storage/impl/polling/DeterministicIdGeneratorTest.java`
   (pinned expected values)
+- `app/src/test/java/io/apicurio/registry/storage/impl/gitops/GitOpsDeterministicIdConversionTest.java`
+  (pinned expected `contentId` values from the real GitOps load path, covering both sides of the
+  `yamlToJson()` conversion boundary — update its fixture under
+  `app/src/test/resources/git/deterministic-id-conversion/` too if the conversion output changes)
 - `docs/modules/ROOT/pages/getting-started/assembly-configuring-gitops-storage.adoc`
   and `assembly-configuring-kubernetesops-storage.adoc` (the ID-pinning procedure)
 - The version's upgrade page, if a dependency bump is found to change either

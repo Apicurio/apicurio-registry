@@ -225,13 +225,10 @@ jobs:
         with:
           images: apicurio/apicurio-registry:${{ github.sha }}-mutable
 
-      # Explicit, stable artifact-name (rather than auto-derived): verify-integration-tests.yaml
-      # needs a predictable downloaded-tar path for its gitops topology-test reload step.
       - name: Save Docker Image
         uses: apicurio/apicurio-github-actions/save-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
           images: apicurio/apicurio-registry:${{ github.sha }}
-          artifact-name: apicurio-registry
 
       # The examples run the MCP server too (verify-examples.yaml); build it from this commit,
       # like the release does (release-images.yaml), rather than test a published snapshot.

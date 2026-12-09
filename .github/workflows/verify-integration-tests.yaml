@@ -78,15 +78,17 @@ jobs:
 
       - uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
-          artifact-name: apicurio-registry
+          images: apicurio/apicurio-registry:${{ inputs.image-tag }}
           minikube: ${{ !matrix.skip-minikube && 'true' || 'false' }}
 
       # Belt-and-suspenders reload, kept from the pre-v3 workflow: loads the same
       # downloaded tar again in case this step's docker context differs from the
-      # one load-docker-image's own internal load used.
+      # one load-docker-image's own internal load used. Globbed rather than a fixed
+      # filename: this job only ever downloads the one tar, so there's exactly one
+      # match, and it works regardless of the (auto-derived) artifact name.
       - name: Load registry image into Docker for topology tests
         if: matrix.storage == 'gitops'
-        run: docker load -i /tmp/apicurio-docker-images-download/apicurio-registry.tar
+        run: docker load -i /tmp/apicurio-docker-images-download/*.tar
 
       - name: Build GitOps sidecar image
         if: matrix.storage == 'gitops'

@@ -56,7 +56,7 @@ jobs:
       # Slack: see "Notifications" in .github/workflows/README.md.
       - name: Notify
         if: steps.handle.outputs.level != ''
-        uses: Apicurio/apicurio-github-actions/notify-slack@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2.4.0
+        uses: Apicurio/apicurio-github-actions/notify-slack@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
           level: ${{ steps.handle.outputs.level }}
           text: ${{ steps.handle.outputs.text }}

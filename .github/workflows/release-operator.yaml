@@ -270,7 +270,7 @@ jobs:
 
 
 
-      - uses: apicurio/apicurio-github-actions/setup-minikube@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+      - uses: apicurio/apicurio-github-actions/setup-minikube@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3
         with:
           driver: 'none'
           ingress-enable: 'true'
@@ -462,7 +462,7 @@ jobs:
       - name: Notify failure
         id: notify
         if: failure() && github.actor != 'apicurio-ci'
-        uses: Apicurio/apicurio-github-actions/notify-slack@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2.4.0
+        uses: Apicurio/apicurio-github-actions/notify-slack@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
           level: important
           text: ":x: ${{ github.workflow }} failed for ${{ inputs.tag }} in release-post-sync. :mag: Debug it on the runner: @${{ github.actor }} can SSH in with tmate until the job times out. The ssh command is in the job log."
@@ -785,7 +785,7 @@ jobs:
       - name: Notify failure
         id: notify
         if: failure() && github.actor != 'apicurio-ci'
-        uses: Apicurio/apicurio-github-actions/notify-slack@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2.4.0
+        uses: Apicurio/apicurio-github-actions/notify-slack@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
           level: important
           text: ":x: ${{ github.workflow }} failed for ${{ inputs.tag }} in release-post. :mag: Debug it on the runner: @${{ github.actor }} can SSH in with tmate until the job times out. The ssh command is in the job log."

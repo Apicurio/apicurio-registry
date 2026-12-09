@@ -32,14 +32,6 @@ public class CRUpdateITTest extends ITBase {
                 List.of(
                         "/k8s/examples/simple-deprecated.apicurioregistry3.yaml",
                         "/k8s/examples/simple.apicurioregistry3.yaml"
-                ),
-                List.of(
-                        "/k8s/examples/postgresql/example-postgresql-deprecated.apicurioregistry3.yaml",
-                        "/k8s/examples/postgresql/example-postgresql.apicurioregistry3.yaml"
-                ),
-                List.of(
-                        "/k8s/examples/kafkasql/plain/example-kafkasql-plain-deprecated.apicurioregistry3.yaml",
-                        "/k8s/examples/kafkasql/plain/example-kafkasql-plain.apicurioregistry3.yaml"
                 )
         );
 

@@ -83,6 +83,9 @@ public abstract class AbstractPollingRegistryStorage<MARKER extends SourceMarker
     // idle source (no new commits for a while, which is normal) to not-ready. See isStale().
     private volatile Instant lastSuccessfulPoll = null;
 
+    // Whether isStale() already logged the current stale period, so it logs once per period
+    // (on the transition into staleness) rather than once per isReady() call.
+    private volatile boolean staleLogged = false;
 
     // When set, the next refresh cycle will poll immediately without waiting
     // for the poll period. Used by requestSync() and K8s watch callbacks.
@@ -238,7 +241,6 @@ public abstract class AbstractPollingRegistryStorage<MARKER extends SourceMarker
             // source that stops being pollable at all does. See isStale() for why this matters.
             lastSuccessfulPoll = Instant.now();
             if (pollFailed) {
-
                 pollFailed = false;
                 if (!loadErrors.isEmpty()) {
                     status = status.toBuilder()
@@ -473,7 +475,22 @@ public abstract class AbstractPollingRegistryStorage<MARKER extends SourceMarker
             // nothing to add.
             return false;
         }
-        return Instant.now().isAfter(lastPoll.plus(pollingConfig.getStaleAfter()));
+        var stale = Instant.now().isAfter(lastPoll.plus(pollingConfig.getStaleAfter()));
+        if (stale) {
+            // Logged once per stale period, not on every isReady() call (a readiness probe hits
+            // this often), so operators see why a pod stopped being ready without the log
+            // filling up while it stays that way.
+            if (!staleLogged) {
+                staleLogged = true;
+                log.warn(
+                        "{} has not polled its sync source successfully in over {} (since {}); "
+                                + "reporting not ready until it recovers",
+                        storageName(), pollingConfig.getStaleAfter(), lastPoll);
+            }
+        } else {
+            staleLogged = false;
+        }
+        return stale;
     }
 
     /**

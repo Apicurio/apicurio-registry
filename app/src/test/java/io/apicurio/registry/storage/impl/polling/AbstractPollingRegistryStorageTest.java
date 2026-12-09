@@ -235,6 +235,30 @@ class AbstractPollingRegistryStorageTest {
     }
 
     @Test
+    void readyAgainOnceTheSourceIsPollableAgain() throws Exception {
+        when(pollingConfig.getStaleAfter()).thenReturn(Duration.ofMinutes(5));
+        when(pollingConfig.isStaleReadinessEnabled()).thenReturn(true);
+        when(pollingDataSourceManager.poll())
+                .thenReturn(PollingResult.withChanges(new TestMarker(), List.of(), () -> { }))
+                .thenReturn(PollingResult.noChanges(new TestMarker()));
+        when(pollingDataSourceManager.process(any(), any()))
+                .thenReturn(PollingProcessingResult.success(0, 0, 0));
+
+        storage.refresh();
+        storage.refresh();
+        assertTrue(storage.isReady());
+
+        // The source stopped being pollable for a while (dead sidecar, unreachable remote)...
+        setField("lastSuccessfulPoll", Instant.now().minus(Duration.ofMinutes(10)));
+        assertFalse(storage.isReady());
+
+        // ...and then recovers: the next successful poll (even with no changes) should bring
+        // readiness back immediately, not require a fresh data load first.
+        storage.refresh();
+        assertTrue(storage.isReady());
+    }
+
+    @Test
     void stillReadyWhenIdleButPollingKeepsSucceeding() throws Exception {
         // A source with nothing new to report for longer than stale-after is not the same as a
         // source that has stopped working: this is the case the staleness check must not flag,
@@ -254,7 +278,8 @@ class AbstractPollingRegistryStorageTest {
         assertTrue(storage.isReady());
 
         // The last switch (status.getLastSuccessfulSync()) is old, but polling has kept
-        // succeeding (with no changes) ever since -- refresh() below updates lastSuccessfulPoll.
+        // succeeding with no changes ever since; the next refresh call below updates
+        // lastSuccessfulPoll.
         setField("status", storage.status().toBuilder()
                 .lastSuccessfulSync(Instant.now().minus(Duration.ofMinutes(10)))
                 .build());

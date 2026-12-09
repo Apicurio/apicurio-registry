@@ -63,8 +63,8 @@ public abstract class AbstractPollingStorageConfig implements PollingStorageConf
             How long this storage may go without a successful poll of the sync source before \
             it reports not ready, so a Kubernetes readiness probe notices a sync source that \
             has stopped working (for example a dead sidecar container) instead of silently \
-            serving stale data forever. Defaults to 3 times the poll period plus the debounce \
-            max-wait period, which scales automatically if you change those; set this \
+            serving stale data forever. Defaults to 3 times the sum of the poll period and the \
+            debounce max-wait period, which scales automatically if you change those; set this \
             explicitly to override the computed default.""",
             availableSince = "3.4.0")
     Optional<Duration> staleAfterDuration;

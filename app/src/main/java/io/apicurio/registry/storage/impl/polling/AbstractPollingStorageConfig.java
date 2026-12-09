@@ -36,7 +36,7 @@ public abstract class AbstractPollingStorageConfig implements PollingStorageConf
             for already-produced messages, from data corruption. Before a minor-version \
             upgrade, or whenever release notes call it out, pin the current IDs explicitly: \
             look up each version's current contentId/globalId (for example, with the version \
-            metadata endpoint, GET /groups/{groupId}/artifacts/{artifactId}/versions/{version}, \
+            metadata endpoint, GET /groups/<groupId>/artifacts/<artifactId>/versions/<version>, \
             or with the CLI), write them into the corresponding content/version entries in \
             *.registry.yaml, and commit, so future loads use the fixed values instead of \
             regenerating them.""",

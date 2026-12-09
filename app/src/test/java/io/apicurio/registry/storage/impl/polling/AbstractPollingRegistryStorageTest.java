@@ -248,7 +248,8 @@ class AbstractPollingRegistryStorageTest {
         storage.refresh();
         assertTrue(storage.isReady());
 
-        // The source stopped being pollable for a while (dead sidecar, unreachable remote)...
+        // The source stopped being pollable for a while, as a dead sidecar or an unreachable
+        // remote would cause...
         setField("lastSuccessfulPoll", Instant.now().minus(Duration.ofMinutes(10)));
         assertFalse(storage.isReady());
 
@@ -277,7 +278,7 @@ class AbstractPollingRegistryStorageTest {
         storage.refresh();
         assertTrue(storage.isReady());
 
-        // The last switch (status.getLastSuccessfulSync()) is old, but polling has kept
+        // The last switch, i.e. status's lastSuccessfulSync field, is old, but polling has kept
         // succeeding with no changes ever since; the next refresh call below updates
         // lastSuccessfulPoll.
         setField("status", storage.status().toBuilder()

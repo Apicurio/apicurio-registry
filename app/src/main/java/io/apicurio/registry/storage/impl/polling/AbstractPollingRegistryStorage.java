@@ -482,10 +482,12 @@ public abstract class AbstractPollingRegistryStorage<MARKER extends SourceMarker
             // filling up while it stays that way.
             if (!staleLogged) {
                 staleLogged = true;
-                log.warn(
-                        "{} has not polled its sync source successfully in over {} (since {}); "
-                                + "reporting not ready until it recovers",
-                        storageName(), pollingConfig.getStaleAfter(), lastPoll);
+                if (log.isWarnEnabled()) {
+                    log.warn(
+                            "{} has not polled its sync source successfully in over {} (since {}); "
+                                    + "reporting not ready until it recovers",
+                            storageName(), pollingConfig.getStaleAfter(), lastPoll);
+                }
             }
         } else {
             staleLogged = false;

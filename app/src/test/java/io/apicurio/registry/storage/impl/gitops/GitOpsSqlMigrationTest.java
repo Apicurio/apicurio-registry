@@ -5,10 +5,9 @@ import io.apicurio.registry.model.BranchId;
 import io.apicurio.registry.model.GA;
 import io.apicurio.registry.storage.RegistryStorage;
 import io.apicurio.registry.storage.dto.ArtifactReferenceDto;
-import io.apicurio.registry.storage.util.GitopsTestProfile;
 import io.apicurio.registry.types.RuleType;
+import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.TestProfile;
 import jakarta.enterprise.context.control.ActivateRequestContext;
 import jakarta.inject.Inject;
 import org.apache.commons.io.FileUtils;
@@ -39,7 +38,17 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @QuarkusTest
-@TestProfile(GitopsTestProfile.class)
+// Restricted (not shared via GitopsTestProfile): this test calls GitTestRepository.load()
+// repeatedly within a single test method (fixture -> empty -> re-imported export), each a
+// separate commit to the one git repository that GitopsTestProfile's other 10+ tests also
+// share. GitOps storage polls and reacts to that repository asynchronously, on its own
+// schedule, independent of which test method is "currently" running -- so sharing the static
+// GitTestRepository risks the poller's state (and this test's assertions) racing against a
+// different test class's commits, not just this test's own three in quick succession.
+// restrictToAnnotatedClass forces a dedicated app instance (and so a dedicated
+// GitTestRepository and GitOps poller) for this class alone, removing the sharing entirely
+// rather than relying on timing to avoid it. See #11667.
+@QuarkusTestResource(value = GitTestRepositoryManager.class, restrictToAnnotatedClass = true)
 public class GitOpsSqlMigrationTest {
 
     private static final Set<String> ALL_ARTIFACT_IDS =

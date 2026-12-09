@@ -434,6 +434,9 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
         if (version.getGlobalId() != null) {
             e.globalId = version.getGlobalId();
         } else if (pollingConfig.isDeterministicIdGenerationEnabled()) {
+            // See DeterministicIdGenerator's Javadoc: these coordinates are what serializers'
+            // embedded IDs resolve against in production. Don't change what's hashed here
+            // without a versioned ID scheme and a migration path.
             e.globalId = DeterministicIdGenerator.globalId(
                     artifact.getGroupId(), artifact.getArtifactId(), version.getVersion());
         } else {
@@ -604,6 +607,14 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
             // Only convert YAML to JSON for file types that should be stored as JSON
             // (e.g., .avsc, .json, or files with no YAML extension).
             // Preserve YAML content as-is for .yaml/.yml files to avoid lossy conversion.
+            //
+            // COMPATIBILITY WARNING: `data` after this point is what contentId/contentHash are
+            // computed from (see resolveContentId() below), not the source file's own bytes.
+            // yamlToJson()'s byte-for-byte output is not a stable hashing contract -- it depends
+            // on the Jackson/SnakeYAML versions in use, and a dependency bump that changes its
+            // formatting silently changes contentId for everyone already relying on it. See
+            // "Deterministic ID stability" in docs/dev/compatibility.md before touching this, or
+            // before bumping either library.
             if (!ContentTypes.APPLICATION_YAML.equals(contentType)
                     && ContentTypeUtil.isParsableYaml(data)) {
                 data = ContentTypeUtil.yamlToJson(data);
@@ -670,6 +681,13 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
         }
     }
 
+    /**
+     * Resolves the {@code contentId} to store: an explicit one from the metadata file if given,
+     * otherwise a generated one. {@code data} here is already the post-{@code yamlToJson()}
+     * bytes for most file types (see the call site in {@link #processVersionContent}) -- changing
+     * what reaches this method changes the generated contentId. See DeterministicIdGenerator's
+     * Javadoc and "Deterministic ID stability" in docs/dev/compatibility.md.
+     */
     private Long resolveContentId(ProcessingState state, PollingDataFile dataFile,
                                   Content contentMetadata, ContentHandle data) {
         if (contentMetadata != null && contentMetadata.getContentId() != null) {

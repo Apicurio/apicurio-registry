@@ -15,6 +15,14 @@ import java.security.NoSuchAlgorithmException;
  * <p>
  * This ensures IDs are stable across reloads regardless of file processing order,
  * and avoids collisions with user-specified IDs.
+ * <p>
+ * <b>Compatibility warning:</b> with {@code apicurio.polling-storage.deterministic-ids-enabled}
+ * (the default), serializers write these IDs into every message they produce. Changing what this
+ * class hashes, or how it maps a hash to an ID, changes the IDs already relied on by every message
+ * produced before the change -- silently, and with no way to fix it retroactively. Do not change
+ * this algorithm without a new, explicitly versioned ID scheme and a documented migration path. See
+ * "Deterministic ID stability" in {@code docs/dev/compatibility.md}, and keep
+ * {@code DeterministicIdGeneratorTest}'s pinned expected values passing, not just self-consistent.
  */
 public final class DeterministicIdGenerator {
 
@@ -30,6 +38,10 @@ public final class DeterministicIdGenerator {
     /**
      * Generates a deterministic contentId from the content bytes.
      * Same content always produces the same ID.
+     * <p>
+     * <b>{@code content} must be the exact bytes to be stored</b> -- for most schema files that
+     * is the output of {@code ContentTypeUtil.yamlToJson()}, not the source file's own bytes. See
+     * this class's Javadoc before changing anything that affects what bytes callers pass here.
      *
      * @param content the content bytes
      * @return a deterministic ID in the upper half of positive longs

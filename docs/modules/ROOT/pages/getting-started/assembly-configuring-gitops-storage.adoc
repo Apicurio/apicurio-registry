@@ -189,6 +189,41 @@ ifdef::service-registry-downstream[]
 endif::[]
 
 
+[id="gitops-pinning-deterministic-ids_{context}"]
+== Pinning deterministic content and global IDs
+
+:_mod-docs-content-type: CONCEPT
+
+[role="_abstract"]
+When a `content-v1` file omits `contentId`, or an `artifact-v1` version omits `globalId`, the registry generates one deterministically from the content or from the artifact's coordinates, as long as `apicurio.polling-storage.deterministic-ids-enabled` (the default) is `true`. The same input always generates the same ID, so this is reproducible across registries and restarts -- normally you don't need to think about it.
+
+It matters once a client has actually used a generated ID: with deterministic IDs, serializers write `contentId`/`globalId` into every message they produce. A message that exists with one of these IDs inside it has to keep resolving to the same content indefinitely. The generator's algorithm is a compatibility contract for that reason, not an implementation detail -- but it's generated from the content *as stored*, which for most schema files (anything other than `.yaml`/`.yml`) means after an internal YAML-to-JSON conversion step, not from your file's bytes as committed. An upgrade that changes that conversion's output -- for example a dependency bump that reformats numbers or field order differently -- would regenerate different IDs for the same logical content, breaking every message already produced with the old ones. The project tests against pinned, known values to catch this before it ships, but if you have reason to believe a specific upgrade affected it, or want to stop depending on the generator's stability entirely, pin your IDs explicitly.
+
+=== Pinning procedure
+
+Do this before a minor-version upgrade if you're not confident the release notes already ruled out an effect on generated IDs, or whenever release notes call it out directly:
+
+. For each artifact version that doesn't already have an explicit ID, look up its current `contentId` and `globalId`. The version metadata endpoint returns both:
++
+[source,bash]
+----
+$ curl http://localhost:8080/apis/registry/v3/groups/{groupId}/artifacts/{artifactId}/versions/{version}
+----
++
+or use the CLI:
++
+[source,bash]
+----
+$ acr version get {version} -g {groupId} -a {artifactId}
+----
+
+. Add the returned values to the corresponding files in your GitOps repository: `contentId` in the version's `content-v1` file (create one if the version doesn't have one yet, and point the artifact version's `contentMetadata` field at it), and `globalId` directly on the artifact version entry in its `artifact-v1` file.
+
+. Commit and push. On the next load, the registry uses your explicit values instead of generating them, so they're fixed from that point on regardless of any future change to the generator.
+
+This is a one-time, per-version action: once an ID is explicit in the repository, it no longer depends on the generator at all.
+
+
 [id="gitops-data-format-versions_{context}"]
 == GitOps data format versions
 

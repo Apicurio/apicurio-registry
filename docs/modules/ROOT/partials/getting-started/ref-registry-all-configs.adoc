@@ -1646,16 +1646,16 @@ The following {registry} configuration options are available for each component 
 |`system:source`
 |`3.2.0`
 |Label key used to tag imported artifacts and groups with their source ID (e.g., repository ID). Set to empty string to disable. _(experimental)_
-|`apicurio.polling-storage.stale-after`
-|`duration`
-|`PT5M`
+|`apicurio.polling-storage.stale-after-duration`
+|`optional<duration>`
+|
 |`3.4.0`
-|How long this storage may go without a successful sync before it reports not ready, so a Kubernetes readiness probe notices a sync source that has stopped working (for example a dead sidecar container) instead of silently serving stale data forever. The default is intentionally well above the default poll period and debounce windows combined, to avoid false positives under normal load; lower it if you configure a much shorter poll period or debounce window. _(experimental)_
+|How long this storage may go without a successful poll of the sync source before it reports not ready, so a Kubernetes readiness probe notices a sync source that has stopped working (for example a dead sidecar container) instead of silently serving stale data forever. Defaults to 3 times the poll period plus the debounce max-wait period, which scales automatically if you change those; set this explicitly to override the computed default. _(experimental)_
 |`apicurio.polling-storage.stale-readiness-enabled`
 |`boolean`
 |`true`
 |`3.4.0`
-|Whether a stale sync source (see apicurio.polling-storage.stale-after) makes this storage report not ready. When disabled, readiness depends only on whether the initial load has completed, and the registry keeps serving its last successfully loaded data indefinitely, the same as it did before this check existed in 3.4. Disable this if you'd rather a readiness probe never stop routing traffic here over a stale sync source. _(experimental)_
+|Whether a stale sync source (see apicurio.polling-storage.stale-after-duration) makes this storage report not ready. When disabled, readiness depends only on whether the initial load has completed, and the registry keeps serving its last successfully loaded data indefinitely, the same as it did before this check existed in 3.4. Disable this if you'd rather a readiness probe never stop routing traffic here over a stale sync source. _(experimental)_
 |`apicurio.sql.db-schema`
 |`string`
 |`*`

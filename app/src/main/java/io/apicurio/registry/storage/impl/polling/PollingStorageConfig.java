@@ -32,11 +32,11 @@ public interface PollingStorageConfig {
     Duration getPollPeriod();
 
     /**
-     * Returns how long a storage may go without a successful sync before it should be
-     * treated as stale rather than ready. A load that keeps failing, or a sync source that
-     * has stopped producing changes to poll at all (for example a sidecar container that
-     * died), otherwise leaves {@code isReady()} latched {@code true} forever after the first
-     * successful load, with no way for a Kubernetes readiness probe to detect it.
+     * Returns how long a storage may go without a successful poll of its sync source before it
+     * should be treated as stale rather than ready. A sync source that has stopped responding to
+     * polls at all (for example a sidecar container that died, or an unreachable Git remote)
+     * otherwise leaves {@code isReady()} latched {@code true} forever after the first successful
+     * load, with no way for a Kubernetes readiness probe to detect it.
      */
     Duration getStaleAfter();
 

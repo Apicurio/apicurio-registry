@@ -6,6 +6,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 
 import static io.apicurio.common.apps.config.ConfigPropertyCategory.CATEGORY_STORAGE;
 
@@ -57,21 +58,32 @@ public abstract class AbstractPollingStorageConfig implements PollingStorageConf
     @Getter
     Duration debounceMaxWaitPeriod;
 
-    @ConfigProperty(name = "apicurio.polling-storage.stale-after", defaultValue = "PT5M")
+    @ConfigProperty(name = "apicurio.polling-storage.stale-after-duration")
     @Info(category = CATEGORY_STORAGE, experimental = true, description = """
-            How long this storage may go without a successful sync before it reports not \
-            ready, so a Kubernetes readiness probe notices a sync source that has stopped \
-            working (for example a dead sidecar container) instead of silently serving \
-            stale data forever. The default is intentionally well above the default poll \
-            period and debounce windows combined, to avoid false positives under normal \
-            load; lower it if you configure a much shorter poll period or debounce window.""", availableSince = "3.4.0")
-    @Getter
-    Duration staleAfter;
+            How long this storage may go without a successful poll of the sync source before \
+            it reports not ready, so a Kubernetes readiness probe notices a sync source that \
+            has stopped working (for example a dead sidecar container) instead of silently \
+            serving stale data forever. Defaults to 3 times the poll period plus the debounce \
+            max-wait period, which scales automatically if you change those; set this \
+            explicitly to override the computed default.""",
+            availableSince = "3.4.0")
+    Optional<Duration> staleAfterDuration;
+
+    /**
+     * Not {@code @Getter}: unlike the other properties here, this one has a computed default
+     * (see the field's {@code @Info} description) rather than a fixed one expressible in
+     * {@code @ConfigProperty}'s {@code defaultValue}, since it depends on other properties in
+     * this same class.
+     */
+    @Override
+    public Duration getStaleAfter() {
+        return staleAfterDuration.orElseGet(() -> getPollPeriod().plus(getDebounceMaxWaitPeriod()).multipliedBy(3));
+    }
 
     @ConfigProperty(name = "apicurio.polling-storage.stale-readiness-enabled", defaultValue = "true")
     @Info(category = CATEGORY_STORAGE, experimental = true, description = """
-            Whether a stale sync source (see apicurio.polling-storage.stale-after) makes this \
-            storage report not ready. When disabled, readiness depends only on whether the \
+            Whether a stale sync source (see apicurio.polling-storage.stale-after-duration) makes \
+            this storage report not ready. When disabled, readiness depends only on whether the \
             initial load has completed, and the registry keeps serving its last successfully \
             loaded data indefinitely, the same as it did before this check existed in 3.4. \
             Disable this if you'd rather a readiness probe never stop routing traffic here \

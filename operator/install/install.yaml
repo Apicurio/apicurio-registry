@@ -163,6 +163,7 @@ spec:
                           cacheExpiration:
                             description: TokenReview result cache expiration in minutes.
                               Defaults to 5.
+                            format: int32
                             type: integer
                           enabled:
                             description: |-
@@ -250,20 +251,24 @@ spec:
                       maxReplicas:
                         description: Maximum number of replicas for the HorizontalPodAutoscaler.
                           Required when autoscaling is enabled.
+                        format: int32
                         type: integer
                       minReplicas:
                         description: Minimum number of replicas for the HorizontalPodAutoscaler.
                           Defaults to 1.
+                        format: int32
                         type: integer
                       targetCPUUtilizationPercentage:
                         description: Target average CPU utilization percentage across
                           all pods. Defaults to 80. The HPA will scale the number
                           of replicas to maintain this target.
+                        format: int32
                         type: integer
                       targetMemoryUtilizationPercentage:
                         description: Target average memory utilization percentage
                           across all pods. If not set, memory-based scaling is not
                           configured.
+                        format: int32
                         type: integer
                     type: object
                   env:
@@ -480,6 +485,7 @@ spec:
                           creationTimestamp:
                             type: string
                           deletionGracePeriodSeconds:
+                            format: int64
                             type: integer
                           deletionTimestamp:
                             type: string
@@ -490,6 +496,7 @@ spec:
                           generateName:
                             type: string
                           generation:
+                            format: int64
                             type: integer
                           labels:
                             additionalProperties:
@@ -545,6 +552,7 @@ spec:
                       spec:
                         properties:
                           activeDeadlineSeconds:
+                            format: int64
                             type: integer
                           affinity:
                             properties:
@@ -583,6 +591,7 @@ spec:
                                               type: array
                                           type: object
                                         weight:
+                                          format: int32
                                           type: integer
                                       type: object
                                     type: array
@@ -684,6 +693,7 @@ spec:
                                               type: string
                                           type: object
                                         weight:
+                                          format: int32
                                           type: integer
                                       type: object
                                     type: array
@@ -810,6 +820,7 @@ spec:
                                               type: string
                                           type: object
                                         weight:
+                                          format: int32
                                           type: integer
                                       type: object
                                     type: array
@@ -1003,12 +1014,15 @@ spec:
                                               - type: integer
                                               - type: string
                                               x-kubernetes-int-or-string: true
+                                            protocol:
+                                              type: string
                                             scheme:
                                               type: string
                                           type: object
                                         sleep:
                                           properties:
                                             seconds:
+                                              format: int64
                                               type: integer
                                           type: object
                                         tcpSocket:
@@ -1051,12 +1065,15 @@ spec:
                                               - type: integer
                                               - type: string
                                               x-kubernetes-int-or-string: true
+                                            protocol:
+                                              type: string
                                             scheme:
                                               type: string
                                           type: object
                                         sleep:
                                           properties:
                                             seconds:
+                                              format: int64
                                               type: integer
                                           type: object
                                         tcpSocket:
@@ -1083,10 +1100,14 @@ spec:
                                           type: array
                                       type: object
                                     failureThreshold:
+                                      format: int32
                                       type: integer
                                     grpc:
                                       properties:
+                                        mode:
+                                          type: string
                                         port:
+                                          format: int32
                                           type: integer
                                         service:
                                           type: string
@@ -1111,14 +1132,19 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       type: object
                                     initialDelaySeconds:
+                                      format: int32
                                       type: integer
                                     periodSeconds:
+                                      format: int32
                                       type: integer
                                     successThreshold:
+                                      format: int32
                                       type: integer
                                     tcpSocket:
                                       properties:
@@ -1131,8 +1157,10 @@ spec:
                                           x-kubernetes-int-or-string: true
                                       type: object
                                     terminationGracePeriodSeconds:
+                                      format: int64
                                       type: integer
                                     timeoutSeconds:
+                                      format: int32
                                       type: integer
                                   type: object
                                 name:
@@ -1141,10 +1169,12 @@ spec:
                                   items:
                                     properties:
                                       containerPort:
+                                        format: int32
                                         type: integer
                                       hostIP:
                                         type: string
                                       hostPort:
+                                        format: int32
                                         type: integer
                                       name:
                                         type: string
@@ -1162,10 +1192,14 @@ spec:
                                           type: array
                                       type: object
                                     failureThreshold:
+                                      format: int32
                                       type: integer
                                     grpc:
                                       properties:
+                                        mode:
+                                          type: string
                                         port:
+                                          format: int32
                                           type: integer
                                         service:
                                           type: string
@@ -1190,14 +1224,19 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       type: object
                                     initialDelaySeconds:
+                                      format: int32
                                       type: integer
                                     periodSeconds:
+                                      format: int32
                                       type: integer
                                     successThreshold:
+                                      format: int32
                                       type: integer
                                     tcpSocket:
                                       properties:
@@ -1210,8 +1249,10 @@ spec:
                                           x-kubernetes-int-or-string: true
                                       type: object
                                     terminationGracePeriodSeconds:
+                                      format: int64
                                       type: integer
                                     timeoutSeconds:
+                                      format: int32
                                       type: integer
                                   type: object
                                 resizePolicy:
@@ -1262,6 +1303,7 @@ spec:
                                             type: string
                                           values:
                                             items:
+                                              format: int32
                                               type: integer
                                             type: array
                                         type: object
@@ -1296,10 +1338,12 @@ spec:
                                     readOnlyRootFilesystem:
                                       type: boolean
                                     runAsGroup:
+                                      format: int64
                                       type: integer
                                     runAsNonRoot:
                                       type: boolean
                                     runAsUser:
+                                      format: int64
                                       type: integer
                                     seLinuxOptions:
                                       properties:
@@ -1341,10 +1385,14 @@ spec:
                                           type: array
                                       type: object
                                     failureThreshold:
+                                      format: int32
                                       type: integer
                                     grpc:
                                       properties:
+                                        mode:
+                                          type: string
                                         port:
+                                          format: int32
                                           type: integer
                                         service:
                                           type: string
@@ -1369,14 +1417,19 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       type: object
                                     initialDelaySeconds:
+                                      format: int32
                                       type: integer
                                     periodSeconds:
+                                      format: int32
                                       type: integer
                                     successThreshold:
+                                      format: int32
                                       type: integer
                                     tcpSocket:
                                       properties:
@@ -1389,8 +1442,10 @@ spec:
                                           x-kubernetes-int-or-string: true
                                       type: object
                                     terminationGracePeriodSeconds:
+                                      format: int64
                                       type: integer
                                     timeoutSeconds:
+                                      format: int32
                                       type: integer
                                   type: object
                                 stdin:
@@ -1415,6 +1470,10 @@ spec:
                                 volumeMounts:
                                   items:
                                     properties:
+                                      bindMountOptions:
+                                        items:
+                                          type: string
+                                        type: array
                                       mountPath:
                                         type: string
                                       mountPropagation:
@@ -1586,12 +1645,15 @@ spec:
                                               - type: integer
                                               - type: string
                                               x-kubernetes-int-or-string: true
+                                            protocol:
+                                              type: string
                                             scheme:
                                               type: string
                                           type: object
                                         sleep:
                                           properties:
                                             seconds:
+                                              format: int64
                                               type: integer
                                           type: object
                                         tcpSocket:
@@ -1634,12 +1696,15 @@ spec:
                                               - type: integer
                                               - type: string
                                               x-kubernetes-int-or-string: true
+                                            protocol:
+                                              type: string
                                             scheme:
                                               type: string
                                           type: object
                                         sleep:
                                           properties:
                                             seconds:
+                                              format: int64
                                               type: integer
                                           type: object
                                         tcpSocket:
@@ -1666,10 +1731,14 @@ spec:
                                           type: array
                                       type: object
                                     failureThreshold:
+                                      format: int32
                                       type: integer
                                     grpc:
                                       properties:
+                                        mode:
+                                          type: string
                                         port:
+                                          format: int32
                                           type: integer
                                         service:
                                           type: string
@@ -1694,14 +1763,19 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       type: object
                                     initialDelaySeconds:
+                                      format: int32
                                       type: integer
                                     periodSeconds:
+                                      format: int32
                                       type: integer
                                     successThreshold:
+                                      format: int32
                                       type: integer
                                     tcpSocket:
                                       properties:
@@ -1714,8 +1788,10 @@ spec:
                                           x-kubernetes-int-or-string: true
                                       type: object
                                     terminationGracePeriodSeconds:
+                                      format: int64
                                       type: integer
                                     timeoutSeconds:
+                                      format: int32
                                       type: integer
                                   type: object
                                 name:
@@ -1724,10 +1800,12 @@ spec:
                                   items:
                                     properties:
                                       containerPort:
+                                        format: int32
                                         type: integer
                                       hostIP:
                                         type: string
                                       hostPort:
+                                        format: int32
                                         type: integer
                                       name:
                                         type: string
@@ -1745,10 +1823,14 @@ spec:
                                           type: array
                                       type: object
                                     failureThreshold:
+                                      format: int32
                                       type: integer
                                     grpc:
                                       properties:
+                                        mode:
+                                          type: string
                                         port:
+                                          format: int32
                                           type: integer
                                         service:
                                           type: string
@@ -1773,14 +1855,19 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       type: object
                                     initialDelaySeconds:
+                                      format: int32
                                       type: integer
                                     periodSeconds:
+                                      format: int32
                                       type: integer
                                     successThreshold:
+                                      format: int32
                                       type: integer
                                     tcpSocket:
                                       properties:
@@ -1793,8 +1880,10 @@ spec:
                                           x-kubernetes-int-or-string: true
                                       type: object
                                     terminationGracePeriodSeconds:
+                                      format: int64
                                       type: integer
                                     timeoutSeconds:
+                                      format: int32
                                       type: integer
                                   type: object
                                 resizePolicy:
@@ -1845,6 +1934,7 @@ spec:
                                             type: string
                                           values:
                                             items:
+                                              format: int32
                                               type: integer
                                             type: array
                                         type: object
@@ -1879,10 +1969,12 @@ spec:
                                     readOnlyRootFilesystem:
                                       type: boolean
                                     runAsGroup:
+                                      format: int64
                                       type: integer
                                     runAsNonRoot:
                                       type: boolean
                                     runAsUser:
+                                      format: int64
                                       type: integer
                                     seLinuxOptions:
                                       properties:
@@ -1924,10 +2016,14 @@ spec:
                                           type: array
                                       type: object
                                     failureThreshold:
+                                      format: int32
                                       type: integer
                                     grpc:
                                       properties:
+                                        mode:
+                                          type: string
                                         port:
+                                          format: int32
                                           type: integer
                                         service:
                                           type: string
@@ -1952,14 +2048,19 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       type: object
                                     initialDelaySeconds:
+                                      format: int32
                                       type: integer
                                     periodSeconds:
+                                      format: int32
                                       type: integer
                                     successThreshold:
+                                      format: int32
                                       type: integer
                                     tcpSocket:
                                       properties:
@@ -1972,8 +2073,10 @@ spec:
                                           x-kubernetes-int-or-string: true
                                       type: object
                                     terminationGracePeriodSeconds:
+                                      format: int64
                                       type: integer
                                     timeoutSeconds:
+                                      format: int32
                                       type: integer
                                   type: object
                                 stdin:
@@ -2000,6 +2103,10 @@ spec:
                                 volumeMounts:
                                   items:
                                     properties:
+                                      bindMountOptions:
+                                        items:
+                                          type: string
+                                        type: array
                                       mountPath:
                                         type: string
                                       mountPropagation:
@@ -2018,6 +2125,16 @@ spec:
                                   type: array
                                 workingDir:
                                   type: string
+                              type: object
+                            type: array
+                          evictionResponders:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                priority:
+                                  format: int32
+                                  type: integer
                               type: object
                             type: array
                           hostAliases:
@@ -2177,12 +2294,15 @@ spec:
                                               - type: integer
                                               - type: string
                                               x-kubernetes-int-or-string: true
+                                            protocol:
+                                              type: string
                                             scheme:
                                               type: string
                                           type: object
                                         sleep:
                                           properties:
                                             seconds:
+                                              format: int64
                                               type: integer
                                           type: object
                                         tcpSocket:
@@ -2225,12 +2345,15 @@ spec:
                                               - type: integer
                                               - type: string
                                               x-kubernetes-int-or-string: true
+                                            protocol:
+                                              type: string
                                             scheme:
                                               type: string
                                           type: object
                                         sleep:
                                           properties:
                                             seconds:
+                                              format: int64
                                               type: integer
                                           type: object
                                         tcpSocket:
@@ -2257,10 +2380,14 @@ spec:
                                           type: array
                                       type: object
                                     failureThreshold:
+                                      format: int32
                                       type: integer
                                     grpc:
                                       properties:
+                                        mode:
+                                          type: string
                                         port:
+                                          format: int32
                                           type: integer
                                         service:
                                           type: string
@@ -2285,14 +2412,19 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       type: object
                                     initialDelaySeconds:
+                                      format: int32
                                       type: integer
                                     periodSeconds:
+                                      format: int32
                                       type: integer
                                     successThreshold:
+                                      format: int32
                                       type: integer
                                     tcpSocket:
                                       properties:
@@ -2305,8 +2437,10 @@ spec:
                                           x-kubernetes-int-or-string: true
                                       type: object
                                     terminationGracePeriodSeconds:
+                                      format: int64
                                       type: integer
                                     timeoutSeconds:
+                                      format: int32
                                       type: integer
                                   type: object
                                 name:
@@ -2315,10 +2449,12 @@ spec:
                                   items:
                                     properties:
                                       containerPort:
+                                        format: int32
                                         type: integer
                                       hostIP:
                                         type: string
                                       hostPort:
+                                        format: int32
                                         type: integer
                                       name:
                                         type: string
@@ -2336,10 +2472,14 @@ spec:
                                           type: array
                                       type: object
                                     failureThreshold:
+                                      format: int32
                                       type: integer
                                     grpc:
                                       properties:
+                                        mode:
+                                          type: string
                                         port:
+                                          format: int32
                                           type: integer
                                         service:
                                           type: string
@@ -2364,14 +2504,19 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       type: object
                                     initialDelaySeconds:
+                                      format: int32
                                       type: integer
                                     periodSeconds:
+                                      format: int32
                                       type: integer
                                     successThreshold:
+                                      format: int32
                                       type: integer
                                     tcpSocket:
                                       properties:
@@ -2384,8 +2529,10 @@ spec:
                                           x-kubernetes-int-or-string: true
                                       type: object
                                     terminationGracePeriodSeconds:
+                                      format: int64
                                       type: integer
                                     timeoutSeconds:
+                                      format: int32
                                       type: integer
                                   type: object
                                 resizePolicy:
@@ -2436,6 +2583,7 @@ spec:
                                             type: string
                                           values:
                                             items:
+                                              format: int32
                                               type: integer
                                             type: array
                                         type: object
@@ -2470,10 +2618,12 @@ spec:
                                     readOnlyRootFilesystem:
                                       type: boolean
                                     runAsGroup:
+                                      format: int64
                                       type: integer
                                     runAsNonRoot:
                                       type: boolean
                                     runAsUser:
+                                      format: int64
                                       type: integer
                                     seLinuxOptions:
                                       properties:
@@ -2515,10 +2665,14 @@ spec:
                                           type: array
                                       type: object
                                     failureThreshold:
+                                      format: int32
                                       type: integer
                                     grpc:
                                       properties:
+                                        mode:
+                                          type: string
                                         port:
+                                          format: int32
                                           type: integer
                                         service:
                                           type: string
@@ -2543,14 +2697,19 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       type: object
                                     initialDelaySeconds:
+                                      format: int32
                                       type: integer
                                     periodSeconds:
+                                      format: int32
                                       type: integer
                                     successThreshold:
+                                      format: int32
                                       type: integer
                                     tcpSocket:
                                       properties:
@@ -2563,8 +2722,10 @@ spec:
                                           x-kubernetes-int-or-string: true
                                       type: object
                                     terminationGracePeriodSeconds:
+                                      format: int64
                                       type: integer
                                     timeoutSeconds:
+                                      format: int32
                                       type: integer
                                   type: object
                                 stdin:
@@ -2589,6 +2750,10 @@ spec:
                                 volumeMounts:
                                   items:
                                     properties:
+                                      bindMountOptions:
+                                        items:
+                                          type: string
+                                        type: array
                                       mountPath:
                                         type: string
                                       mountPropagation:
@@ -2630,6 +2795,7 @@ spec:
                           preemptionPolicy:
                             type: string
                           priority:
+                            format: int32
                             type: integer
                           priorityClassName:
                             type: string
@@ -2690,6 +2856,11 @@ spec:
                                   type: string
                               type: object
                             type: array
+                          schedulingGroup:
+                            properties:
+                              podGroupName:
+                                type: string
+                            type: object
                           securityContext:
                             properties:
                               appArmorProfile:
@@ -2700,14 +2871,17 @@ spec:
                                     type: string
                                 type: object
                               fsGroup:
+                                format: int64
                                 type: integer
                               fsGroupChangePolicy:
                                 type: string
                               runAsGroup:
+                                format: int64
                                 type: integer
                               runAsNonRoot:
                                 type: boolean
                               runAsUser:
+                                format: int64
                                 type: integer
                               seLinuxChangePolicy:
                                 type: string
@@ -2731,6 +2905,7 @@ spec:
                                 type: object
                               supplementalGroups:
                                 items:
+                                  format: int64
                                   type: integer
                                 type: array
                               supplementalGroupsPolicy:
@@ -2767,6 +2942,7 @@ spec:
                           subdomain:
                             type: string
                           terminationGracePeriodSeconds:
+                            format: int64
                             type: integer
                           tolerations:
                             items:
@@ -2778,6 +2954,7 @@ spec:
                                 operator:
                                   type: string
                                 tolerationSeconds:
+                                  format: int64
                                   type: integer
                                 value:
                                   type: string
@@ -2811,8 +2988,10 @@ spec:
                                     type: string
                                   type: array
                                 maxSkew:
+                                  format: int32
                                   type: integer
                                 minDomains:
+                                  format: int32
                                   type: integer
                                 nodeAffinityPolicy:
                                   type: string
@@ -2832,6 +3011,7 @@ spec:
                                     fsType:
                                       type: string
                                     partition:
+                                      format: int32
                                       type: integer
                                     readOnly:
                                       type: boolean
@@ -2899,6 +3079,10 @@ spec:
                                 configMap:
                                   properties:
                                     defaultMode:
+                                      format: int32
+                                      type: integer
+                                    defaultUser:
+                                      format: int64
                                       type: integer
                                     items:
                                       items:
@@ -2906,9 +3090,13 @@ spec:
                                           key:
                                             type: string
                                           mode:
+                                            format: int32
                                             type: integer
                                           path:
                                             type: string
+                                          user:
+                                            format: int64
+                                            type: integer
                                         type: object
                                       type: array
                                     name:
@@ -2937,6 +3125,10 @@ spec:
                                 downwardAPI:
                                   properties:
                                     defaultMode:
+                                      format: int32
+                                      type: integer
+                                    defaultUser:
+                                      format: int64
                                       type: integer
                                     items:
                                       items:
@@ -2949,6 +3141,7 @@ spec:
                                                 type: string
                                             type: object
                                           mode:
+                                            format: int32
                                             type: integer
                                           path:
                                             type: string
@@ -2964,6 +3157,9 @@ spec:
                                               resource:
                                                 type: string
                                             type: object
+                                          user:
+                                            format: int64
+                                            type: integer
                                         type: object
                                       type: array
                                   type: object
@@ -2971,6 +3167,9 @@ spec:
                                   properties:
                                     medium:
                                       type: string
+                                    mode:
+                                      format: int32
+                                      type: integer
                                     sizeLimit:
                                       anyOf:
                                       - type: integer
@@ -2990,6 +3189,7 @@ spec:
                                             creationTimestamp:
                                               type: string
                                             deletionGracePeriodSeconds:
+                                              format: int64
                                               type: integer
                                             deletionTimestamp:
                                               type: string
@@ -3000,6 +3200,7 @@ spec:
                                             generateName:
                                               type: string
                                             generation:
+                                              format: int64
                                               type: integer
                                             labels:
                                               additionalProperties:
@@ -3131,6 +3332,7 @@ spec:
                                     fsType:
                                       type: string
                                     lun:
+                                      format: int32
                                       type: integer
                                     readOnly:
                                       type: boolean
@@ -3173,6 +3375,7 @@ spec:
                                     fsType:
                                       type: string
                                     partition:
+                                      format: int32
                                       type: integer
                                     pdName:
                                       type: string
@@ -3226,6 +3429,7 @@ spec:
                                     iscsiInterface:
                                       type: string
                                     lun:
+                                      format: int32
                                       type: integer
                                     portals:
                                       items:
@@ -3278,6 +3482,10 @@ spec:
                                 projected:
                                   properties:
                                     defaultMode:
+                                      format: int32
+                                      type: integer
+                                    defaultUser:
+                                      format: int64
                                       type: integer
                                     sources:
                                       items:
@@ -3312,6 +3520,9 @@ spec:
                                                 type: string
                                               signerName:
                                                 type: string
+                                              user:
+                                                format: int64
+                                                type: integer
                                             type: object
                                           configMap:
                                             properties:
@@ -3321,9 +3532,13 @@ spec:
                                                     key:
                                                       type: string
                                                     mode:
+                                                      format: int32
                                                       type: integer
                                                     path:
                                                       type: string
+                                                    user:
+                                                      format: int64
+                                                      type: integer
                                                   type: object
                                                 type: array
                                               name:
@@ -3344,6 +3559,7 @@ spec:
                                                           type: string
                                                       type: object
                                                     mode:
+                                                      format: int32
                                                       type: integer
                                                     path:
                                                       type: string
@@ -3359,6 +3575,9 @@ spec:
                                                         resource:
                                                           type: string
                                                       type: object
+                                                    user:
+                                                      format: int64
+                                                      type: integer
                                                   type: object
                                                 type: array
                                             type: object
@@ -3373,9 +3592,17 @@ spec:
                                               keyType:
                                                 type: string
                                               maxExpirationSeconds:
+                                                format: int32
                                                 type: integer
                                               signerName:
                                                 type: string
+                                              user:
+                                                format: int64
+                                                type: integer
+                                              userAnnotations:
+                                                additionalProperties:
+                                                  type: string
+                                                type: object
                                             type: object
                                           secret:
                                             properties:
@@ -3385,9 +3612,13 @@ spec:
                                                     key:
                                                       type: string
                                                     mode:
+                                                      format: int32
                                                       type: integer
                                                     path:
                                                       type: string
+                                                    user:
+                                                      format: int64
+                                                      type: integer
                                                   type: object
                                                 type: array
                                               name:
@@ -3400,9 +3631,13 @@ spec:
                                               audience:
                                                 type: string
                                               expirationSeconds:
+                                                format: int64
                                                 type: integer
                                               path:
                                                 type: string
+                                              user:
+                                                format: int64
+                                                type: integer
                                             type: object
                                         type: object
                                       type: array
@@ -3475,6 +3710,10 @@ spec:
                                 secret:
                                   properties:
                                     defaultMode:
+                                      format: int32
+                                      type: integer
+                                    defaultUser:
+                                      format: int64
                                       type: integer
                                     items:
                                       items:
@@ -3482,9 +3721,13 @@ spec:
                                           key:
                                             type: string
                                           mode:
+                                            format: int32
                                             type: integer
                                           path:
                                             type: string
+                                          user:
+                                            format: int64
+                                            type: integer
                                         type: object
                                       type: array
                                     optional:
@@ -3525,6 +3768,7 @@ spec:
                     type: object
                   replicas:
                     description: Number of replicas for the component
+                    format: int32
                     type: integer
                   searchIndex:
                     description: |-
@@ -4070,20 +4314,24 @@ spec:
                       maxReplicas:
                         description: Maximum number of replicas for the HorizontalPodAutoscaler.
                           Required when autoscaling is enabled.
+                        format: int32
                         type: integer
                       minReplicas:
                         description: Minimum number of replicas for the HorizontalPodAutoscaler.
                           Defaults to 1.
+                        format: int32
                         type: integer
                       targetCPUUtilizationPercentage:
                         description: Target average CPU utilization percentage across
                           all pods. Defaults to 80. The HPA will scale the number
                           of replicas to maintain this target.
+                        format: int32
                         type: integer
                       targetMemoryUtilizationPercentage:
                         description: Target average memory utilization percentage
                           across all pods. If not set, memory-based scaling is not
                           configured.
+                        format: int32
                         type: integer
                     type: object
                   enabled:
@@ -4241,6 +4489,7 @@ spec:
                           creationTimestamp:
                             type: string
                           deletionGracePeriodSeconds:
+                            format: int64
                             type: integer
                           deletionTimestamp:
                             type: string
@@ -4251,6 +4500,7 @@ spec:
                           generateName:
                             type: string
                           generation:
+                            format: int64
                             type: integer
                           labels:
                             additionalProperties:
@@ -4306,6 +4556,7 @@ spec:
                       spec:
                         properties:
                           activeDeadlineSeconds:
+                            format: int64
                             type: integer
                           affinity:
                             properties:
@@ -4344,6 +4595,7 @@ spec:
                                               type: array
                                           type: object
                                         weight:
+                                          format: int32
                                           type: integer
                                       type: object
                                     type: array
@@ -4445,6 +4697,7 @@ spec:
                                               type: string
                                           type: object
                                         weight:
+                                          format: int32
                                           type: integer
                                       type: object
                                     type: array
@@ -4571,6 +4824,7 @@ spec:
                                               type: string
                                           type: object
                                         weight:
+                                          format: int32
                                           type: integer
                                       type: object
                                     type: array
@@ -4764,12 +5018,15 @@ spec:
                                               - type: integer
                                               - type: string
                                               x-kubernetes-int-or-string: true
+                                            protocol:
+                                              type: string
                                             scheme:
                                               type: string
                                           type: object
                                         sleep:
                                           properties:
                                             seconds:
+                                              format: int64
                                               type: integer
                                           type: object
                                         tcpSocket:
@@ -4812,12 +5069,15 @@ spec:
                                               - type: integer
                                               - type: string
                                               x-kubernetes-int-or-string: true
+                                            protocol:
+                                              type: string
                                             scheme:
                                               type: string
                                           type: object
                                         sleep:
                                           properties:
                                             seconds:
+                                              format: int64
                                               type: integer
                                           type: object
                                         tcpSocket:
@@ -4844,10 +5104,14 @@ spec:
                                           type: array
                                       type: object
                                     failureThreshold:
+                                      format: int32
                                       type: integer
                                     grpc:
                                       properties:
+                                        mode:
+                                          type: string
                                         port:
+                                          format: int32
                                           type: integer
                                         service:
                                           type: string
@@ -4872,14 +5136,19 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       type: object
                                     initialDelaySeconds:
+                                      format: int32
                                       type: integer
                                     periodSeconds:
+                                      format: int32
                                       type: integer
                                     successThreshold:
+                                      format: int32
                                       type: integer
                                     tcpSocket:
                                       properties:
@@ -4892,8 +5161,10 @@ spec:
                                           x-kubernetes-int-or-string: true
                                       type: object
                                     terminationGracePeriodSeconds:
+                                      format: int64
                                       type: integer
                                     timeoutSeconds:
+                                      format: int32
                                       type: integer
                                   type: object
                                 name:
@@ -4902,10 +5173,12 @@ spec:
                                   items:
                                     properties:
                                       containerPort:
+                                        format: int32
                                         type: integer
                                       hostIP:
                                         type: string
                                       hostPort:
+                                        format: int32
                                         type: integer
                                       name:
                                         type: string
@@ -4923,10 +5196,14 @@ spec:
                                           type: array
                                       type: object
                                     failureThreshold:
+                                      format: int32
                                       type: integer
                                     grpc:
                                       properties:
+                                        mode:
+                                          type: string
                                         port:
+                                          format: int32
                                           type: integer
                                         service:
                                           type: string
@@ -4951,14 +5228,19 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       type: object
                                     initialDelaySeconds:
+                                      format: int32
                                       type: integer
                                     periodSeconds:
+                                      format: int32
                                       type: integer
                                     successThreshold:
+                                      format: int32
                                       type: integer
                                     tcpSocket:
                                       properties:
@@ -4971,8 +5253,10 @@ spec:
                                           x-kubernetes-int-or-string: true
                                       type: object
                                     terminationGracePeriodSeconds:
+                                      format: int64
                                       type: integer
                                     timeoutSeconds:
+                                      format: int32
                                       type: integer
                                   type: object
                                 resizePolicy:
@@ -5023,6 +5307,7 @@ spec:
                                             type: string
                                           values:
                                             items:
+                                              format: int32
                                               type: integer
                                             type: array
                                         type: object
@@ -5057,10 +5342,12 @@ spec:
                                     readOnlyRootFilesystem:
                                       type: boolean
                                     runAsGroup:
+                                      format: int64
                                       type: integer
                                     runAsNonRoot:
                                       type: boolean
                                     runAsUser:
+                                      format: int64
                                       type: integer
                                     seLinuxOptions:
                                       properties:
@@ -5102,10 +5389,14 @@ spec:
                                           type: array
                                       type: object
                                     failureThreshold:
+                                      format: int32
                                       type: integer
                                     grpc:
                                       properties:
+                                        mode:
+                                          type: string
                                         port:
+                                          format: int32
                                           type: integer
                                         service:
                                           type: string
@@ -5130,14 +5421,19 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       type: object
                                     initialDelaySeconds:
+                                      format: int32
                                       type: integer
                                     periodSeconds:
+                                      format: int32
                                       type: integer
                                     successThreshold:
+                                      format: int32
                                       type: integer
                                     tcpSocket:
                                       properties:
@@ -5150,8 +5446,10 @@ spec:
                                           x-kubernetes-int-or-string: true
                                       type: object
                                     terminationGracePeriodSeconds:
+                                      format: int64
                                       type: integer
                                     timeoutSeconds:
+                                      format: int32
                                       type: integer
                                   type: object
                                 stdin:
@@ -5176,6 +5474,10 @@ spec:
                                 volumeMounts:
                                   items:
                                     properties:
+                                      bindMountOptions:
+                                        items:
+                                          type: string
+                                        type: array
                                       mountPath:
                                         type: string
                                       mountPropagation:
@@ -5347,12 +5649,15 @@ spec:
                                               - type: integer
                                               - type: string
                                               x-kubernetes-int-or-string: true
+                                            protocol:
+                                              type: string
                                             scheme:
                                               type: string
                                           type: object
                                         sleep:
                                           properties:
                                             seconds:
+                                              format: int64
                                               type: integer
                                           type: object
                                         tcpSocket:
@@ -5395,12 +5700,15 @@ spec:
                                               - type: integer
                                               - type: string
                                               x-kubernetes-int-or-string: true
+                                            protocol:
+                                              type: string
                                             scheme:
                                               type: string
                                           type: object
                                         sleep:
                                           properties:
                                             seconds:
+                                              format: int64
                                               type: integer
                                           type: object
                                         tcpSocket:
@@ -5427,10 +5735,14 @@ spec:
                                           type: array
                                       type: object
                                     failureThreshold:
+                                      format: int32
                                       type: integer
                                     grpc:
                                       properties:
+                                        mode:
+                                          type: string
                                         port:
+                                          format: int32
                                           type: integer
                                         service:
                                           type: string
@@ -5455,14 +5767,19 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       type: object
                                     initialDelaySeconds:
+                                      format: int32
                                       type: integer
                                     periodSeconds:
+                                      format: int32
                                       type: integer
                                     successThreshold:
+                                      format: int32
                                       type: integer
                                     tcpSocket:
                                       properties:
@@ -5475,8 +5792,10 @@ spec:
                                           x-kubernetes-int-or-string: true
                                       type: object
                                     terminationGracePeriodSeconds:
+                                      format: int64
                                       type: integer
                                     timeoutSeconds:
+                                      format: int32
                                       type: integer
                                   type: object
                                 name:
@@ -5485,10 +5804,12 @@ spec:
                                   items:
                                     properties:
                                       containerPort:
+                                        format: int32
                                         type: integer
                                       hostIP:
                                         type: string
                                       hostPort:
+                                        format: int32
                                         type: integer
                                       name:
                                         type: string
@@ -5506,10 +5827,14 @@ spec:
                                           type: array
                                       type: object
                                     failureThreshold:
+                                      format: int32
                                       type: integer
                                     grpc:
                                       properties:
+                                        mode:
+                                          type: string
                                         port:
+                                          format: int32
                                           type: integer
                                         service:
                                           type: string
@@ -5534,14 +5859,19 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       type: object
                                     initialDelaySeconds:
+                                      format: int32
                                       type: integer
                                     periodSeconds:
+                                      format: int32
                                       type: integer
                                     successThreshold:
+                                      format: int32
                                       type: integer
                                     tcpSocket:
                                       properties:
@@ -5554,8 +5884,10 @@ spec:
                                           x-kubernetes-int-or-string: true
                                       type: object
                                     terminationGracePeriodSeconds:
+                                      format: int64
                                       type: integer
                                     timeoutSeconds:
+                                      format: int32
                                       type: integer
                                   type: object
                                 resizePolicy:
@@ -5606,6 +5938,7 @@ spec:
                                             type: string
                                           values:
                                             items:
+                                              format: int32
                                               type: integer
                                             type: array
                                         type: object
@@ -5640,10 +5973,12 @@ spec:
                                     readOnlyRootFilesystem:
                                       type: boolean
                                     runAsGroup:
+                                      format: int64
                                       type: integer
                                     runAsNonRoot:
                                       type: boolean
                                     runAsUser:
+                                      format: int64
                                       type: integer
                                     seLinuxOptions:
                                       properties:
@@ -5685,10 +6020,14 @@ spec:
                                           type: array
                                       type: object
                                     failureThreshold:
+                                      format: int32
                                       type: integer
                                     grpc:
                                       properties:
+                                        mode:
+                                          type: string
                                         port:
+                                          format: int32
                                           type: integer
                                         service:
                                           type: string
@@ -5713,14 +6052,19 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       type: object
                                     initialDelaySeconds:
+                                      format: int32
                                       type: integer
                                     periodSeconds:
+                                      format: int32
                                       type: integer
                                     successThreshold:
+                                      format: int32
                                       type: integer
                                     tcpSocket:
                                       properties:
@@ -5733,8 +6077,10 @@ spec:
                                           x-kubernetes-int-or-string: true
                                       type: object
                                     terminationGracePeriodSeconds:
+                                      format: int64
                                       type: integer
                                     timeoutSeconds:
+                                      format: int32
                                       type: integer
                                   type: object
                                 stdin:
@@ -5761,6 +6107,10 @@ spec:
                                 volumeMounts:
                                   items:
                                     properties:
+                                      bindMountOptions:
+                                        items:
+                                          type: string
+                                        type: array
                                       mountPath:
                                         type: string
                                       mountPropagation:
@@ -5779,6 +6129,16 @@ spec:
                                   type: array
                                 workingDir:
                                   type: string
+                              type: object
+                            type: array
+                          evictionResponders:
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                                priority:
+                                  format: int32
+                                  type: integer
                               type: object
                             type: array
                           hostAliases:
@@ -5938,12 +6298,15 @@ spec:
                                               - type: integer
                                               - type: string
                                               x-kubernetes-int-or-string: true
+                                            protocol:
+                                              type: string
                                             scheme:
                                               type: string
                                           type: object
                                         sleep:
                                           properties:
                                             seconds:
+                                              format: int64
                                               type: integer
                                           type: object
                                         tcpSocket:
@@ -5986,12 +6349,15 @@ spec:
                                               - type: integer
                                               - type: string
                                               x-kubernetes-int-or-string: true
+                                            protocol:
+                                              type: string
                                             scheme:
                                               type: string
                                           type: object
                                         sleep:
                                           properties:
                                             seconds:
+                                              format: int64
                                               type: integer
                                           type: object
                                         tcpSocket:
@@ -6018,10 +6384,14 @@ spec:
                                           type: array
                                       type: object
                                     failureThreshold:
+                                      format: int32
                                       type: integer
                                     grpc:
                                       properties:
+                                        mode:
+                                          type: string
                                         port:
+                                          format: int32
                                           type: integer
                                         service:
                                           type: string
@@ -6046,14 +6416,19 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       type: object
                                     initialDelaySeconds:
+                                      format: int32
                                       type: integer
                                     periodSeconds:
+                                      format: int32
                                       type: integer
                                     successThreshold:
+                                      format: int32
                                       type: integer
                                     tcpSocket:
                                       properties:
@@ -6066,8 +6441,10 @@ spec:
                                           x-kubernetes-int-or-string: true
                                       type: object
                                     terminationGracePeriodSeconds:
+                                      format: int64
                                       type: integer
                                     timeoutSeconds:
+                                      format: int32
                                       type: integer
                                   type: object
                                 name:
@@ -6076,10 +6453,12 @@ spec:
                                   items:
                                     properties:
                                       containerPort:
+                                        format: int32
                                         type: integer
                                       hostIP:
                                         type: string
                                       hostPort:
+                                        format: int32
                                         type: integer
                                       name:
                                         type: string
@@ -6097,10 +6476,14 @@ spec:
                                           type: array
                                       type: object
                                     failureThreshold:
+                                      format: int32
                                       type: integer
                                     grpc:
                                       properties:
+                                        mode:
+                                          type: string
                                         port:
+                                          format: int32
                                           type: integer
                                         service:
                                           type: string
@@ -6125,14 +6508,19 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       type: object
                                     initialDelaySeconds:
+                                      format: int32
                                       type: integer
                                     periodSeconds:
+                                      format: int32
                                       type: integer
                                     successThreshold:
+                                      format: int32
                                       type: integer
                                     tcpSocket:
                                       properties:
@@ -6145,8 +6533,10 @@ spec:
                                           x-kubernetes-int-or-string: true
                                       type: object
                                     terminationGracePeriodSeconds:
+                                      format: int64
                                       type: integer
                                     timeoutSeconds:
+                                      format: int32
                                       type: integer
                                   type: object
                                 resizePolicy:
@@ -6197,6 +6587,7 @@ spec:
                                             type: string
                                           values:
                                             items:
+                                              format: int32
                                               type: integer
                                             type: array
                                         type: object
@@ -6231,10 +6622,12 @@ spec:
                                     readOnlyRootFilesystem:
                                       type: boolean
                                     runAsGroup:
+                                      format: int64
                                       type: integer
                                     runAsNonRoot:
                                       type: boolean
                                     runAsUser:
+                                      format: int64
                                       type: integer
                                     seLinuxOptions:
                                       properties:
@@ -6276,10 +6669,14 @@ spec:
                                           type: array
                                       type: object
                                     failureThreshold:
+                                      format: int32
                                       type: integer
                                     grpc:
                                       properties:
+                                        mode:
+                                          type: string
                                         port:
+                                          format: int32
                                           type: integer
                                         service:
                                           type: string
@@ -6304,14 +6701,19 @@ spec:
                                           - type: integer
                                           - type: string
                                           x-kubernetes-int-or-string: true
+                                        protocol:
+                                          type: string
                                         scheme:
                                           type: string
                                       type: object
                                     initialDelaySeconds:
+                                      format: int32
                                       type: integer
                                     periodSeconds:
+                                      format: int32
                                       type: integer
                                     successThreshold:
+                                      format: int32
                                       type: integer
                                     tcpSocket:
                                       properties:
@@ -6324,8 +6726,10 @@ spec:
                                           x-kubernetes-int-or-string: true
                                       type: object
                                     terminationGracePeriodSeconds:
+                                      format: int64
                                       type: integer
                                     timeoutSeconds:
+                                      format: int32
                                       type: integer
                                   type: object
                                 stdin:
@@ -6350,6 +6754,10 @@ spec:
                                 volumeMounts:
                                   items:
                                     properties:
+                                      bindMountOptions:
+                                        items:
+                                          type: string
+                                        type: array
                                       mountPath:
                                         type: string
                                       mountPropagation:
@@ -6391,6 +6799,7 @@ spec:
                           preemptionPolicy:
                             type: string
                           priority:
+                            format: int32
                             type: integer
                           priorityClassName:
                             type: string
@@ -6451,6 +6860,11 @@ spec:
                                   type: string
                               type: object
                             type: array
+                          schedulingGroup:
+                            properties:
+                              podGroupName:
+                                type: string
+                            type: object
                           securityContext:
                             properties:
                               appArmorProfile:
@@ -6461,14 +6875,17 @@ spec:
                                     type: string
                                 type: object
                               fsGroup:
+                                format: int64
                                 type: integer
                               fsGroupChangePolicy:
                                 type: string
                               runAsGroup:
+                                format: int64
                                 type: integer
                               runAsNonRoot:
                                 type: boolean
                               runAsUser:
+                                format: int64
                                 type: integer
                               seLinuxChangePolicy:
                                 type: string
@@ -6492,6 +6909,7 @@ spec:
                                 type: object
                               supplementalGroups:
                                 items:
+                                  format: int64
                                   type: integer
                                 type: array
                               supplementalGroupsPolicy:
@@ -6528,6 +6946,7 @@ spec:
                           subdomain:
                             type: string
                           terminationGracePeriodSeconds:
+                            format: int64
                             type: integer
                           tolerations:
                             items:
@@ -6539,6 +6958,7 @@ spec:
                                 operator:
                                   type: string
                                 tolerationSeconds:
+                                  format: int64
                                   type: integer
                                 value:
                                   type: string
@@ -6572,8 +6992,10 @@ spec:
                                     type: string
                                   type: array
                                 maxSkew:
+                                  format: int32
                                   type: integer
                                 minDomains:
+                                  format: int32
                                   type: integer
                                 nodeAffinityPolicy:
                                   type: string
@@ -6593,6 +7015,7 @@ spec:
                                     fsType:
                                       type: string
                                     partition:
+                                      format: int32
                                       type: integer
                                     readOnly:
                                       type: boolean
@@ -6660,6 +7083,10 @@ spec:
                                 configMap:
                                   properties:
                                     defaultMode:
+                                      format: int32
+                                      type: integer
+                                    defaultUser:
+                                      format: int64
                                       type: integer
                                     items:
                                       items:
@@ -6667,9 +7094,13 @@ spec:
                                           key:
                                             type: string
                                           mode:
+                                            format: int32
                                             type: integer
                                           path:
                                             type: string
+                                          user:
+                                            format: int64
+                                            type: integer
                                         type: object
                                       type: array
                                     name:
@@ -6698,6 +7129,10 @@ spec:
                                 downwardAPI:
                                   properties:
                                     defaultMode:
+                                      format: int32
+                                      type: integer
+                                    defaultUser:
+                                      format: int64
                                       type: integer
                                     items:
                                       items:
@@ -6710,6 +7145,7 @@ spec:
                                                 type: string
                                             type: object
                                           mode:
+                                            format: int32
                                             type: integer
                                           path:
                                             type: string
@@ -6725,6 +7161,9 @@ spec:
                                               resource:
                                                 type: string
                                             type: object
+                                          user:
+                                            format: int64
+                                            type: integer
                                         type: object
                                       type: array
                                   type: object
@@ -6732,6 +7171,9 @@ spec:
                                   properties:
                                     medium:
                                       type: string
+                                    mode:
+                                      format: int32
+                                      type: integer
                                     sizeLimit:
                                       anyOf:
                                       - type: integer
@@ -6751,6 +7193,7 @@ spec:
                                             creationTimestamp:
                                               type: string
                                             deletionGracePeriodSeconds:
+                                              format: int64
                                               type: integer
                                             deletionTimestamp:
                                               type: string
@@ -6761,6 +7204,7 @@ spec:
                                             generateName:
                                               type: string
                                             generation:
+                                              format: int64
                                               type: integer
                                             labels:
                                               additionalProperties:
@@ -6892,6 +7336,7 @@ spec:
                                     fsType:
                                       type: string
                                     lun:
+                                      format: int32
                                       type: integer
                                     readOnly:
                                       type: boolean
@@ -6934,6 +7379,7 @@ spec:
                                     fsType:
                                       type: string
                                     partition:
+                                      format: int32
                                       type: integer
                                     pdName:
                                       type: string
@@ -6987,6 +7433,7 @@ spec:
                                     iscsiInterface:
                                       type: string
                                     lun:
+                                      format: int32
                                       type: integer
                                     portals:
                                       items:
@@ -7039,6 +7486,10 @@ spec:
                                 projected:
                                   properties:
                                     defaultMode:
+                                      format: int32
+                                      type: integer
+                                    defaultUser:
+                                      format: int64
                                       type: integer
                                     sources:
                                       items:
@@ -7073,6 +7524,9 @@ spec:
                                                 type: string
                                               signerName:
                                                 type: string
+                                              user:
+                                                format: int64
+                                                type: integer
                                             type: object
                                           configMap:
                                             properties:
@@ -7082,9 +7536,13 @@ spec:
                                                     key:
                                                       type: string
                                                     mode:
+                                                      format: int32
                                                       type: integer
                                                     path:
                                                       type: string
+                                                    user:
+                                                      format: int64
+                                                      type: integer
                                                   type: object
                                                 type: array
                                               name:
@@ -7105,6 +7563,7 @@ spec:
                                                           type: string
                                                       type: object
                                                     mode:
+                                                      format: int32
                                                       type: integer
                                                     path:
                                                       type: string
@@ -7120,6 +7579,9 @@ spec:
                                                         resource:
                                                           type: string
                                                       type: object
+                                                    user:
+                                                      format: int64
+                                                      type: integer
                                                   type: object
                                                 type: array
                                             type: object
@@ -7134,9 +7596,17 @@ spec:
                                               keyType:
                                                 type: string
                                               maxExpirationSeconds:
+                                                format: int32
                                                 type: integer
                                               signerName:
                                                 type: string
+                                              user:
+                                                format: int64
+                                                type: integer
+                                              userAnnotations:
+                                                additionalProperties:
+                                                  type: string
+                                                type: object
                                             type: object
                                           secret:
                                             properties:
@@ -7146,9 +7616,13 @@ spec:
                                                     key:
                                                       type: string
                                                     mode:
+                                                      format: int32
                                                       type: integer
                                                     path:
                                                       type: string
+                                                    user:
+                                                      format: int64
+                                                      type: integer
                                                   type: object
                                                 type: array
                                               name:
@@ -7161,9 +7635,13 @@ spec:
                                               audience:
                                                 type: string
                                               expirationSeconds:
+                                                format: int64
                                                 type: integer
                                               path:
                                                 type: string
+                                              user:
+                                                format: int64
+                                                type: integer
                                             type: object
                                         type: object
                                       type: array
@@ -7236,6 +7714,10 @@ spec:
                                 secret:
                                   properties:
                                     defaultMode:
+                                      format: int32
+                                      type: integer
+                                    defaultUser:
+                                      format: int64
                                       type: integer
                                     items:
                                       items:
@@ -7243,9 +7725,13 @@ spec:
                                           key:
                                             type: string
                                           mode:
+                                            format: int32
                                             type: integer
                                           path:
                                             type: string
+                                          user:
+                                            format: int64
+                                            type: integer
                                         type: object
                                       type: array
                                     optional:
@@ -7286,6 +7772,7 @@ spec:
                     type: object
                   replicas:
                     description: Number of replicas for the component
+                    format: int32
                     type: integer
                 type: object
             type: object
@@ -7298,11 +7785,13 @@ spec:
                     lastTransitionTime:
                       description: |
                         The last time the condition transitioned from one status to another.
+                      format: date-time
                       type: string
                     lastUpdateTime:
                       description: |
                         The last time that the condition was updated by the operator.
                         Unlike the `lastTransitionTime` field, this timestamp is updated even if the status has not changed.
+                      format: date-time
                       type: string
                     message:
                       description: message is a human readable message indicating
@@ -7344,6 +7833,7 @@ spec:
               observedGeneration:
                 description: The latest generation of the ApicurioRegistry3 resource
                   that this status has been updated for.
+                format: int64
                 type: integer
             type: object
         type: object

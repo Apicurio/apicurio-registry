@@ -1,6 +1,6 @@
 package io.apicurio.registry.operator.resource;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
+import tools.jackson.core.JacksonException;
 import io.apicurio.registry.operator.Configuration;
 import io.apicurio.registry.operator.OperatorException;
 import io.apicurio.registry.operator.api.v1.ApicurioRegistry3;
@@ -494,7 +494,7 @@ public class ResourceFactory {
     public static <T> T deserialize(String path, Class<T> klass) {
         try {
             return YAML_MAPPER.readValue(load(path), klass);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new OperatorException("Could not deserialize resource: " + path, ex);
         }
     }
@@ -502,7 +502,7 @@ public class ResourceFactory {
     public static <T> T deserialize(String path, Class<T> klass, ClassLoader classLoader) {
         try {
             return YAML_MAPPER.readValue(load(path, classLoader), klass);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new OperatorException("Could not deserialize resource: " + path, ex);
         }
     }

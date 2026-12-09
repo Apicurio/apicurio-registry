@@ -2,8 +2,8 @@ package io.apicurio.registry.operator.api.v1.spec.auth;
 
 import com.fasterxml.jackson.annotation.*;
 import com.fasterxml.jackson.annotation.JsonInclude.Include;
-import com.fasterxml.jackson.databind.JsonDeserializer.None;
-import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.ValueDeserializer.None;
+import tools.jackson.databind.annotation.JsonDeserialize;
 import io.apicurio.registry.operator.api.v1.spec.SecretKeyRef;
 import lombok.*;
 import lombok.experimental.SuperBuilder;

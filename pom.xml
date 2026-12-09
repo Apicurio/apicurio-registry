@@ -167,7 +167,7 @@
     Go to the extension parent POM, e.g. https://repo1.maven.org/maven2/io/quarkiverse/operatorsdk/quarkus-operator-sdk-parent/7.1.4/quarkus-operator-sdk-parent-7.1.4.pom
     to check that the versions match as best as possible:
 
-    - QOSDK 7.8.0 -> Quarkus 3.38.0 (used with Quarkus 4.0.0.CR1 until a Quarkus 4 QOSDK release exists)
+    - QOSDK 8.0.0 -> Quarkus 4.0.1
     - QOSDK 7.7.6 -> Quarkus 3.33.4 (using 3.33.4.2 patch)
     - QOSDK 7.7.3 -> Quarkus 3.33.1 (using 3.33.3.1 patch)
     - QOSDK 7.2.1 -> Quarkus 3.27.0 (using 3.27.2 patch)
@@ -175,8 +175,8 @@
     - QOSDK 7.1.4 -> Quarkus 3.20.1
     - QOSDK 7.1.3 -> Quarkus 3.20.0
     -->
-    <quarkus-operator-sdk.version>7.8.0</quarkus-operator-sdk.version>
-    <java-operator-sdk.version>5.5.0</java-operator-sdk.version>
+    <quarkus-operator-sdk.version>8.0.0</quarkus-operator-sdk.version>
+    <java-operator-sdk.version>5.7.0</java-operator-sdk.version>
     <!--
     # Quarkus MCP Server
 

@@ -1,17 +1,17 @@
 package io.apicurio.registry.operator.utils;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
-import com.fasterxml.jackson.datatype.jsonorg.JsonOrgModule;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.dataformat.yaml.YAMLMapper;
+import tools.jackson.datatype.jsonorg.JsonOrgModule;
 import io.apicurio.registry.operator.OperatorException;
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import org.json.JSONObject;
 
 import java.util.HashMap;
 
-import static com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES;
+import static tools.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES;
 
 public class Mapper {
 
@@ -20,21 +20,23 @@ public class Mapper {
     public static final ObjectMapper YAML_MAPPER;
 
     static {
-        MAPPER = new ObjectMapper();
-        MAPPER.registerModule(new JavaTimeModule());
-        MAPPER.registerModule(new JsonOrgModule());
-        MAPPER.configure(FAIL_ON_UNKNOWN_PROPERTIES, true);
+        // java.time support is built into Jackson 3. FAIL_ON_UNKNOWN_PROPERTIES is off by default in
+        // Jackson 3, so it is enabled explicitly.
+        MAPPER = JsonMapper.builder()
+                .addModule(new JsonOrgModule())
+                .enable(FAIL_ON_UNKNOWN_PROPERTIES)
+                .build();
 
-        YAML_MAPPER = new YAMLMapper();
-        YAML_MAPPER.registerModule(new JavaTimeModule());
-        YAML_MAPPER.registerModule(new JsonOrgModule());
-        YAML_MAPPER.configure(FAIL_ON_UNKNOWN_PROPERTIES, true);
+        YAML_MAPPER = YAMLMapper.builder()
+                .addModule(new JsonOrgModule())
+                .enable(FAIL_ON_UNKNOWN_PROPERTIES)
+                .build();
     }
 
     public static String toYAML(Object value) {
         try {
             return YAML_MAPPER.writeValueAsString(value);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new OperatorException(e);
         }
     }
@@ -44,7 +46,7 @@ public class Mapper {
         try {
             var serialized = MAPPER.writeValueAsString(original);
             return MAPPER.readValue(serialized, (Class<T>) original.getClass());
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new OperatorException(e);
         }
     }
@@ -66,7 +68,7 @@ public class Mapper {
             r.getMetadata().setGeneration(null);
             r.getMetadata().setResourceVersion(null);
             return r;
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new OperatorException(e);
         }
     }

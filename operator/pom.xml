@@ -24,6 +24,8 @@
     <compiler-plugin.version>3.8.1</compiler-plugin.version>
     <maven.compiler.parameters>true</maven.compiler.parameters>
     <maven.compiler.release>21</maven.compiler.release>
+    <!-- Keep aligned with the fabric8 kubernetes-client version Quarkus brings. -->
+    <fabric8-crd-generator.version>8.0.0</fabric8-crd-generator.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
   </properties>

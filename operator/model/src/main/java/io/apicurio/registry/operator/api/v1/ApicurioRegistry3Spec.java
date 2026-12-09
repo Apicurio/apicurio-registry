@@ -1,8 +1,8 @@
 package io.apicurio.registry.operator.api.v1;
 
 import com.fasterxml.jackson.annotation.*;
-import com.fasterxml.jackson.databind.JsonDeserializer.None;
-import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.ValueDeserializer.None;
+import tools.jackson.databind.annotation.JsonDeserialize;
 import io.apicurio.registry.operator.api.v1.spec.AppSpec;
 import io.apicurio.registry.operator.api.v1.spec.ConsolePluginSpec;
 import io.apicurio.registry.operator.api.v1.spec.UiSpec;

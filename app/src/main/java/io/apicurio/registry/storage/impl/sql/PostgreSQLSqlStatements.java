@@ -79,13 +79,13 @@ public class PostgreSQLSqlStatements extends CommonSqlStatements {
      */
     @Override
     public String acquireInitLock() {
-        // Use PostgreSQL advisory locks with a fixed key derived from "apicurio-init"
-        // Key: 1886352239 (hash of "apicurio-init")
-        // This is a transaction-level lock that blocks until acquired and is released automatically
-        // when the initialization transaction commits or rolls back, so another replica cannot
-        // acquire it while the DDL is still uncommitted.
-        // Note: pg_advisory_xact_lock() returns void, so select 1 from it to get a positive result
-        return "SELECT 1 FROM pg_advisory_xact_lock(1886352239)";
+        // Session-level advisory lock on AbstractSqlRegistryStorage.INIT_LOCK_KEY, session-scoped like
+        // MySQL's GET_LOCK and SQL Server's session-owned sp_getapplock. It blocks until acquired and stays
+        // held across commits until releaseInitLock(); the caller commits the schema work before releasing
+        // it. Older registry versions take the same session lock on the same key, so old and new replicas
+        // still exclude each other during a rolling upgrade.
+        // Note: pg_advisory_lock() returns void, so select 1 from it to get a positive result
+        return "SELECT 1 FROM pg_advisory_lock(" + AbstractSqlRegistryStorage.INIT_LOCK_KEY + ")";
     }
 
     /**
@@ -93,8 +93,10 @@ public class PostgreSQLSqlStatements extends CommonSqlStatements {
      */
     @Override
     public String releaseInitLock() {
-        // No-op: the transaction-level lock taken in acquireInitLock() is released on commit/rollback.
-        return "SELECT 1";
+        // Called after the initialization transaction has committed (or rolled back).
+        // Note: pg_advisory_unlock() returns boolean, where true = successfully unlocked
+        return "SELECT CASE WHEN pg_advisory_unlock(" + AbstractSqlRegistryStorage.INIT_LOCK_KEY
+                + ") THEN 1 ELSE 0 END";
     }
 
 

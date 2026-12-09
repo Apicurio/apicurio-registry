@@ -86,7 +86,8 @@ public class MySQLSqlStatements extends CommonSqlStatements {
         // Use MySQL GET_LOCK with 30 second timeout
         // GET_LOCK returns 1 if lock acquired, 0 if timeout, NULL on error; map the failures to
         // negative values so the caller can detect them the same way for every database
-        return "SELECT CASE GET_LOCK('apicurio_init_lock', 30) WHEN 1 THEN 1 WHEN 0 THEN -1 ELSE -999 END";
+        return "SELECT CASE GET_LOCK('" + AbstractSqlRegistryStorage.INIT_LOCK_NAME
+                + "', 30) WHEN 1 THEN 1 WHEN 0 THEN -1 ELSE -999 END";
     }
 
     /**
@@ -94,7 +95,8 @@ public class MySQLSqlStatements extends CommonSqlStatements {
      */
     @Override
     public String releaseInitLock() {
-        return "SELECT RELEASE_LOCK('apicurio_init_lock')";
+        // Called after the initialization transaction has committed (or rolled back).
+        return "SELECT RELEASE_LOCK('" + AbstractSqlRegistryStorage.INIT_LOCK_NAME + "')";
     }
 
     /**

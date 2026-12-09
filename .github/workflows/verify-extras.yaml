@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  actions: read  # load-docker-image's artifact lookup lists this run's own artifacts
 
 jobs:
   ui-e2e-tests:
@@ -33,19 +34,13 @@ jobs:
           cache: 'npm'
           cache-dependency-path: 'ui/tests/package-lock.json'
 
-      - uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+      - uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
-          artifact-name: 'apicurio-registry-${{ inputs.image-tag }}.tar'
-          image-file: '/tmp/apicurio-registry-${{ inputs.image-tag }}.tar'
-          image-name: 'apicurio/apicurio-registry'
-          tag: '${{ inputs.image-tag }}'
+          artifact-name: apicurio-registry
 
-      - uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+      - uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
-          artifact-name: 'apicurio-registry-ui-${{ inputs.image-tag }}.tar'
-          image-file: '/tmp/apicurio-registry-ui-${{ inputs.image-tag }}.tar'
-          image-name: 'apicurio/apicurio-registry-ui'
-          tag: '${{ inputs.image-tag }}'
+          images: apicurio/apicurio-registry-ui:${{ inputs.image-tag }}
 
       - name: Run UI tests
         run: |
@@ -92,12 +87,9 @@ jobs:
           distribution: 'temurin'
           cache: 'maven'
 
-      - uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+      - uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
-          artifact-name: 'apicurio-registry-${{ inputs.image-tag }}.tar'
-          image-file: '/tmp/apicurio-registry-${{ inputs.image-tag }}.tar'
-          image-name: 'apicurio/apicurio-registry'
-          tag: '${{ inputs.image-tag }}'
+          artifact-name: apicurio-registry
 
       - name: Run Legacy Integration Tests (Core API v2)
         run: |

@@ -68,6 +68,10 @@ concurrency:
 
 permissions:
   contents: read
+  # Reusable workflows below (verify-extras.yaml, verify-examples.yaml) request this
+  # for load-docker-image's artifact lookup; a reusable workflow can't request more
+  # than the calling (this) workflow grants.
+  actions: read
 
 jobs:
   decide:
@@ -217,20 +221,17 @@ jobs:
 
       # The custom-artifact-types example derives its image from the mutable one (verify-examples.yaml)
       - name: Save Mutable Docker Image
-        uses: apicurio/apicurio-github-actions/save-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        uses: apicurio/apicurio-github-actions/save-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
-          image-name: apicurio/apicurio-registry
-          tag: '${{ github.sha }}-mutable'
-          output-path: '/tmp/apicurio-registry-${{ github.sha }}-mutable.tar'
-          artifact-name: 'apicurio-registry-${{ github.sha }}-mutable.tar'
+          images: apicurio/apicurio-registry:${{ github.sha }}-mutable
 
+      # Explicit, stable artifact-name (rather than auto-derived): verify-integration-tests.yaml
+      # needs a predictable downloaded-tar path for its gitops topology-test reload step.
       - name: Save Docker Image
-        uses: apicurio/apicurio-github-actions/save-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        uses: apicurio/apicurio-github-actions/save-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
-          image-name: apicurio/apicurio-registry
-          tag: '${{ github.sha }}'
-          output-path: '/tmp/apicurio-registry-${{ github.sha }}.tar'
-          artifact-name: 'apicurio-registry-${{ github.sha }}.tar'
+          images: apicurio/apicurio-registry:${{ github.sha }}
+          artifact-name: apicurio-registry
 
       # The examples run the MCP server too (verify-examples.yaml); build it from this commit,
       # like the release does (release-images.yaml), rather than test a published snapshot.
@@ -241,12 +242,9 @@ jobs:
             ./mcp/target/docker
 
       - name: Save MCP Server Docker Image
-        uses: apicurio/apicurio-github-actions/save-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        uses: apicurio/apicurio-github-actions/save-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
-          image-name: apicurio/apicurio-registry-mcp-server
-          tag: '${{ github.sha }}'
-          output-path: '/tmp/apicurio-registry-mcp-server-${{ github.sha }}.tar'
-          artifact-name: 'apicurio-registry-mcp-server-${{ github.sha }}.tar'
+          images: apicurio/apicurio-registry-mcp-server:${{ github.sha }}
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -327,12 +325,9 @@ jobs:
           docker build -t apicurio/apicurio-registry-ui:${{ github.sha }} .
 
       - name: Save UI Docker Image
-        uses: apicurio/apicurio-github-actions/save-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        uses: apicurio/apicurio-github-actions/save-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
-          image-name: apicurio/apicurio-registry-ui
-          tag: '${{ github.sha }}'
-          output-path: '/tmp/apicurio-registry-ui-${{ github.sha }}.tar'
-          artifact-name: 'apicurio-registry-ui-${{ github.sha }}.tar'
+          images: apicurio/apicurio-registry-ui:${{ github.sha }}
 
   unit-tests:
     name: Unit Tests

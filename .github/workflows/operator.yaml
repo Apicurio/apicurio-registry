@@ -500,6 +500,10 @@ jobs:
           ingress-enable: 'true'
           olm-enable: ${{ matrix.olm-enable }}
           olm-v1-enable: ${{ matrix.olm-v1-enable }}
+          # 1.4.0+ fixes operator-controller#2023 (a plain CRD field description
+          # change wrongly rejected as unsafe); see "Operator / CRD compatibility"
+          # in docs/dev/compatibility.md. Keep this at 1.4.0 or later.
+          olm-v1-version: ${{ matrix.olm-v1-version || '1.4.0' }}
           insecure-registries: 'registry.local:5000'
           registry-host-aliases: 'registry.local'
           start-args: '--alsologtostderr --v=2'
@@ -536,6 +540,7 @@ jobs:
           ingress-enable: 'true'
           olm-enable: ${{ steps.retry-olm.outputs.install-v0 || matrix.olm-enable }}
           olm-v1-enable: ${{ matrix.olm-v1-enable }}
+          olm-v1-version: ${{ matrix.olm-v1-version || '1.4.0' }}
           insecure-registries: 'registry.local:5000'
           registry-host-aliases: 'registry.local'
           start-args: '--alsologtostderr --v=2'

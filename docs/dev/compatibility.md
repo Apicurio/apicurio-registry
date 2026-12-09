@@ -82,25 +82,46 @@ Treat `common/src/main/resources/META-INF/openapi.json` as a public contract.
   `ApicurioRegistry3Reconciler` runs all of them on every reconcile:
   - `IngressCRUpdater` rewrites `spec.app.host` / `spec.ui.host` to
     `spec.app.ingress.host` / `spec.ui.ingress.host`.
-  - `SqlCRUpdater` moves the deprecated `app.sql.dataSource.*` fields to
-    `app.storage.sql.dataSource.*`.
-  - `KafkaSqlCRUpdater` moves the deprecated `app.kafkasql.*` fields to
-    `app.storage.kafkasql.*`.
-- The deprecated fields stay in the CRD schema, described as `DEPRECATED: Use the
-  app.storage.type and app.storage.sql / app.storage.kafkasql fields instead`, so
-  existing CRs that use them are still accepted.
+- The deprecated `spec.app.sql` / `spec.app.kafkasql` fields and their migration updaters
+  (`SqlCRUpdater`, `KafkaSqlCRUpdater`) were removed in 3.4.0 -- see the exception noted
+  below. `IngressCRUpdater` is unaffected and still runs.
 
 ### Proposed policy
 
-- **Never remove a field from a served CRD version.** OLM v1's upgrade-safety
-  preflight (`existingFieldRemoval`) rejects *any* removal of a field from a
-  served CRD version, not just within some grace period, and fails the
-  upgrade outright: #10318 had to revert a field removal because it left
-  `ClusterExtension` installs stuck on the old version. To retire a field,
-  add a new CRD version with a conversion webhook instead of removing it from
-  the existing one.
-- When a field is replaced, keep the old field in the CRD schema and add a
-  migration updater under
+- **Never remove a field from a served CRD version**, and **don't change an existing
+  field's description either**, without going through the exception process below first.
+  OLM v1's upgrade-safety preflight rejects both:
+  - `existingFieldRemoval` for an actual field removal, not just within some grace
+    period: #10318 had to revert one because it left `ClusterExtension` installs stuck
+    on the old version.
+  - A plain description edit on an *existing* field, with no type/enum/structural
+    change, also fails as `"unknown change, refusing to determine that change is
+    safe"` on `operator-controller` versions before the fix in
+    [operator-framework/operator-controller#2023](https://github.com/operator-framework/operator-controller/pull/2023)
+    (merged 2025-06-13, first released in v1.4.0). CI pins the version
+    `apicurio/apicurio-github-actions/setup-minikube`'s `olm-v1-version` input
+    resolves to; keep it at v1.4.0 or later so CI keeps exercising the real,
+    fixed behavior, and so a plain description change isn't blocked here the
+    way `app.storage.gitops`'s was in #11103. OCP ships its own fixed and
+    unfixed `operator-controller` versions on different timelines (see
+    "Breaking CRD changes and OLM v1" in the 3.4 upgrade guide); a description
+    change clearing CI's check does not guarantee every supported OCP version
+    has the fix.
+  - To retire a field normally, add a new CRD version with a conversion webhook
+    instead of removing it from the existing one.
+- **Exception process, used once for 3.4.0:** the project deliberately removed
+  `spec.app.sql`/`spec.app.kafkasql` (long deprecated, with a working migration
+  path since 3.0.7) and dropped "experimental" from `spec.app.storage.gitops`'s and
+  `spec.app.storage.type`'s descriptions together, in the same minor release, using
+  the `ClusterExtension`-level `spec.install.preflight.crdUpgradeSafety.enforcement:
+  None` override to get OLM v1 past both in CI and documenting the same override
+  for real OLM v1 users in the 3.4 upgrade guide. This is a deliberate, rare,
+  user-visible exception to the rule above, not a precedent for routine field
+  removals or description edits going forward -- reverting the CI override
+  immediately after the 3.4.0 release (tracked in #11659) is part of the
+  exception, not optional cleanup.
+- When a field is replaced under the normal rule (not retired via the exception
+  above), keep the old field in the CRD schema and add a migration updater under
   `operator/controller/src/main/java/io/apicurio/registry/operator/updater/`.
   Note that an updater that prunes a deprecated field's value, rather than
   migrating it, loses data the field held (#10100); prefer migrating it.
@@ -118,6 +139,11 @@ Treat `common/src/main/resources/META-INF/openapi.json` as a public contract.
 - `operator/controller/src/test/java/io/apicurio/registry/operator/it/CRUpdateITTest.java`
 - `operator/install/apicurio-registry-operator-<version>.yaml` (generated, but
   reviewed before release)
+- `.github/workflows/operator.yaml`'s `olm-v1-version` input, if the pinned
+  `operator-controller` version needs to change
+- `operator/olm-tests/src/test/deploy/olmv1/cluster-extension-upgrade.yaml`, if a
+  `crdUpgradeSafety.enforcement` override is added or removed for a breaking-change
+  window
 - User docs: `docs/modules/ROOT/pages/getting-started/assembly-operator-config-reference.adoc`
 
 ---

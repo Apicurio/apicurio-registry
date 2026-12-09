@@ -276,6 +276,10 @@ jobs:
           ingress-enable: 'true'
           olm-enable: ${{ matrix.olm-enable }}
           olm-v1-enable: ${{ matrix.olm-v1-enable }}
+          # 1.4.0+ fixes operator-controller#2023 (a plain CRD field description
+          # change wrongly rejected as unsafe); see "Operator / CRD compatibility"
+          # in docs/dev/compatibility.md. Keep this at 1.4.0 or later.
+          olm-v1-version: ${{ matrix.olm-v1-version || '1.4.0' }}
           start-args: '--alsologtostderr --v=2'
 
       - name: Run ${{ matrix.name }} tests on Minikube

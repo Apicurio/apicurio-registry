@@ -352,3 +352,113 @@ A `*.registry.yaml`, group, or registry metadata file with a syntax error used t
 .Additional resources
 * xref:getting-started/assembly-configuring-gitops-storage.adoc[]
 
+[id="upgrading-to-3-4-operator_{context}"]
+== Changes to the {operator} in {registry} 3.4
+
+:_mod-docs-content-type: REFERENCE
+
+[role="_abstract"]
+Two changes to the `ApicurioRegistry3` CRD in 3.4 -- one field removal, one description wording
+change -- make OLM v1's CRD upgrade-safety preflight reject the upgrade on a `ClusterExtension`
+install, unless you take the steps below first. Neither change affects an OLM v0 (`Subscription`)
+install, or a plain `kubectl apply` of the CRD and operator manifests: OLM v0 has no equivalent
+check, and applying manifests directly bypasses it entirely.
+
+[id="gitops-olm-v1-crd-breaking-changes_{context}"]
+=== Breaking CRD changes and OLM v1
+
+The two changes:
+
+* `spec.app.sql` and `spec.app.kafkasql` (deprecated since {operator} 3.0.7, automatically migrated
+  to `spec.app.storage` since then) are removed from the CRD. See
+  "Migrating from deprecated storage fields" in the {operator} documentation for the
+  steps to take *before* you upgrade -- skipping them silently drops your storage configuration
+  back to the ephemeral embedded database, with no error.
+* `spec.app.storage.gitops`'s description, and the `gitops` entry in `spec.app.storage.type`'s
+  description, no longer say "experimental" (GitOps storage graduates to supported in 3.4 -- see
+  "Changes to GitOps storage" above). This is a description-only change: no field, type, or enum
+  changed.
+
+OLM v1's CRD upgrade-safety preflight check rejects both, for different reasons:
+
+* The field removal is flagged as `existingFieldRemoval` -- correctly: OLM v1 can't tell whether
+  you still have a CR relying on the removed fields, and removing a field a CR still sets would
+  silently drop that configuration. This is a real, deliberate breaking change, not a false
+  positive, which is why the migration steps above are not optional.
+* The description change is flagged as `"unknown change, refusing to determine that change is
+  safe"` on `operator-controller` versions before
+  https://github.com/operator-framework/operator-controller/pull/2023[a fix merged 2025-06-13],
+  first released in v1.4.0 -- the validator doesn't yet recognize a plain description edit as
+  always safe. This part is a false positive, and depends entirely on which `operator-controller`
+  version your cluster runs:
+
+[%header,cols="2,3"]
+|===
+|OLM v1 build (`operator-controller`)
+|Affected by the description-change false positive?
+
+|Upstream v1.3.0 and earlier
+|Yes
+
+|Upstream v1.4.0 and later
+|No
+
+|OpenShift 4.18
+|Yes (fix not backported)
+
+|OpenShift 4.19, early z-streams
+|Yes (fix landed partway through the 4.19 lifecycle; exact z-stream not confirmed -- check your
+cluster's `operator-controller` version against the fix date above)
+
+|OpenShift 4.20 and later
+|No
+|===
+
+If either check blocks your upgrade (the `ClusterExtension`'s `Progressing` condition stays
+`Retrying`, naming the CRD and the field or description it flags), work around it:
+
+. *Before upgrading*, confirm every `ApicurioRegistry3` CR has `spec.app.storage` set and does not
+  rely on `spec.app.sql`/`spec.app.kafkasql` -- see
+  "Migrating from deprecated storage fields" in the {operator} documentation if it does.
+  Skipping this step risks silent data loss, independent of the OLM v1 check below.
+. Temporarily disable the preflight check on your `ClusterExtension`:
++
+[source,yaml]
+----
+spec:
+  install:
+    preflight:
+      crdUpgradeSafety:
+        enforcement: None
+----
++
+Apply this with `kubectl patch` or `kubectl edit` on the existing `ClusterExtension`, or include it
+when you create a new one.
+. Let the upgrade proceed (watch `kubectl get clusterextension apicurio-registry-operator-ce -o
+yaml` for the `Installed`/`Progressing` conditions to reach the new version).
+. Verify every registry instance still points at its real database and not the ephemeral H2
+  fallback (check `spec.app.storage` on each CR, and that the operand's storage-related environment
+  variables are set as expected).
+. Restore the check once the upgrade completes, so a future *unintended* CRD change doesn't go
+  unnoticed:
++
+[source,yaml]
+----
+spec:
+  install:
+    preflight:
+      crdUpgradeSafety:
+        enforcement: Strict
+----
++
+or remove the `install.preflight` field entirely, which defaults to the same `Strict` behavior.
+
+While `enforcement: None` is in effect, *every* CRD upgrade-safety check is skipped for that
+`ClusterExtension`, not just the two changes above -- re-enable it as soon as the upgrade
+completes.
+
+[role="_additional-resources"]
+.Additional resources
+* "Migrating from deprecated storage fields" in the {operator} documentation
+* https://github.com/operator-framework/operator-controller/blob/main/docs/api-reference/operator-controller-api-reference.md[OLM v1 ClusterExtension API reference]
+

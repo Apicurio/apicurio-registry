@@ -6,6 +6,20 @@ spec:
   namespace: ${PLACEHOLDER_NAMESPACE}
   serviceAccount:
     name: apicurio-registry-operator-installer
+  # TEMPORARY, for the 3.4.0 release only -- revert immediately after it ships (tracked in
+  # https://github.com/Apicurio/apicurio-registry/issues/11659). 3.4.0 deliberately removes
+  # two long-deprecated CRD fields (spec.app.sql, spec.app.kafkasql) and drops "experimental"
+  # from spec.app.storage.gitops's description, both flagged by OLM v1's CRD upgrade-safety
+  # preflight on the 3.3.x -> 3.4.0 upgrade this test exercises: a real existingFieldRemoval
+  # for the first, and (depending on the pinned operator-controller version, see
+  # docs/dev/compatibility.md) possibly an "unknown change" for the second. Without this,
+  # every upgrade test in this suite fails, not just ones that would otherwise be false
+  # positives -- see "Breaking CRD changes and OLM v1" in the 3.4 upgrade guide for the
+  # real-world equivalent a OLM v1 user has to perform by hand.
+  install:
+    preflight:
+      crdUpgradeSafety:
+        enforcement: None
   source:
     sourceType: Catalog
     catalog:

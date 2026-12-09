@@ -1,4 +1,4 @@
-FROM registry.access.redhat.com/ubi10/openjdk-21-runtime@sha256:3bdbf63ce4c194b4adba99b0721e8d6d8398b5c99fc34f201bc2b6baadd20900
+FROM registry.access.redhat.com/ubi10/openjdk-21-runtime@sha256:eb823ca58ec970c5c964c75c188f245c969ffe393e5c10d8b0b632891128d594
 
 ENV APP_URL="quarkus-app" \
     JAVA_OPTIONS="-Djava.util.logging.manager=org.jboss.logmanager.LogManager"

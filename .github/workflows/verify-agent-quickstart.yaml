@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  actions: read  # load-docker-image's artifact lookup lists this run's own artifacts
 
 jobs:
   agent-quickstart:
@@ -35,7 +36,7 @@ jobs:
       - name: Load Registry image for this commit
         uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
-          artifact-name: apicurio-registry
+          images: apicurio/apicurio-registry:${{ inputs.image-tag }}
 
       - name: Start the quickstart stack
         run: |

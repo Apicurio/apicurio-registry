@@ -6,8 +6,8 @@ GitOps storage enables managing Apicurio Registry data (schemas, artifacts, grou
 Git repositories. The registry operates in **read-only mode** — all changes are made by modifying files in Git, and
 the registry automatically detects and loads them.
 
-**Current Status**: GitOps storage is a supported feature. Enable with
-`apicurio.storage.kind=gitops`. The data format is versioned: see
+**Current Status**: GitOps storage is available as an experimental feature. Enable with
+`apicurio.storage.kind=gitops` and `apicurio.features.experimental.enabled=true`. The data format is versioned: see
 [ADR-0029](../../../../../../../../../../adr/0029-gitops-data-format-versions.md).
 
 ### Why GitOps for a Schema Registry?

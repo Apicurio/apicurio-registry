@@ -290,13 +290,6 @@ Today the only property this affects is `apicurio.ui.features.agents.enabled`, w
 [role="_abstract"]
 GitOps storage ships as a supported feature from {registry} 3.4, with the following changes. KubernetesOps remains experimental; none of these changes apply to it, except where a change is explicitly shared.
 
-The experimental gate is no longer needed::
-`apicurio.features.experimental.enabled=true` is no longer required for `apicurio.storage.kind=gitops`, and every `apicurio.gitops.*` and `apicurio.polling-storage.*` property.
-Leaving the gate set does no harm.
-If you deploy with the {operator}, it no longer sets `APICURIO_FEATURES_EXPERIMENTAL_ENABLED=true` on GitOps deployments; remove it from `podTemplateSpec` if you added it yourself.
-Before 3.4, that env var silently enabled *every* experimental feature in the pod, not just GitOps -- for example `apicurio.agents.enabled` or `apicurio.search.index.enabled`, if you also set those. A GitOps deployment that relied on that side effect to use another experimental feature, without setting the gate itself, stops enabling it after the upgrade; set the gate explicitly to keep it enabled.
-The gate is still required for `apicurio.storage.kind=kubernetesops`, which remains experimental.
-
 Seven properties removed in 3.2.1 now fail startup instead of being silently ignored::
 +
 --

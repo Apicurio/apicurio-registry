@@ -29,7 +29,12 @@ public abstract class AbstractPollingStorageConfig implements PollingStorageConf
             from content hashes and artifact coordinates if not explicitly specified. \
             When disabled, missing IDs cause an error. \
             Generated IDs use the upper half of positive longs (above Long.MAX_VALUE/2), \
-            leaving the lower half for user-specified IDs.""", availableSince = "3.2.0")
+            leaving the lower half for user-specified IDs. \
+            Serializers embed these IDs into every message they produce, so an unintended change \
+            to how they're generated breaks every message already produced with the old ones; \
+            see "Pinning deterministic content and global IDs" in the GitOps storage guide for \
+            when and how to pin them explicitly.""",
+            availableSince = "3.2.0")
     @Getter
     boolean deterministicIdGenerationEnabled;
 

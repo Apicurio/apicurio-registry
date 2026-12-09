@@ -973,7 +973,8 @@ You export all artifact data from a source {registry} instance to a `.zip` file,
 . Click the *Admin actions* icon (three vertical dots) next to *Create group* in the toolbar, and select *Export all (as .ZIP)* to export the data for this {registry} instance to a `.zip` download file.
 +
 The *Admin actions* menu is available only to administrators.
-When the web console is in read-only mode (`apicurio.ui.features.read-only.enabled=true`), the menu offers only *Export all (as .ZIP)*.
+The menu also offers *Export all (GitOps .ZIP, for migrating to GitOps)*, which downloads the data in the GitOps repository format instead. Use that file to move data into a registry that uses GitOps storage.
+When the web console is in read-only mode (`apicurio.ui.features.read-only.enabled=true`), the menu offers only the two export actions.
 
 . In the web console for the target {registry} instance, view the *Explore* tab.
 

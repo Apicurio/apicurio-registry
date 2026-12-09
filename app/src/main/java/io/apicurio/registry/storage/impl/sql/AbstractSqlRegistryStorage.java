@@ -105,6 +105,19 @@ import static io.apicurio.registry.utils.StringUtil.sanitizeForLog;
  */
 public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
 
+    /**
+     * Key of the PostgreSQL advisory lock that serializes database initialization and upgrade across
+     * replicas (hash of "apicurio-init"). Used by {@link PostgreSQLSqlStatements} and by the tests.
+     */
+    public static final long INIT_LOCK_KEY = 1886352239L;
+
+    /**
+     * Name of the named lock (MySQL GET_LOCK, SQL Server sp_getapplock) that serializes database
+     * initialization and upgrade across replicas. Used by {@link MySQLSqlStatements},
+     * {@link SQLServerSqlStatements} and by the tests.
+     */
+    public static final String INIT_LOCK_NAME = "apicurio_init_lock";
+
     private static final int DB_VERSION = Integer
             .parseInt(IoUtil.toString(AbstractSqlRegistryStorage.class.getResourceAsStream("db-version")));
 
@@ -275,9 +288,9 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
 
     /**
      * Initializes or upgrades the database while holding the initialization lock, so that multiple replicas
-     * starting at the same time do not race. The DDL is committed (or rolled back on failure) before the lock
-     * is released, so the replica that acquires the lock next never sees an uncommitted or half-applied
-     * schema.
+     * starting at the same time do not race. The lock is session-scoped on every database, so it stays held
+     * across the commit: the schema work is committed (or rolled back on failure) before the lock is
+     * released, and the replica that acquires the lock next never sees an uncommitted or half-applied schema.
      */
     void initializeDatabaseUnderLock(Handle handle) throws SQLException {
         // Acquire database lock to prevent race conditions when multiple replicas
@@ -301,12 +314,19 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
                 upgradeDatabaseRaw(handle);
             }
 
-            // Commit the DDL before the lock is released, so another replica that acquires the
-            // lock next always sees the committed schema. (A transaction-scoped lock is released
-            // by this commit; a session-scoped lock is released below, after it.)
+            // Commit the schema work before the lock is released (in the finally block below), so
+            // the replica that acquires the lock next always sees the committed schema.
+            // Once this commit has run, a later rollback (explicit, or the one the handle factory
+            // issues when the callback fails) only undoes work done after this point, not the
+            // schema work above. That only matters because the lock release still runs on this
+            // handle after the commit; see Handle.commit().
             handle.commit();
         } catch (Exception e) {
-            // Roll back before the lock is released, so no replica sees a half-applied schema
+            // Roll back explicitly, before the lock is released below, so no replica sees a
+            // half-applied schema. This is not deferred to the handle factory with
+            // handle.setRollback(true): on PostgreSQL a failed statement aborts the transaction,
+            // so pg_advisory_unlock() in the finally block would fail with "current transaction is
+            // aborted" and leave the session lock held on this pooled connection.
             try {
                 handle.rollback();
             } catch (Exception rollbackFailure) {

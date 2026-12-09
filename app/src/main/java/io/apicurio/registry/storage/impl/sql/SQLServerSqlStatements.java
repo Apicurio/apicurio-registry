@@ -150,7 +150,9 @@ public class SQLServerSqlStatements extends CommonSqlStatements {
         // lock could be requested with @@TRANCOUNT = 0. The caller commits the initialization
         // transaction before releaseInitLock() runs, so the lock is held until the DDL is committed.
         // Wrap in DECLARE/SELECT to return result set instead of return code
-        return "DECLARE @result INT; EXEC @result = sp_getapplock @Resource='apicurio_init_lock', @LockMode='Exclusive', @LockOwner='Session', @LockTimeout=30000; SELECT @result";
+        return "DECLARE @result INT; EXEC @result = sp_getapplock @Resource='"
+                + AbstractSqlRegistryStorage.INIT_LOCK_NAME
+                + "', @LockMode='Exclusive', @LockOwner='Session', @LockTimeout=30000; SELECT @result";
     }
 
     /**
@@ -160,7 +162,8 @@ public class SQLServerSqlStatements extends CommonSqlStatements {
     public String releaseInitLock() {
         // Called after the initialization transaction has committed (or rolled back).
         // Wrap in DECLARE/SELECT to return result set instead of return code
-        return "DECLARE @result INT; EXEC @result = sp_releaseapplock @Resource='apicurio_init_lock', @LockOwner='Session'; SELECT @result";
+        return "DECLARE @result INT; EXEC @result = sp_releaseapplock @Resource='"
+                + AbstractSqlRegistryStorage.INIT_LOCK_NAME + "', @LockOwner='Session'; SELECT @result";
     }
 
     /**

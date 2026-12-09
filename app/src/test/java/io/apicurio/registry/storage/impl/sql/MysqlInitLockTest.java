@@ -16,6 +16,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * On MySQL the database initialization lock is a session lock (GET_LOCK), so it stays held across commits
@@ -28,7 +30,7 @@ import java.util.concurrent.TimeUnit;
 @TestProfile(MysqlTestProfile.class)
 public class MysqlInitLockTest {
 
-    private static final String LOCK_CALL = "GET_LOCK('apicurio_init_lock', 30)";
+    private static final String LOCK_CALL = "GET_LOCK('" + AbstractSqlRegistryStorage.INIT_LOCK_NAME + "', 30)";
 
     @Inject
     HandleFactory handles;
@@ -79,6 +81,93 @@ public class MysqlInitLockTest {
         });
     }
 
+    /**
+     * Real-database version of the upgrade-path race from #11544: each upgrade script ends with a plain
+     * UPDATE of the schema version, which MySQL (unlike DDL) does not commit implicitly. Replica one takes
+     * the lock, updates the version and commits, and is held just before its release, following
+     * initializeDatabaseUnderLock()'s order (acquire, schema work, commit, release). Replica two must be
+     * waiting on the lock at that point (MySQL shows its connection in the "User lock" state), and once
+     * replica one releases it, replica two must read the committed version.
+     */
+    @Test
+    void secondReplicaReadsTheCommittedVersionOnceItGetsTheLock() throws Exception {
+        handles.withHandleNoException(handle -> {
+            handle.createUpdate("DROP TABLE IF EXISTS init_lock_race_version").execute();
+            handle.createUpdate("CREATE TABLE init_lock_race_version (id INT PRIMARY KEY, version INT)").execute();
+            handle.createUpdate("INSERT INTO init_lock_race_version (id, version) VALUES (1, 1)").execute();
+            return null;
+        });
+
+        CountDownLatch firstCommitted = new CountDownLatch(1);
+        CountDownLatch firstMayRelease = new CountDownLatch(1);
+        CountDownLatch secondConnected = new CountDownLatch(1);
+        AtomicInteger secondConnectionId = new AtomicInteger(-1);
+        ExecutorService replicas = Executors.newFixedThreadPool(2);
+        try {
+            Future<Object> first = replicas.submit(() -> handles.withHandleNoException(handle -> {
+                AbstractSqlRegistryStorage.verifyInitLockAcquired(acquire(handle));
+                handle.createUpdate("UPDATE init_lock_race_version SET version = 2 WHERE id = 1").execute();
+                handle.commit();
+                firstCommitted.countDown();
+                await(firstMayRelease);
+                release(handle);
+                return null;
+            }));
+            await(firstCommitted);
+
+            Future<Integer> second = replicas.submit(() -> handles.withHandleNoException(handle -> {
+                secondConnectionId.set(handle.createQuery("SELECT CAST(CONNECTION_ID() AS SIGNED)")
+                        .mapTo(Integer.class).one());
+                secondConnected.countDown();
+                AbstractSqlRegistryStorage.verifyInitLockAcquired(acquire(handle));
+                Integer version = handle.createQuery("SELECT version FROM init_lock_race_version WHERE id = 1")
+                        .mapTo(Integer.class).one();
+                release(handle);
+                return version;
+            }));
+            await(secondConnected);
+
+            // A plain timeout below would also pass if replica two were merely slow, so first confirm that
+            // its connection is waiting in GET_LOCK.
+            Assertions.assertTrue(waitingOnUserLock(secondConnectionId.get()),
+                    "expected replica two to be waiting on the init lock while replica one still holds it");
+            Assertions.assertThrows(TimeoutException.class, () -> second.get(500, TimeUnit.MILLISECONDS),
+                    "expected replica two to stay blocked until replica one releases the lock");
+
+            firstMayRelease.countDown();
+            first.get(60, TimeUnit.SECONDS);
+            Assertions.assertEquals(2, second.get(60, TimeUnit.SECONDS),
+                    "replica two must read the version replica one committed before releasing the lock");
+        } finally {
+            firstMayRelease.countDown();
+            replicas.shutdownNow();
+            handles.withHandleNoException(handle -> {
+                handle.createUpdate("DROP TABLE IF EXISTS init_lock_race_version").execute();
+                return null;
+            });
+        }
+    }
+
+    /**
+     * Polls the process list until the given connection is waiting in GET_LOCK, which MySQL reports as the
+     * "User lock" state, for up to 5 seconds. The test user can see its own connections there without the
+     * PROCESS privilege.
+     */
+      private boolean waitingOnUserLock(int connectionId) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            Integer waiting = handles.withHandleNoException(handle -> {
+                return handle.createQuery("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID = "
+                        + connectionId + " AND STATE = 'User lock'").mapTo(Integer.class).one();
+            });
+            if (waiting != null && waiting > 0) {
+                return true;
+            }
+            Thread.sleep(20);
+        }
+        return false;
+    }
+
     private Integer acquire(Handle handle) {
         return handle.createQuery(sqlStatements.acquireInitLock()).map(DatabaseLockMapper.instance).one();
     }
@@ -90,7 +179,8 @@ public class MysqlInitLockTest {
     private Integer tryAcquireWithoutWaiting(Handle handle) {
         String statement = sqlStatements.acquireInitLock();
         Assertions.assertTrue(statement.contains(LOCK_CALL), statement);
-        String noWait = statement.replace(LOCK_CALL, "GET_LOCK('apicurio_init_lock', 0)");
+        String noWait = statement.replace(LOCK_CALL,
+                "GET_LOCK('" + AbstractSqlRegistryStorage.INIT_LOCK_NAME + "', 0)");
         return handle.createQuery(noWait).map(DatabaseLockMapper.instance).one();
     }
 

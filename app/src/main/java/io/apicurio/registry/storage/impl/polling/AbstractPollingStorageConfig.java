@@ -68,6 +68,17 @@ public abstract class AbstractPollingStorageConfig implements PollingStorageConf
     @Getter
     Duration staleAfter;
 
+    @ConfigProperty(name = "apicurio.polling-storage.stale-readiness-enabled", defaultValue = "true")
+    @Info(category = CATEGORY_STORAGE, experimental = true, description = """
+            Whether a stale sync source (see apicurio.polling-storage.stale-after) makes this \
+            storage report not ready. When disabled, readiness depends only on whether the \
+            initial load has completed, and the registry keeps serving its last successfully \
+            loaded data indefinitely, the same as it did before this check existed in 3.4. \
+            Disable this if you'd rather a readiness probe never stop routing traffic here \
+            over a stale sync source.""", availableSince = "3.4.0")
+    @Getter
+    boolean staleReadinessEnabled;
+
     @ConfigProperty(name = "apicurio.polling-storage.file-suffixes", defaultValue = "registry,ar")
     @Info(category = CATEGORY_STORAGE, experimental = true, description = """
             Comma-separated list of file suffixes that identify registry metadata files. \

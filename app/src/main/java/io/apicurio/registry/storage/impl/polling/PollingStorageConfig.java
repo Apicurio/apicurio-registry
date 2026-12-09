@@ -1,5 +1,7 @@
 package io.apicurio.registry.storage.impl.polling;
 
+import io.apicurio.registry.storage.RegistryStorage;
+
 import java.time.Duration;
 import java.util.List;
 
@@ -37,6 +39,18 @@ public interface PollingStorageConfig {
      * successful load, with no way for a Kubernetes readiness probe to detect it.
      */
     Duration getStaleAfter();
+
+    /**
+     * Returns whether {@link RegistryStorage#isReady()} reflects staleness at all. When
+     * {@code false}, readiness depends only on whether the initial load has completed, as before
+     * {@code getStaleAfter()} existed -- the registry keeps reporting ready and keeps serving
+     * the last successfully loaded data no matter how long ago it synced, the same way it always
+     * behaved before this check was added, and the same way other storage kinds with no sync
+     * source behave once initialized. Disable this if you'd rather a Kubernetes readiness probe
+     * never stop routing traffic here over a stale sync source, trusting that stale data is
+     * still better than no data for your use case.
+     */
+    boolean isStaleReadinessEnabled();
 
     /**
      * Returns the debounce quiet period. After detecting a change, the system waits until

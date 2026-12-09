@@ -346,7 +346,7 @@ volumes:
 $ curl http://localhost:8080/apis/registry/v3/admin/gitops/status
 ----
 +
-The registry reports not ready on its readiness probe until the first load succeeds. After the first successful load, it stays ready even if a later load fails, and it keeps serving the last successfully loaded data -- as long as it keeps syncing successfully at all. If the sync source stops producing successful syncs for longer than `apicurio.polling-storage.stale-after` (five minutes by default) -- for example, a dead sync sidecar, or a load that keeps failing -- the registry reports not ready again, so a Kubernetes readiness probe stops routing traffic to it until syncing recovers. This does not affect liveness: a stale sync source doesn't restart the pod, since a restart wouldn't fix an external problem like a dead sidecar. With the default poll and debounce settings, expect a new commit to become visible after roughly 20 to 30 seconds.
+The registry reports not ready on its readiness probe until the first load succeeds. After the first successful load, it stays ready as long as the sync source keeps being pollable at all, even if a later load fails on bad data (that's surfaced through `/admin/gitops/status`'s errors instead, since the previously loaded data is still valid and still served) or if nothing has changed to load in a while (normal when the source is simply idle). If the sync source itself stops responding to polls for longer than `apicurio.polling-storage.stale-after` (five minutes by default) -- for example a dead sync sidecar, or an unreachable Git remote -- the registry reports not ready again, so a Kubernetes readiness probe stops routing traffic to it until syncing recovers. This does not affect liveness: a stale sync source doesn't restart the pod, since a restart wouldn't fix an external problem like a dead sidecar. Set `apicurio.polling-storage.stale-readiness-enabled` to `false` to disable this check entirely and always report ready once the initial load has completed, if you'd rather keep serving the last successfully loaded data regardless of how long ago it synced. With the default poll and debounce settings, expect a new commit to become visible after roughly 20 to 30 seconds.
 
 ifndef::service-registry-downstream[]
 [role="_additional-resources"]
@@ -637,7 +637,11 @@ All GitOps storage properties are experimental and require `apicurio.features.ex
 
 | `apicurio.polling-storage.stale-after` (`APICURIO_POLLING_STORAGE_STALE_AFTER`)
 | `PT5M`
-| How long the registry may go without a successful sync before its readiness probe reports not ready. The default is well above the default poll period and debounce windows combined, to avoid false positives under normal load; lower it if you configure a much shorter poll period or debounce window.
+| How long the registry may go without a successful poll of the sync source before its readiness probe reports not ready. The default is well above the default poll period and debounce windows combined, to avoid false positives under normal load; raise it, not lower it, if you configure a much longer poll period or debounce window.
+
+| `apicurio.polling-storage.stale-readiness-enabled` (`APICURIO_POLLING_STORAGE_STALE_READINESS_ENABLED`)
+| `true`
+| Whether `apicurio.polling-storage.stale-after` affects the readiness probe at all. Set to `false` to always report ready once the initial load has completed, and keep serving the last successfully loaded data indefinitely, regardless of how long ago the sync source was last reachable.
 
 | `apicurio.polling-storage.file-suffixes` (`APICURIO_POLLING_STORAGE_FILE_SUFFIXES`)
 | `registry,ar`

@@ -308,6 +308,11 @@ class DataFormatTest {
         }
 
         @Override
+        public boolean isStaleReadinessEnabled() {
+            return true;
+        }
+
+        @Override
         public boolean isRequireRegistryConfig() {
             return false;
         }

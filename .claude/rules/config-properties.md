@@ -13,6 +13,7 @@
 | `.url`                       | `String` (URL)         | `apicurio.a2a.agent.url`                                     |
 | `.kind`, `.type`             | `String` (enum-like)   | `apicurio.storage.kind`, `apicurio.auth.admin-override.type` |
 | `.seconds`                   | `Integer` (duration)   | `apicurio.auth.token.expiration.seconds`                     |
+| `.duration`                  | `Duration` (ISO-8601)  | `apicurio.polling-storage.stale-after-duration`               |
 | `.password`, `.username`     | `String` (credential)  | `apicurio.storage.sql.password`                              |
 | `.topic`                     | `String` (Kafka topic) | `apicurio.kafkasql.topic`                                    |
 | `.name`                      | `String` (identifier)  | `apicurio.a2a.agent.name`                                    |
@@ -20,6 +21,10 @@
 | `.dir`, `.path`, `.location` | `String` (filesystem)  | `apicurio.gitops.repo.dir`                                   |
 | `.max-size`, `.min-size`     | `Integer` (limit)      | `apicurio.storage.metrics.cache.max-size`                    |
 | `.level`                     | `String` (log level)   | `apicurio.log.level`                                         |
+
+A property already named `*-period` from before this convention (e.g. `apicurio.polling-storage.poll-period`) is not renamed retroactively — that would need the deprecation lifecycle below for no real benefit. Use `.duration` for new properties.
+
+Don't let "duration" already appear elsewhere in the property name (e.g. avoid `apicurio.example.duration.timeout`) — the suffix is meant to say the type on its own; contributors should name the property without the word and add `.duration` only as the suffix, not use it as an exception to skip the suffix.
 
 ## Default Values
 

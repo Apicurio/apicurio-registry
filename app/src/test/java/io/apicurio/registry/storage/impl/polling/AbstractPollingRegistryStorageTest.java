@@ -18,6 +18,7 @@ import io.apicurio.registry.storage.impl.polling.sql.BlueSqlStorage;
 import io.apicurio.registry.storage.impl.polling.sql.GreenSqlStorage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
@@ -183,6 +184,147 @@ class AbstractPollingRegistryStorageTest {
         assertEquals(PollingStorageStatus.SyncState.ERROR, storage.status().getSyncState());
         assertEquals(1, storage.status().getErrors().size());
         assertEquals("artifact.yaml: invalid content", storage.status().getErrors().get(0).detail());
+    }
+
+    @Test
+    void notReadyBeforeFirstSuccessfulLoad() throws Exception {
+        when(pollingDataSourceManager.poll())
+                .thenReturn(PollingResult.noChanges(new TestMarker()));
+
+        storage.refresh();
+
+        assertFalse(storage.isReady());
+    }
+
+    @Test
+    void readyShortlyAfterASuccessfulLoad() throws Exception {
+        when(pollingConfig.getStaleAfter()).thenReturn(Duration.ofMinutes(5));
+        when(pollingConfig.isStaleReadinessEnabled()).thenReturn(true);
+        when(pollingDataSourceManager.poll())
+                .thenReturn(PollingResult.withChanges(new TestMarker(), List.of(), () -> { }));
+        when(pollingDataSourceManager.process(any(), any()))
+                .thenReturn(PollingProcessingResult.success(0, 0, 0));
+
+        // First refresh: polls, loads into the inactive storage, moves to READY_TO_SWITCH.
+        // Second refresh: performs the blue-green switch itself, which is what sets isReady.
+        storage.refresh();
+        storage.refresh();
+
+        assertTrue(storage.isReady());
+    }
+
+    @Test
+    void notReadyOnceTheLastSuccessfulPollIsOlderThanStaleAfter() throws Exception {
+        when(pollingConfig.getStaleAfter()).thenReturn(Duration.ofMinutes(5));
+        when(pollingConfig.isStaleReadinessEnabled()).thenReturn(true);
+        when(pollingDataSourceManager.poll())
+                .thenReturn(PollingResult.withChanges(new TestMarker(), List.of(), () -> { }));
+        when(pollingDataSourceManager.process(any(), any()))
+                .thenReturn(PollingProcessingResult.success(0, 0, 0));
+
+        storage.refresh();
+        storage.refresh();
+        assertTrue(storage.isReady());
+
+        // Simulate time passing with no further successful poll: back-date lastSuccessfulPoll
+        // past the stale-after threshold, as a dead sidecar or an unreachable Git remote would --
+        // in either case, pollingDataSourceManager.poll() itself stops completing successfully.
+        setField("lastSuccessfulPoll", Instant.now().minus(Duration.ofMinutes(10)));
+
+        assertFalse(storage.isReady());
+    }
+
+    @Test
+    void readyAgainOnceTheSourceIsPollableAgain() throws Exception {
+        when(pollingConfig.getStaleAfter()).thenReturn(Duration.ofMinutes(5));
+        when(pollingConfig.isStaleReadinessEnabled()).thenReturn(true);
+        when(pollingDataSourceManager.poll())
+                .thenReturn(PollingResult.withChanges(new TestMarker(), List.of(), () -> { }))
+                .thenReturn(PollingResult.noChanges(new TestMarker()));
+        when(pollingDataSourceManager.process(any(), any()))
+                .thenReturn(PollingProcessingResult.success(0, 0, 0));
+
+        storage.refresh();
+        storage.refresh();
+        assertTrue(storage.isReady());
+
+        // The source stopped being pollable for a while, as a dead sidecar or an unreachable
+        // remote would cause...
+        setField("lastSuccessfulPoll", Instant.now().minus(Duration.ofMinutes(10)));
+        assertFalse(storage.isReady());
+
+        // ...and then recovers: the next successful poll (even with no changes) should bring
+        // readiness back immediately, not require a fresh data load first.
+        storage.refresh();
+        assertTrue(storage.isReady());
+    }
+
+    @Test
+    void stillReadyWhenIdleButPollingKeepsSucceeding() throws Exception {
+        // A source with nothing new to report for longer than stale-after is not the same as a
+        // source that has stopped working: this is the case the staleness check must not flag,
+        // which it did before it was based on lastSuccessfulPoll rather than on
+        // status.getLastSuccessfulSync() (which only advances on a switch, i.e. when there WERE
+        // changes to load).
+        when(pollingConfig.getStaleAfter()).thenReturn(Duration.ofMinutes(5));
+        when(pollingConfig.isStaleReadinessEnabled()).thenReturn(true);
+        when(pollingDataSourceManager.poll())
+                .thenReturn(PollingResult.withChanges(new TestMarker(), List.of(), () -> { }))
+                .thenReturn(PollingResult.noChanges(new TestMarker()));
+        when(pollingDataSourceManager.process(any(), any()))
+                .thenReturn(PollingProcessingResult.success(0, 0, 0));
+
+        storage.refresh();
+        storage.refresh();
+        assertTrue(storage.isReady());
+
+        // The last switch, i.e. status's lastSuccessfulSync field, is old, but polling has kept
+        // succeeding with no changes ever since; the next refresh call below updates
+        // lastSuccessfulPoll.
+        setField("status", storage.status().toBuilder()
+                .lastSuccessfulSync(Instant.now().minus(Duration.ofMinutes(10)))
+                .build());
+        storage.refresh();
+
+        assertTrue(storage.isReady());
+    }
+
+    @Test
+    void stalenessCheckCanBeDisabled() throws Exception {
+        when(pollingConfig.isStaleReadinessEnabled()).thenReturn(false);
+        when(pollingDataSourceManager.poll())
+                .thenReturn(PollingResult.withChanges(new TestMarker(), List.of(), () -> { }));
+        when(pollingDataSourceManager.process(any(), any()))
+                .thenReturn(PollingProcessingResult.success(0, 0, 0));
+
+        storage.refresh();
+        storage.refresh();
+        assertTrue(storage.isReady());
+
+        setField("lastSuccessfulPoll", Instant.now().minus(Duration.ofMinutes(10)));
+
+        // Disabled: readiness depends only on the initial load having completed, same as
+        // before the stale-after check existed.
+        assertTrue(storage.isReady());
+    }
+
+    @Test
+    void stillAliveWhileStale() throws Exception {
+        when(pollingConfig.getStaleAfter()).thenReturn(Duration.ofMinutes(5));
+        when(pollingConfig.isStaleReadinessEnabled()).thenReturn(true);
+        when(pollingDataSourceManager.poll())
+                .thenReturn(PollingResult.withChanges(new TestMarker(), List.of(), () -> { }));
+        when(pollingDataSourceManager.process(any(), any()))
+                .thenReturn(PollingProcessingResult.success(0, 0, 0));
+
+        storage.refresh();
+        storage.refresh();
+        setField("lastSuccessfulPoll", Instant.now().minus(Duration.ofMinutes(10)));
+
+        assertFalse(storage.isReady());
+        // isAlive() is not affected by staleness: a stale sync source means the data may be
+        // out of date, not that the registry process itself is broken. See isAlive()'s javadoc.
+        assertTrue(storage.isAlive());
     }
 
     private static class TestStorage extends AbstractPollingRegistryStorage<TestMarker> {

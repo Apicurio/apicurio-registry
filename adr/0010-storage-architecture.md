@@ -4,7 +4,9 @@
 - **Decision date:** 2026-11-12.
 - **Author:** Apicurio Registry maintainers.
 - **Tracking:** [#11079](https://github.com/Apicurio/apicurio-registry/issues/11079) and
-  [#11080](https://github.com/Apicurio/apicurio-registry/issues/11080) (both fixed).
+  [#11080](https://github.com/Apicurio/apicurio-registry/issues/11080), fixed by
+  [#11175](https://github.com/Apicurio/apicurio-registry/pull/11175); no longer listed under
+  "Limitations and open work" below.
 - **Scope:** How the registry stores its data: the storage variants, how one is selected, the
   decorator chain around it, and what each variant guarantees (consistency, replicas, upgrades,
   read-only behaviour, events). Search indexing, events and caching details have their own records;
@@ -139,14 +141,9 @@ refuses writes, so every change goes through the source's own review.
 
 ## Limitations and open work
 
-1. KafkaSQL replicas starting together can fail creating the topics
-   ([#11079](https://github.com/Apicurio/apicurio-registry/issues/11079)).
-2. KubernetesOps sees a change on every poll on a live cluster, so updates wait for the debounce
-   maximum and data is reloaded continuously
-   ([#11080](https://github.com/Apicurio/apicurio-registry/issues/11080)).
-3. KafkaSQL replicas are eventually consistent: a client may not read its write on another replica.
-4. Every KafkaSQL start replays the journal; startup time grows with it unless snapshots are used.
-5. KubernetesOps is experimental and has no status endpoint; GitOps is a supported feature.
+1. KafkaSQL replicas are eventually consistent: a client may not read its write on another replica.
+2. Every KafkaSQL start replays the journal; startup time grows with it unless snapshots are used.
+3. KubernetesOps is experimental and has no status endpoint; GitOps is a supported feature.
 
 ## Alternatives
 

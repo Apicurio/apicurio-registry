@@ -3,6 +3,7 @@ package io.apicurio.registry.operator.unit;
 import io.apicurio.registry.operator.EnvironmentVariables;
 import io.apicurio.registry.operator.api.v1.ApicurioRegistry3;
 import io.apicurio.registry.operator.api.v1.ContainerNames;
+import io.apicurio.registry.operator.api.v1.spec.AutoscalingSpec;
 import io.apicurio.registry.operator.api.v1.spec.GitOpsMode;
 import io.apicurio.registry.operator.feat.GitOps;
 import io.apicurio.registry.operator.resource.ResourceFactory;
@@ -11,6 +12,7 @@ import io.apicurio.registry.operator.status.ValidationErrorConditionManager;
 import io.fabric8.kubernetes.api.model.ContainerBuilder;
 import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
+import io.fabric8.kubernetes.api.model.PodSecurityContextBuilder;
 import io.fabric8.kubernetes.api.model.PodSpec;
 import io.fabric8.kubernetes.api.model.PodTemplateSpec;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
@@ -471,6 +473,172 @@ public class GitOpsTest {
         assertThat(envVars.get(EnvironmentVariables.APICURIO_GITOPS_VALIDATE_HMAC_KEY).getValue())
                 .isEqualTo("user-supplied");
     }
+
+    @Test
+    void testOperatorManagedPersistenceUsesGeneratedClaimName() {
+        var registry = deserialize("k8s/examples/gitops/example-push-persistent.yaml");
+        lastRegistry = registry;
+        var envVars = new LinkedHashMap<String, EnvVar>();
+        var deployment = createDeployment();
+
+        GitOps.configureGitOps(registry, deployment, envVars);
+
+        var podSpec = deployment.getSpec().getTemplate().getSpec();
+        var volume = podSpec.getVolumes().stream()
+                .filter(v -> "gitops-repos".equals(v.getName())).findFirst();
+        assertThat(volume).isPresent();
+        assertThat(volume.get().getEmptyDir()).isNull();
+        assertThat(volume.get().getPersistentVolumeClaim()).isNotNull();
+        assertThat(volume.get().getPersistentVolumeClaim().getClaimName())
+                .isEqualTo(GitOps.getPersistentVolumeClaimName(registry));
+
+        assertThat(GitOps.isOperatorManagedPersistentVolumeClaim(registry)).isTrue();
+
+        // Push mode's single-replica enforcement still applies
+        assertThat(deployment.getSpec().getReplicas()).isEqualTo(1);
+        assertThat(deployment.getSpec().getStrategy().getType()).isEqualTo("Recreate");
+    }
+
+    @Test
+    void testExistingClaimIsUsedDirectlyAndNotOperatorManaged() {
+        var registry = deserialize("k8s/examples/gitops/example-pull-existing-claim.yaml");
+        lastRegistry = registry;
+        var envVars = new LinkedHashMap<String, EnvVar>();
+        var deployment = createDeployment();
+
+        GitOps.configureGitOps(registry, deployment, envVars);
+
+        var podSpec = deployment.getSpec().getTemplate().getSpec();
+        var volume = podSpec.getVolumes().stream()
+                .filter(v -> "gitops-repos".equals(v.getName())).findFirst();
+        assertThat(volume).isPresent();
+        assertThat(volume.get().getPersistentVolumeClaim()).isNotNull();
+        assertThat(volume.get().getPersistentVolumeClaim().getClaimName()).isEqualTo("my-gitops-pvc");
+
+        // The operator doesn't own/manage a PVC the user pointed it at
+        assertThat(GitOps.isOperatorManagedPersistentVolumeClaim(registry)).isFalse();
+
+        // Persistence still enforces single replica and Recreate, even with an existingClaim
+        assertThat(deployment.getSpec().getReplicas()).isEqualTo(1);
+        assertThat(deployment.getSpec().getStrategy().getType()).isEqualTo("Recreate");
+    }
+
+    @Test
+    void testPersistenceEnforcesSingleReplicaEvenInPullMode() {
+        var registry = deserialize("k8s/examples/gitops/example-pull-existing-claim.yaml");
+        lastRegistry = registry;
+        registry.getSpec().getApp().setReplicas(3);
+        var envVars = new LinkedHashMap<String, EnvVar>();
+        var deployment = createDeployment();
+        deployment.getSpec().setReplicas(3);
+
+        GitOps.configureGitOps(registry, deployment, envVars);
+
+        assertThat(deployment.getSpec().getReplicas()).isEqualTo(1);
+        assertThat(deployment.getSpec().getStrategy().getType()).isEqualTo("Recreate");
+
+        var validationManager = StatusManager.get(registry)
+                .getConditionManager(ValidationErrorConditionManager.class);
+        assertThat(validationManager.getErrors()).containsExactly(GitOps.ERROR_PERSISTENCE_MULTI_REPLICA);
+    }
+
+    @Test
+    void testPersistenceWithAutoscalingRecordsPersistenceSpecificError() {
+        var registry = deserialize("k8s/examples/gitops/example-pull-existing-claim.yaml");
+        lastRegistry = registry;
+        registry.getSpec().getApp().setAutoscaling(AutoscalingSpec.builder()
+                .enabled(true).minReplicas(1).maxReplicas(5).build());
+        var envVars = new LinkedHashMap<String, EnvVar>();
+        var deployment = createDeployment();
+
+        GitOps.configureGitOps(registry, deployment, envVars);
+
+        assertThat(deployment.getSpec().getReplicas()).isEqualTo(1);
+        assertThat(deployment.getSpec().getStrategy().getType()).isEqualTo("Recreate");
+
+        var validationManager = StatusManager.get(registry)
+                .getConditionManager(ValidationErrorConditionManager.class);
+        assertThat(validationManager.getErrors()).containsExactly(GitOps.ERROR_PERSISTENCE_AUTOSCALING);
+    }
+
+    @Test
+    void testNoVolumeChangeWhenPersistenceIsNotConfigured() {
+        var registry = deserialize("k8s/examples/gitops/example-pull-https.yaml");
+        var envVars = new LinkedHashMap<String, EnvVar>();
+        var deployment = createDeployment();
+
+        GitOps.configureGitOps(registry, deployment, envVars);
+
+        var volume = deployment.getSpec().getTemplate().getSpec().getVolumes().stream()
+                .filter(v -> "gitops-repos".equals(v.getName())).findFirst();
+        assertThat(volume).isPresent();
+        assertThat(volume.get().getEmptyDir()).isNotNull();
+        assertThat(volume.get().getPersistentVolumeClaim()).isNull();
+        assertThat(GitOps.isOperatorManagedPersistentVolumeClaim(registry)).isFalse();
+
+        // No fsGroup is set without persistence: the emptyDir case doesn't need it.
+        assertThat(deployment.getSpec().getTemplate().getSpec().getSecurityContext()).isNull();
+    }
+
+    @Test
+    void testPersistenceSetsFsGroupByDefault() {
+        var registry = deserialize("k8s/examples/gitops/example-push-persistent.yaml");
+        lastRegistry = registry;
+        var envVars = new LinkedHashMap<String, EnvVar>();
+        var deployment = createDeployment();
+
+        GitOps.configureGitOps(registry, deployment, envVars);
+
+        var securityContext = deployment.getSpec().getTemplate().getSpec().getSecurityContext();
+        assertThat(securityContext).isNotNull();
+        assertThat(securityContext.getFsGroup()).isEqualTo(0L);
+    }
+
+    @Test
+    void testPersistenceSetsFsGroupForExistingClaimToo() {
+        var registry = deserialize("k8s/examples/gitops/example-pull-existing-claim.yaml");
+        lastRegistry = registry;
+        var envVars = new LinkedHashMap<String, EnvVar>();
+        var deployment = createDeployment();
+
+        GitOps.configureGitOps(registry, deployment, envVars);
+
+        var securityContext = deployment.getSpec().getTemplate().getSpec().getSecurityContext();
+        assertThat(securityContext).isNotNull();
+        assertThat(securityContext.getFsGroup()).isEqualTo(0L);
+    }
+
+    @Test
+    void testManagePermissionsFalseDisablesFsGroup() {
+        var registry = deserialize("k8s/examples/gitops/example-push-persistent.yaml");
+        lastRegistry = registry;
+        registry.getSpec().getApp().getStorage().getGitops().getPersistence().setManagePermissions(false);
+        var envVars = new LinkedHashMap<String, EnvVar>();
+        var deployment = createDeployment();
+
+        GitOps.configureGitOps(registry, deployment, envVars);
+
+        assertThat(deployment.getSpec().getTemplate().getSpec().getSecurityContext()).isNull();
+    }
+
+    @Test
+    void testUserSuppliedFsGroupIsNotOverridden() {
+        var registry = deserialize("k8s/examples/gitops/example-push-persistent.yaml");
+        lastRegistry = registry;
+        var envVars = new LinkedHashMap<String, EnvVar>();
+        var deployment = createDeployment();
+        // Simulate a user-supplied securityContext.fsGroup via podTemplateSpec, already merged
+        // into the deployment before GitOps.configureGitOps() runs.
+        deployment.getSpec().getTemplate().getSpec().setSecurityContext(
+                new PodSecurityContextBuilder().withFsGroup(2000L)
+                        .build());
+
+        GitOps.configureGitOps(registry, deployment, envVars);
+
+        assertThat(deployment.getSpec().getTemplate().getSpec().getSecurityContext().getFsGroup())
+                .isEqualTo(2000L);
+    }
+
 
     private ApicurioRegistry3 deserialize(String path) {
         return ResourceFactory.deserialize(path, ApicurioRegistry3.class, CLASS_LOADER);

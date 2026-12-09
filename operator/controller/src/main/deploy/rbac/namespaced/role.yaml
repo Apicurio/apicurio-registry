@@ -124,6 +124,19 @@ rules:
       - watch
 
   - apiGroups:
+      - ''
+    resources:
+      - persistentvolumeclaims
+    verbs:
+      - create
+      - delete
+      - get
+      - list
+      - patch
+      - update
+      - watch
+
+  - apiGroups:
       - coordination.k8s.io
     resources:
       - leases

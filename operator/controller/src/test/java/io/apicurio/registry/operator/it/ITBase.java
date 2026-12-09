@@ -76,6 +76,7 @@ public abstract class ITBase implements OperatorTestContext {
     public static final String INGRESS_HOST_PROP = "test.operator.ingress-host";
     public static final String INGRESS_SKIP_PROP = "test.operator.ingress-skip";
     public static final String REMOTE_DEBUG_PROP = "test.operator.remote-debug-enabled";
+    public static final String GITOPS_PV_STORAGE_CLASS_PROP = "test.operator.gitops.pv.storage-class";
     public static final String CLEANUP = "test.operator.cleanup-enabled";
     public static final String CRD_FILE = "../model/target/classes/META-INF/fabric8/apicurioregistries3.registry.apicur.io-v1.yml";
     public static final String REMOTE_TESTS_INSTALL_FILE = "test.operator.install-file";
@@ -267,6 +268,41 @@ public abstract class ITBase implements OperatorTestContext {
         });
 
         return rval.get();
+    }
+
+    /**
+     * Whether the given {@code StorageClass} (or the cluster's default, if {@code storageClassName}
+     * is {@code null}) is backed by a CSI driver that advertises {@code fsGroupPolicy: File}.
+     * <p>
+     * {@code fsGroup} is only actually honored by the kubelet for CSI volumes whose driver opts into
+     * it -- it is unconditionally skipped for {@code hostPath} and {@code local} volumes, which is
+     * exactly what both of this project's usual test clusters default to (kind's bundled
+     * {@code local-path-provisioner} and minikube's {@code storage-provisioner} addon are both
+     * {@code hostPath}-backed). A test asserting PVC filesystem-permission behavior against either
+     * would either silently pass for the wrong reason (both also happen to provision
+     * world-writable directories) or fail for an environment limitation that has nothing to do with
+     * the code under test. Callers should treat {@code false} as a reason to skip via
+     * {@link org.junit.jupiter.api.Assumptions#assumeTrue(boolean, java.util.function.Supplier)},
+     * not as a test failure.
+     */
+    protected boolean storageClassSupportsFsGroup(String storageClassName) {
+        var storageClass = storageClassName != null
+                ? client.storage().v1().storageClasses().withName(storageClassName).get()
+                : client.storage().v1().storageClasses().list().getItems().stream()
+                        .filter(sc -> "true".equals(sc.getMetadata().getAnnotations()
+                                .get("storageclass.kubernetes.io/is-default-class")))
+                        .findFirst().orElse(null);
+        if (storageClass == null) {
+            return false;
+        }
+        var driver = client.storage().v1().csiDrivers().withName(storageClass.getProvisioner()).get();
+        if (driver == null) {
+            // Not a CSI provisioner at all (e.g. local-path-provisioner's "rancher.io/local-path",
+            // or minikube's "k8s.io/minikube-hostpath") -- no CSIDriver object exists to check, and
+            // the volumes these produce are explicitly excluded from fsGroup handling.
+            return false;
+        }
+        return "File".equals(driver.getSpec().getFsGroupPolicy());
     }
 
     private void configureRestAssured() {

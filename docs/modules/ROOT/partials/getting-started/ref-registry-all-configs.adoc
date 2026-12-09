@@ -1646,6 +1646,11 @@ The following {registry} configuration options are available for each component 
 |`system:source`
 |`3.2.0`
 |Label key used to tag imported artifacts and groups with their source ID (e.g., repository ID). Set to empty string to disable. _(experimental)_
+|`apicurio.polling-storage.stale-after`
+|`duration`
+|`PT5M`
+|`3.4.0`
+|How long this storage may go without a successful sync before it reports not ready, so a Kubernetes readiness probe notices a sync source that has stopped working (for example a dead sidecar container) instead of silently serving stale data forever. The default is intentionally well above the default poll period and debounce windows combined, to avoid false positives under normal load; lower it if you configure a much shorter poll period or debounce window. _(experimental)_
 |`apicurio.sql.db-schema`
 |`string`
 |`*`

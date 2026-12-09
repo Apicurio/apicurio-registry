@@ -422,9 +422,36 @@ public abstract class AbstractPollingRegistryStorage<MARKER extends SourceMarker
 
     @Override
     public boolean isReady() {
-        return isReady;
+        return isReady && !isStale();
     }
 
+    /**
+     * Whether this storage has gone too long without a successful sync to still be
+     * considered ready, per {@link PollingStorageConfig#getStaleAfter()}.
+     * <p>
+     * Before this check existed, {@code isReady()} latched {@code true} forever after the
+     * first successful load: a sync source that stopped working afterward (a load that keeps
+     * failing, or -- less obviously -- a sidecar container that died and stopped producing
+     * any changes to poll at all) left the registry reporting healthy while silently serving
+     * increasingly stale data, with nothing but {@code /admin/gitops/status} and the logs (which
+     * no standard Kubernetes probe reads) showing it.
+     */
+    private boolean isStale() {
+        var lastSuccessfulSync = status.getLastSuccessfulSync();
+        if (lastSuccessfulSync == null) {
+            // Never synced yet; isReady already covers that case (still false), nothing to add.
+            return false;
+        }
+        return Instant.now().isAfter(lastSuccessfulSync.plus(pollingConfig.getStaleAfter()));
+    }
+
+    /**
+     * Always {@code true}: a stale sync source means this storage's data may be out of date,
+     * not that the registry process itself is broken. Reflecting staleness in {@link #isReady()}
+     * (a Kubernetes readiness check, which only stops routing traffic here) rather than here (a
+     * liveness check, which restarts the pod) avoids restart loops that wouldn't fix an external
+     * problem like a dead sidecar or an unreachable Git remote.
+     */
     @Override
     public boolean isAlive() {
         return true;

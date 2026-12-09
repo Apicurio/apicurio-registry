@@ -57,6 +57,17 @@ public abstract class AbstractPollingStorageConfig implements PollingStorageConf
     @Getter
     Duration debounceMaxWaitPeriod;
 
+    @ConfigProperty(name = "apicurio.polling-storage.stale-after", defaultValue = "PT5M")
+    @Info(category = CATEGORY_STORAGE, experimental = true, description = """
+            How long this storage may go without a successful sync before it reports not \
+            ready, so a Kubernetes readiness probe notices a sync source that has stopped \
+            working (for example a dead sidecar container) instead of silently serving \
+            stale data forever. The default is intentionally well above the default poll \
+            period and debounce windows combined, to avoid false positives under normal \
+            load; lower it if you configure a much shorter poll period or debounce window.""", availableSince = "3.4.0")
+    @Getter
+    Duration staleAfter;
+
     @ConfigProperty(name = "apicurio.polling-storage.file-suffixes", defaultValue = "registry,ar")
     @Info(category = CATEGORY_STORAGE, experimental = true, description = """
             Comma-separated list of file suffixes that identify registry metadata files. \

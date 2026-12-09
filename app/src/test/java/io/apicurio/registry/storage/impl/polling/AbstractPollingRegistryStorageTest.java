@@ -18,6 +18,7 @@ import io.apicurio.registry.storage.impl.polling.sql.BlueSqlStorage;
 import io.apicurio.registry.storage.impl.polling.sql.GreenSqlStorage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
@@ -183,6 +184,73 @@ class AbstractPollingRegistryStorageTest {
         assertEquals(PollingStorageStatus.SyncState.ERROR, storage.status().getSyncState());
         assertEquals(1, storage.status().getErrors().size());
         assertEquals("artifact.yaml: invalid content", storage.status().getErrors().get(0).detail());
+    }
+
+    @Test
+    void notReadyBeforeFirstSuccessfulLoad() throws Exception {
+        when(pollingDataSourceManager.poll())
+                .thenReturn(PollingResult.noChanges(new TestMarker()));
+
+        storage.refresh();
+
+        assertFalse(storage.isReady());
+    }
+
+    @Test
+    void readyShortlyAfterASuccessfulLoad() throws Exception {
+        when(pollingConfig.getStaleAfter()).thenReturn(Duration.ofMinutes(5));
+        when(pollingDataSourceManager.poll())
+                .thenReturn(PollingResult.withChanges(new TestMarker(), List.of(), () -> { }));
+        when(pollingDataSourceManager.process(any(), any()))
+                .thenReturn(PollingProcessingResult.success(0, 0, 0));
+
+        // First refresh: polls, loads into the inactive storage, moves to READY_TO_SWITCH.
+        // Second refresh: performs the blue-green switch itself, which is what sets isReady.
+        storage.refresh();
+        storage.refresh();
+
+        assertTrue(storage.isReady());
+    }
+
+    @Test
+    void notReadyOnceTheLastSuccessfulSyncIsOlderThanStaleAfter() throws Exception {
+        when(pollingConfig.getStaleAfter()).thenReturn(Duration.ofMinutes(5));
+        when(pollingDataSourceManager.poll())
+                .thenReturn(PollingResult.withChanges(new TestMarker(), List.of(), () -> { }));
+        when(pollingDataSourceManager.process(any(), any()))
+                .thenReturn(PollingProcessingResult.success(0, 0, 0));
+
+        storage.refresh();
+        storage.refresh();
+        assertTrue(storage.isReady());
+
+        // Simulate time passing with no further successful sync: back-date lastSuccessfulSync
+        // past the stale-after threshold, as a dead sidecar or a load that keeps failing would.
+        setField("status", storage.status().toBuilder()
+                .lastSuccessfulSync(Instant.now().minus(Duration.ofMinutes(10)))
+                .build());
+
+        assertFalse(storage.isReady());
+    }
+
+    @Test
+    void stillAliveWhileStale() throws Exception {
+        when(pollingConfig.getStaleAfter()).thenReturn(Duration.ofMinutes(5));
+        when(pollingDataSourceManager.poll())
+                .thenReturn(PollingResult.withChanges(new TestMarker(), List.of(), () -> { }));
+        when(pollingDataSourceManager.process(any(), any()))
+                .thenReturn(PollingProcessingResult.success(0, 0, 0));
+
+        storage.refresh();
+        storage.refresh();
+        setField("status", storage.status().toBuilder()
+                .lastSuccessfulSync(Instant.now().minus(Duration.ofMinutes(10)))
+                .build());
+
+        assertFalse(storage.isReady());
+        // isAlive() is not affected by staleness: a stale sync source means the data may be
+        // out of date, not that the registry process itself is broken. See isAlive()'s javadoc.
+        assertTrue(storage.isAlive());
     }
 
     private static class TestStorage extends AbstractPollingRegistryStorage<TestMarker> {

@@ -416,7 +416,7 @@ The `spec.app.storage` section configures the storage backend for {registry}.
 |None
 
 |`gitops`
-|GitOps storage configuration (read-only). Required when `type` is `gitops`
+|GitOps storage configuration (read-only, experimental). Required when `type` is `gitops`
 |xref:git-ops-spec_{context}[GitOpsSpec]
 |None
 |===
@@ -736,7 +736,7 @@ spec:
 
 NOTE: KubernetesOps storage is read-only. All changes must be made by creating or updating ConfigMaps. For more details on ConfigMap format and RBAC requirements, see the additional resources.
 
-Configure GitOps storage (read-only). Loads registry data from Git repositories through a sync container:
+Configure GitOps storage (read-only, experimental). Loads registry data from Git repositories through a sync container:
 
 .GitOpsSpec
 [id="git-ops-spec_{context}",cols="1,2,1,2",options="header"]
@@ -833,6 +833,8 @@ Configure GitOps storage (read-only). Loads registry data from Git repositories 
 |xref:secret-key-ref_{context}[SecretKeyRef]
 |None
 |===
+
+IMPORTANT: GitOps storage is an experimental feature. The operator enables the experimental features gate when you configure this storage type.
 
 Example with pull mode over HTTPS:
 [source,yaml]

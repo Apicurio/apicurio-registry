@@ -60,7 +60,7 @@ A third section, `spec.consolePlugin`, enables the OpenShift Console plugin.
 * *KafkaSQL* - Stores data in Apache Kafka topics, with an embedded H2 database as a local SQL store that {registry} rebuilds from the Kafka journal on each startup. Suitable for production deployments when you configure persistent Kafka storage.
 * *KubernetesOps* - Read-only storage that loads registry data from Kubernetes ConfigMaps. Suitable for
 Kubernetes-native and GitOps workflows. This is an experimental feature.
-* *GitOps* - Read-only storage that loads registry data from Git repositories.
+* *GitOps* - Read-only storage that loads registry data from Git repositories. This is an experimental feature.
 
 IMPORTANT: The default embedded H2 configuration is not suitable for production environments. Configure a storage type (`postgresql`, `mysql`, `kafkasql`, or `kubernetesops`) for production use.
 
@@ -535,6 +535,8 @@ REST API or web console.
 
 [role="_abstract"]
 Deploy {registry} with GitOps storage. GitOps is a read-only storage variant that loads registry data from one or more Git repositories. The {operator} adds a sync container, `apicurio-registry-gitops-sync`, to the {registry} pod. The sync container keeps a clone of each repository on a volume that both containers mount at `/repos`.
+
+IMPORTANT: GitOps storage is an *experimental* feature. The {operator} enables the experimental features gate when you configure this storage type.
 
 .Prerequisites
 * You must have cluster administrator access to {kubernetes-with-article} cluster.

@@ -6,6 +6,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 
 import static io.apicurio.common.apps.config.ConfigPropertyCategory.CATEGORY_STORAGE;
 
@@ -29,7 +30,12 @@ public abstract class AbstractPollingStorageConfig implements PollingStorageConf
             from content hashes and artifact coordinates if not explicitly specified. \
             When disabled, missing IDs cause an error. \
             Generated IDs use the upper half of positive longs (above Long.MAX_VALUE/2), \
-            leaving the lower half for user-specified IDs.""", availableSince = "3.2.0")
+            leaving the lower half for user-specified IDs. \
+            Serializers embed these IDs into every message they produce, so an unintended change \
+            to how they're generated breaks every message already produced with the old ones; \
+            see "Pinning deterministic content and global IDs" in the GitOps storage guide for \
+            when and how to pin them explicitly.""",
+            availableSince = "3.2.0")
     @Getter
     boolean deterministicIdGenerationEnabled;
 
@@ -56,6 +62,39 @@ public abstract class AbstractPollingStorageConfig implements PollingStorageConf
             Set to PT0S for no maximum.""", availableSince = "3.2.0")
     @Getter
     Duration debounceMaxWaitPeriod;
+
+    @ConfigProperty(name = "apicurio.polling-storage.stale-after-duration")
+    @Info(category = CATEGORY_STORAGE, experimental = true, description = """
+            How long this storage may go without a successful poll of the sync source before \
+            it reports not ready, so a Kubernetes readiness probe notices a sync source that \
+            has stopped working (for example a dead sidecar container) instead of silently \
+            serving stale data forever. Defaults to 3 times the sum of the poll period and the \
+            debounce max-wait period, which scales automatically if you change those; set this \
+            explicitly to override the computed default.""",
+            availableSince = "3.4.0")
+    Optional<Duration> staleAfterDuration;
+
+    /**
+     * Not {@code @Getter}: unlike the other properties here, this one has a computed default
+     * (see the field's {@code @Info} description) rather than a fixed one expressible in
+     * {@code @ConfigProperty}'s {@code defaultValue}, since it depends on other properties in
+     * this same class.
+     */
+    @Override
+    public Duration getStaleAfter() {
+        return staleAfterDuration.orElseGet(() -> getPollPeriod().plus(getDebounceMaxWaitPeriod()).multipliedBy(3));
+    }
+
+    @ConfigProperty(name = "apicurio.polling-storage.stale-readiness-enabled", defaultValue = "true")
+    @Info(category = CATEGORY_STORAGE, experimental = true, description = """
+            Whether a stale sync source (see apicurio.polling-storage.stale-after-duration) makes \
+            this storage report not ready. When disabled, readiness depends only on whether the \
+            initial load has completed, and the registry keeps serving its last successfully \
+            loaded data indefinitely, the same as it did before this check existed in 3.4. \
+            Disable this if you'd rather a readiness probe never stop routing traffic here \
+            over a stale sync source.""", availableSince = "3.4.0")
+    @Getter
+    boolean staleReadinessEnabled;
 
     @ConfigProperty(name = "apicurio.polling-storage.file-suffixes", defaultValue = "registry,ar")
     @Info(category = CATEGORY_STORAGE, description = """

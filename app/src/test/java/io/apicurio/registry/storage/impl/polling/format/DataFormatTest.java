@@ -303,6 +303,16 @@ class DataFormatTest {
         }
 
         @Override
+        public Duration getStaleAfter() {
+            return Duration.ofMinutes(5);
+        }
+
+        @Override
+        public boolean isStaleReadinessEnabled() {
+            return true;
+        }
+
+        @Override
         public boolean isRequireRegistryConfig() {
             return false;
         }

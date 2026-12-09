@@ -1,0 +1,9 @@
+$type: artifact-v1
+registryIds: [test]
+groupId: default
+artifactId: widget
+artifactType: AVRO
+versions:
+  - version: "1"
+    state: ENABLED
+    content: ./content/widget-source.txt

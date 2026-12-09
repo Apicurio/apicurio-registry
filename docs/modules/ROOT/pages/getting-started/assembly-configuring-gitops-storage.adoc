@@ -187,6 +187,50 @@ ifdef::service-registry-downstream[]
 endif::[]
 
 
+[id="gitops-pinning-deterministic-ids_{context}"]
+== Pinning deterministic content and global IDs
+
+:_mod-docs-content-type: CONCEPT
+
+[role="_abstract"]
+When a `content-v1` file omits `contentId`, or an `artifact-v1` version omits `globalId`, the registry generates one deterministically from the content or from the artifact's coordinates, as long as `apicurio.polling-storage.deterministic-ids-enabled` (the default) is `true`. The same input always generates the same ID, so this is reproducible across registries and restarts. This is a convenience: it saves you from assigning and tracking IDs yourself for every version, which is why it's the default.
+
+It matters once a client has actually used a generated ID. The default serializer configuration embeds `contentId`/`globalId` into every message it produces, so a message that exists with one of these IDs inside it has to keep resolving to the same content indefinitely. (Serializers that use the group/artifact/version coordinates instead, through the `GAV` ID handling strategy, don't depend on the generated IDs at all, and aren't affected by anything in this section.) The generator's algorithm is a compatibility contract for that reason, and while we take care to keep it stable and will document any changes in release notes, we can't guarantee that an unintended change our tests miss wouldn't occur. `contentId` specifically is generated from the content *as stored*, which for some schema files means after an internal YAML-to-JSON conversion step, not from your file's bytes as committed (see "Which files this affects" below) -- a dependency upgrade that changes that conversion's output could regenerate different IDs for the same logical content without us intending it to.
+
+[IMPORTANT]
+====
+If the generator's output for existing content ever changes, every message already produced with the old ID would need to keep resolving using that old value, and pinning IDs explicitly, as described below, is the only way to make a given version's ID permanently independent of the generator. Read the release notes carefully before every upgrade for anything affecting generated IDs, and make pinning a regular practice, at least before you upgrade to a new version, rather than something you only do when a change is called out.
+====
+
+=== Which files this affects
+
+The risk above only applies to content stored as genuine YAML syntax that isn't already a JSON object or XML document. Most schema files (`.avsc`, `.json`, and `.yaml`/`.yml` files that already contain a JSON object) are unaffected, since the registry hashes them as committed. To check whether a specific version is affected, look at its content as stored in the repository: if it starts with `{` or `<`, it's unaffected; if it's written in plain YAML key-value syntax with no such starting character, the registry converts it before hashing, and you should treat that version's `contentId` as part of what you pin. If you're unsure, pinning costs little, so when in doubt, pin it.
+
+=== Pinning procedure
+
+It's good practice to pin a version's IDs explicitly once you've started relying on them, even when release notes don't call out a change to the generator -- not because we expect to change it carelessly, but because pinning removes the dependency entirely, for good, with little effort. Consider doing it in particular before a minor-version upgrade.
+
+. For each artifact version that doesn't already have an explicit ID, look up its current `contentId` and `globalId`. The version metadata endpoint returns both:
++
+[source,bash]
+----
+$ curl http://localhost:8080/apis/registry/v3/groups/my-schemas/artifacts/order-event/versions/1.0.0
+----
++
+or use the CLI:
++
+[source,bash]
+----
+$ acr version get 1.0.0 -g my-schemas -a order-event
+----
+
+. Add the returned values to the corresponding files in your GitOps repository: `contentId` in the version's `content-v1` file (create one if the version doesn't have one yet, and point the artifact version's `contentMetadata` field at it), and `globalId` directly on the artifact version entry in its `artifact-v1` file.
+
+. Commit and push. On the next load, the registry uses your explicit values instead of generating them, so they're fixed from that point on regardless of any future change to the generator.
+
+This is a one-time, per-version action: once an ID is explicit in the repository, it no longer depends on the generator at all.
+
+
 [id="gitops-data-format-versions_{context}"]
 == GitOps data format versions
 
@@ -343,7 +387,7 @@ volumes:
 $ curl http://localhost:8080/apis/registry/v3/admin/gitops/status
 ----
 +
-The registry reports not ready on its readiness probe until the first load succeeds. After the first successful load, it stays ready even if a later load fails, and it keeps serving the last successfully loaded data. With the default poll and debounce settings, expect a new commit to become visible after roughly 20 to 30 seconds.
+The registry reports not ready on its readiness probe until the first load succeeds. After the first successful load, it stays ready as long as the sync source keeps being pollable at all, even if a later load fails on bad data (that's surfaced through `/admin/gitops/status`'s errors instead, since the previously loaded data is still valid and still served) or if nothing has changed to load in a while (normal when the source is simply idle). If the sync source itself stops responding to polls for longer than `apicurio.polling-storage.stale-after-duration` (three times the sum of the poll period and the debounce max-wait period, by default) -- for example a dead sync sidecar, or an unreachable Git remote -- the registry reports not ready again, so a Kubernetes readiness probe stops routing traffic to it until syncing recovers. This does not affect liveness: a stale sync source doesn't restart the pod, since a restart wouldn't fix an external problem like a dead sidecar. Set `apicurio.polling-storage.stale-readiness-enabled` to `false` to disable this check entirely and always report ready once the initial load has completed, if you'd rather keep serving the last successfully loaded data regardless of how long ago it synced. With the default poll and debounce settings, expect a new commit to become visible after roughly 20 to 30 seconds.
 
 ifndef::service-registry-downstream[]
 [role="_additional-resources"]
@@ -629,6 +673,14 @@ You configure GitOps storage with {registry} configuration properties for the re
 | `apicurio.polling-storage.debounce.max-wait-period` (`APICURIO_POLLING_STORAGE_DEBOUNCE_MAX_WAIT_PERIOD`)
 | `PT90S`
 | Maximum time to wait for changes to settle before a load is forced. `PT0S` means no maximum.
+
+| `apicurio.polling-storage.stale-after-duration` (`APICURIO_POLLING_STORAGE_STALE_AFTER_DURATION`)
+| 3 times the sum of `poll-period` and `debounce.max-wait-period` (`PT5M` under the other stock defaults)
+| How long the registry may go without a successful poll of the sync source before its readiness probe reports not ready. Scales automatically with the poll period and debounce max-wait period unless set explicitly.
+
+| `apicurio.polling-storage.stale-readiness-enabled` (`APICURIO_POLLING_STORAGE_STALE_READINESS_ENABLED`)
+| `true`
+| Whether `apicurio.polling-storage.stale-after-duration` affects the readiness probe at all. Set to `false` to always report ready once the initial load has completed, and keep serving the last successfully loaded data indefinitely, regardless of how long ago the sync source was last reachable.
 
 | `apicurio.polling-storage.file-suffixes` (`APICURIO_POLLING_STORAGE_FILE_SUFFIXES`)
 | `registry,ar`

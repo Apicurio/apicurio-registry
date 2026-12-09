@@ -17,6 +17,7 @@ import io.vertx.core.http.HttpClientOptions;
 import io.vertx.core.http.HttpClientRequest;
 import io.vertx.core.http.HttpClientResponse;
 import io.vertx.core.http.HttpMethod;
+import io.vertx.core.http.PoolOptions;
 import io.vertx.core.http.RequestOptions;
 import io.vertx.core.net.SocketAddress;
 import jakarta.annotation.PostConstruct;
@@ -116,13 +117,14 @@ public class PeerSearchClient {
     @PostConstruct
     void init() {
         HttpClientOptions options = new HttpClientOptions()
-                .setMaxPoolSize(CONNECTIONS_PER_PEER)
-                .setMaxWaitQueueSize(QUEUED_REQUESTS_PER_PEER)
                 .setKeepAliveTimeout(KEEP_ALIVE_SECONDS)
                 .setConnectTimeout((int) Math.min(config.getSearchPeerTimeoutMs(), Integer.MAX_VALUE))
                 .setVerifyHost(true);
         optionsCustomizer.accept(options);
-        httpClient = vertx.createHttpClient(options);
+        PoolOptions poolOptions = new PoolOptions()
+                .setHttp1MaxSize(CONNECTIONS_PER_PEER)
+                .setMaxWaitQueueSize(QUEUED_REQUESTS_PER_PEER);
+        httpClient = vertx.createHttpClient(options, poolOptions);
 
         int maxCalls = Math.max(1, config.getSearchMaxConcurrentCalls());
         slots = new Semaphore(maxCalls);

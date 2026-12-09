@@ -85,7 +85,7 @@ class ConfiguredContentAccepterWebhookTest {
                     return;
             }
             req.response().setStatusCode(200).putHeader("content-type", "application/json").end(response);
-        })).listen(0, result -> {
+        })).listen(0).onComplete(result -> {
             if (result.failed()) {
                 ready.completeExceptionally(result.cause());
                 return;

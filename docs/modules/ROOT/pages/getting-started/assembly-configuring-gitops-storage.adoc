@@ -733,6 +733,8 @@ All GitOps storage properties are experimental and require `apicurio.features.ex
 [role="_abstract"]
 The registry provides administrative REST endpoints for GitOps storage under the `/apis/registry/v3/admin/gitops` path. The endpoints return an HTTP `409` response when a different storage variant is active.
 
+When role-based authorization is enabled, `GET /admin/gitops/status` requires read access, and all other GitOps endpoints require the `sr-admin` role. In {registry} 3.3, listing validation tasks and reading a validation task required only read access.
+
 .GitOps management endpoints
 [cols="3,1,3", options="header"]
 |===
@@ -996,25 +998,7 @@ env:
         key: hmac-key
 ----
 
-With the {operator}, place the same `env` entry under `spec.app.env` in the ApicurioRegistry CR:
-
-[source,yaml]
-----
-apiVersion: registry.apicur.io/v1
-kind: ApicurioRegistry3
-metadata:
-  name: my-registry
-spec:
-  app:
-    env:
-      - name: APICURIO_GITOPS_VALIDATE_HMAC_KEY
-        valueFrom:
-          secretKeyRef:
-            name: registry-gitops-hmac
-            key: hmac-key
-----
-
-Operator-managed HMAC key distribution is tracked in link:https://github.com/Apicurio/apicurio-registry/issues/11189[#11189].
+With the {operator}, you do not need to supply the key. For every ApicurioRegistry3 custom resource that uses GitOps storage, the {operator} creates a Secret named `<custom_resource_name>-gitops-validate-hmac` that holds a random 32-byte key under the `hmac-key` key, and sets `APICURIO_GITOPS_VALIDATE_HMAC_KEY` from that Secret. The {operator} generates the key once and reuses it on later reconciliations, so existing task IDs stay valid. To use your own key instead, add the `env` entry from the previous example under `spec.app.env`. A value in `spec.app.env` takes precedence over the Secret that the {operator} creates.
 
 *Grace period*
 

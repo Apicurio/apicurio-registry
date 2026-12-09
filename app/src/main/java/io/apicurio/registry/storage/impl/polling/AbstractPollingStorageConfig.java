@@ -30,16 +30,10 @@ public abstract class AbstractPollingStorageConfig implements PollingStorageConf
             When disabled, missing IDs cause an error. \
             Generated IDs use the upper half of positive longs (above Long.MAX_VALUE/2), \
             leaving the lower half for user-specified IDs. \
-            Serializers embed these IDs into every message they produce, so once a message \
-            exists with one, it must keep resolving to the same content indefinitely: an \
-            upgrade that silently changes how an ID is generated would be indistinguishable, \
-            for already-produced messages, from data corruption. Before a minor-version \
-            upgrade, or whenever release notes call it out, pin the current IDs explicitly: \
-            look up each version's current contentId/globalId (for example, with the version \
-            metadata endpoint, GET /groups/<groupId>/artifacts/<artifactId>/versions/<version>, \
-            or with the CLI), write them into the corresponding content/version entries in \
-            *.registry.yaml, and commit, so future loads use the fixed values instead of \
-            regenerating them.""",
+            Serializers embed these IDs into every message they produce, so an unintended change \
+            to how they're generated breaks every message already produced with the old ones; \
+            see "Pinning deterministic content and global IDs" in the GitOps storage guide for \
+            when and how to pin them explicitly.""",
             availableSince = "3.2.0")
     @Getter
     boolean deterministicIdGenerationEnabled;

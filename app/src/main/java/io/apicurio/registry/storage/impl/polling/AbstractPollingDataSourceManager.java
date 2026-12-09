@@ -604,9 +604,10 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
         try {
             String contentType = detectContentType(dataFile.getPath(), ContentTypes.APPLICATION_JSON);
 
-            // Only convert YAML to JSON for file types that should be stored as JSON
-            // (e.g., .avsc, .json, or files with no YAML extension).
-            // Preserve YAML content as-is for .yaml/.yml files to avoid lossy conversion.
+            // Convert YAML to JSON only for content written in genuine YAML syntax that isn't
+            // already JSON-object- or XML-shaped: isParsableYaml() rejects anything starting with
+            // `{` or `<`, so most .avsc/.json files (and .yaml/.yml files that happen to contain
+            // a JSON object) are hashed as committed, not converted.
             //
             // COMPATIBILITY WARNING: `data` after this point is what contentId/contentHash are
             // computed from (see resolveContentId() below), not the source file's own bytes.
@@ -684,8 +685,10 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
     /**
      * Resolves the {@code contentId} to store: an explicit one from the metadata file if given,
      * otherwise a generated one. {@code data} here is already the post-{@code yamlToJson()}
-     * bytes for most file types (see the call site in {@link #processVersionContent}) -- changing
-     * what reaches this method changes the generated contentId. See DeterministicIdGenerator's
+     * bytes for content written in genuine YAML syntax that isn't already JSON-object- or
+     * XML-shaped (see the call site in {@link #processVersionContent}); most schema files (JSON
+     * objects) are unaffected and reach this method as committed. Either way, changing what
+     * reaches this method changes the generated contentId. See DeterministicIdGenerator's
      * Javadoc and "Deterministic ID stability" in docs/dev/compatibility.md.
      */
     private Long resolveContentId(ProcessingState state, PollingDataFile dataFile,

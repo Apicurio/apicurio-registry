@@ -65,6 +65,10 @@ class GitOpsDeterministicIdConversionTest {
         // change to the conversion's formatting shows up as a test failure, not a passing test
         // that silently agrees with itself.
         assertEquals(7195453880826278190L, version.getContentId());
+        // Pinned: DeterministicIdGenerator.globalId("default", "widget", "1") -- globalId goes
+        // through a separate wiring path (importVersion()) than contentId, so this catches a
+        // regression there too, e.g. swapped groupId/artifactId/version arguments.
+        assertEquals(8767496395779042892L, version.getGlobalId());
     }
 
     @Test
@@ -74,5 +78,7 @@ class GitOpsDeterministicIdConversionTest {
         // committed (no yamlToJson() conversion -- it starts with '{', so isParsableYaml()
         // rejects it).
         assertEquals(6610257046594900777L, version.getContentId());
+        // Pinned: DeterministicIdGenerator.globalId("default", "gadget", "1").
+        assertEquals(5142065455057617844L, version.getGlobalId());
     }
 }

@@ -39,9 +39,11 @@ public final class DeterministicIdGenerator {
      * Generates a deterministic contentId from the content bytes.
      * Same content always produces the same ID.
      * <p>
-     * <b>{@code content} must be the exact bytes to be stored</b> -- for most schema files that
-     * is the output of {@code ContentTypeUtil.yamlToJson()}, not the source file's own bytes. See
-     * this class's Javadoc before changing anything that affects what bytes callers pass here.
+     * <b>{@code content} must be the exact bytes to be stored</b> -- for content written in
+     * genuine YAML syntax that isn't already JSON-object- or XML-shaped, that's the output of
+     * {@code ContentTypeUtil.yamlToJson()}, not the source file's own bytes; most schema files
+     * (JSON objects, including most {@code .avsc}/{@code .json} files) are hashed as committed.
+     * See this class's Javadoc before changing anything that affects what bytes callers pass here.
      *
      * @param content the content bytes
      * @return a deterministic ID in the upper half of positive longs

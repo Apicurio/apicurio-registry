@@ -20,7 +20,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
       - name: Install RHOAS Guidelines linter
         run: |
           npm i @rhoas/spectral-ruleset

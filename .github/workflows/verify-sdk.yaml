@@ -36,7 +36,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: '24.23.0'
+          node-version: '24.24.0'
 
       - uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:

@@ -77,7 +77,12 @@ The registry uses the [Quarkus TLS registry](https://quarkus.io/guides/tls-regis
 With a key store set, HTTPS listens on 8443, and the management interface (port 9000: health and
 metrics) serves HTTPS too, with the same certificate. The older `QUARKUS_HTTP_SSL_CERTIFICATE_*`
 properties (for example `QUARKUS_HTTP_SSL_CERTIFICATE_KEY_STORE_FILE`) still work, but the TLS
-registry is the current way.
+registry is the current way: TLS registry settings do not apply to a server configured with the older
+properties, and the registry logs a message at startup recommending the TLS registry.
+
+With the TLS registry, HTTPS accepts only TLS 1.3 by default. `APICURIO_HTTP_SSL_PROTOCOLS` and
+`APICURIO_HTTP_SSL_CIPHER_SUITES` change the protocols and cipher suites of the HTTPS endpoint, whichever
+way it is configured.
 
 ## Mutual TLS
 

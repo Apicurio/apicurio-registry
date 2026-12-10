@@ -3,6 +3,8 @@ package io.apicurio.registry.services;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -26,5 +28,34 @@ class HttpSslConfigTest {
     @Test
     void returnsEmptyForNullGroups() {
         assertEquals(List.of(), HttpSslConfig.hybridPqNamedGroups(null));
+    }
+
+    @Test
+    void detectsLegacyHttpsKeyStoreProperty() {
+        Map<String, String> config = Map.of(
+                "quarkus.http.ssl.certificate.key-store-file", "/certs/registry.p12");
+
+        assertEquals(Optional.of("quarkus.http.ssl.certificate.key-store-file"),
+                HttpSslConfig.legacyHttpsCertificateProperty(name -> Optional.ofNullable(config.get(name))));
+    }
+
+    @Test
+    void detectsLegacyHttpsPemProperty() {
+        Map<String, String> config = Map.of(
+                "quarkus.http.ssl.certificate.files", "/certs/cert.pem",
+                "quarkus.http.ssl.certificate.key-files", "/certs/key.pem");
+
+        assertEquals(Optional.of("quarkus.http.ssl.certificate.files"),
+                HttpSslConfig.legacyHttpsCertificateProperty(name -> Optional.ofNullable(config.get(name))));
+    }
+
+    @Test
+    void tlsRegistryConfigurationIsNotLegacy() {
+        Map<String, String> config = Map.of(
+                "quarkus.tls.key-store.p12.path", "/certs/registry.p12",
+                "quarkus.http.ssl.certificate.key-store-file", " ");
+
+        assertEquals(Optional.empty(),
+                HttpSslConfig.legacyHttpsCertificateProperty(name -> Optional.ofNullable(config.get(name))));
     }
 }

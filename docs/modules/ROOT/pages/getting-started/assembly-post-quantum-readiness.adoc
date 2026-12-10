@@ -65,25 +65,41 @@ properties, or you widened the protocols earlier, set:
 APICURIO_HTTP_SSL_PROTOCOLS=TLSv1.3
 ----
 
-. Optional: to require hybrid key exchange and refuse classical-only clients, restrict the JVM
-named groups. Classical-only clients then cannot connect, and this setting also applies to the
-connections that {registry} opens:
+. Optional: to require hybrid key exchange on the HTTPS endpoint and refuse classical-only clients,
+set the PQC enforcement policy of the default TLS configuration to `strict`:
 +
 [source,bash]
 ----
-JAVA_OPTS_APPEND=-Djdk.tls.namedGroups=X25519MLKEM768
+QUARKUS_TLS_PQC_ENFORCEMENT_POLICY=strict
 ----
 +
-With the {operator}, set the variable in `spec.app.env`. The Operator merges it with the options
-that it manages:
+With the {operator}, set the variable in `spec.app.env`:
 +
 [source,yaml]
 ----
 spec:
   app:
     env:
-      - name: JAVA_OPTS_APPEND
-        value: "-Djdk.tls.namedGroups=X25519MLKEM768"
+      - name: QUARKUS_TLS_PQC_ENFORCEMENT_POLICY
+        value: strict
+----
++
+IMPORTANT: The policy applies only when HTTPS is configured with the Quarkus TLS registry
+(`quarkus.tls.key-store.*`), as the {operator} does. If you configure HTTPS with the
+`quarkus.http.ssl.certificate.*` properties, the policy is ignored and classical-only clients can still
+connect. Move the key store configuration to `quarkus.tls.*` first.
++
+With the `strict` policy, {registry} does not start on a Java runtime that does not support hybrid key
+exchange. The HTTPS server fails to start with the message `PQC enforcement policy STRICT requires
+X25519MLKEM768`.
++
+Alternatively, restrict the key exchange groups of the whole JVM. This also applies to every connection
+that {registry} opens, to the OIDC provider, Kafka, the database, and the {kubernetes} API, so all of
+them must support hybrid key exchange:
++
+[source,bash]
+----
+JAVA_OPTS_APPEND=-Djdk.tls.namedGroups=X25519MLKEM768
 ----
 
 . Make sure that every other TLS endpoint in the path also supports hybrid key exchange. Otherwise

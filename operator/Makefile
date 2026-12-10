@@ -65,6 +65,10 @@ else
   DEFAULT_CHANNEL ?= $(CHANNEL)
 endif
 
+# Comma-separated CSV names the bundle skips (spec.skips). Passed by CI for versions that would
+# otherwise have no upgrade path, see the release-operator workflow.
+SKIPS ?=
+
 BUNDLE_OPTS ?= --package $(PACKAGE_NAME) --version $(LC_VERSION) --channels=$(CHANNELS) --default-channel=$(DEFAULT_CHANNEL)
 BUNDLE_DIR ?= target/bundle/$(PACKAGE_NAME)/$(LC_VERSION)
 
@@ -443,6 +447,9 @@ bundle-build: install-operator-sdk install-yq ## Generate bundle metadata
 	sed -i '\|^# .*$$|d' $(BUNDLE_DIR)/bundle.Dockerfile
 	sed -i '\|^LABEL operators\.operatorframework.io\.metrics\..*$$|d' $(BUNDLE_DIR)/bundle.Dockerfile
 	sed -i 's|^FROM scratch$$|FROM scratch\n\nLABEL com.redhat.openshift.versions=v4.12|g' $(BUNDLE_DIR)/bundle.Dockerfile
+ifneq ($(SKIPS),)
+	SKIPS="$(SKIPS)" $(YQ) '.spec.skips = (strenv(SKIPS) | split(","))' -i $(BUNDLE_DIR)/manifests/$(PACKAGE_NAME).clusterserviceversion.yaml
+endif
 	# Validate
 	$(OPERATOR_SDK) bundle validate $(BUNDLE_DIR)
 

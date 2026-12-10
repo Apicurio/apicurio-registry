@@ -12,7 +12,9 @@ import io.apicurio.registry.rest.client.models.CreateGroup;
 import io.apicurio.registry.rest.client.models.CreateRule;
 import io.apicurio.registry.rest.client.models.DownloadRef;
 import io.apicurio.registry.rest.client.models.EditableArtifactMetaData;
+import io.apicurio.registry.rest.client.models.EditableGroupMetaData;
 import io.apicurio.registry.rest.client.models.EditableVersionMetaData;
+import io.apicurio.registry.rest.client.models.GroupMetaData;
 import io.apicurio.registry.rest.client.models.GroupSearchResults;
 import io.apicurio.registry.rest.client.models.GroupSortBy;
 import io.apicurio.registry.rest.client.models.Labels;
@@ -326,6 +328,62 @@ public class ImportExportTest extends AbstractResourceTestBase {
         // Assert artifact comments
         // TODO add comments
 
+    }
+
+    @Test
+    public void testDefaultGroupJsonExportImportRoundTrip() throws Exception {
+        storage.deleteAllUserData();
+        File tempFile = null;
+        try {
+            EditableGroupMetaData meta = new EditableGroupMetaData();
+            meta.setDescription("Exported JSON default group");
+            Labels labels = new Labels();
+            labels.setAdditionalData(Map.of("roundtrip", "json"));
+            meta.setLabels(labels);
+            clientV3.groups().byGroupId("default").put(meta);
+
+            CreateRule createRule = new CreateRule();
+            createRule.setRuleType(RuleType.VALIDITY);
+            createRule.setConfig(ValidityLevel.FULL.name());
+            clientV3.groups().byGroupId("default").rules().post(createRule);
+
+            DownloadRef downloadRef = clientV3.admin().export().get();
+            URL url = new URL(String.format("http://localhost:%s%s", testPort, downloadRef.getHref()));
+            tempFile = File.createTempFile(ImportExportTest.class.getSimpleName() + "-default", ".zip");
+            downloadTo(url, tempFile);
+
+            try (ZipFile zipFile = new ZipFile(tempFile)) {
+                Assertions.assertNotNull(zipFile.getEntry("groups/default.Group.json"),
+                        "Default group export must use groups/default.Group.json");
+                Assertions.assertNull(zipFile.getEntry("groups/null.Group.json"),
+                        "Default group export must never use groups/null.Group.json");
+            }
+
+            storage.deleteAllUserData();
+
+            try (FileInputStream fis = new FileInputStream(tempFile)) {
+                clientV3.admin().importEscaped().post(fis, config -> {
+                    config.headers.putIfAbsent("Content-Type", Set.of("application/zip"));
+                });
+            }
+
+            GroupMetaData restored = clientV3.groups().byGroupId("default").get();
+            Assertions.assertEquals("default", restored.getGroupId());
+            Assertions.assertEquals("Exported JSON default group", restored.getDescription());
+            Assertions.assertEquals(Map.of("roundtrip", "json"), restored.getLabels().getAdditionalData());
+            Assertions.assertNull(restored.getOwner());
+
+            List<RuleType> rules = clientV3.groups().byGroupId("default").rules().get();
+            Assertions.assertEquals(List.of(RuleType.VALIDITY), rules);
+            Assertions.assertEquals(ValidityLevel.FULL.name(),
+                    clientV3.groups().byGroupId("default").rules().byRuleType(RuleType.VALIDITY.name())
+                            .get().getConfig());
+        } finally {
+            if (tempFile != null) {
+                Files.deleteIfExists(tempFile.toPath());
+            }
+            storage.deleteAllUserData();
+        }
     }
 
     private static void downloadTo(URL url, File tempFile) {

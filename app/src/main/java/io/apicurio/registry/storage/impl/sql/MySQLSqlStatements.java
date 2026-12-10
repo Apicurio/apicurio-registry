@@ -52,6 +52,11 @@ public class MySQLSqlStatements extends CommonSqlStatements {
     }
 
     @Override
+    public String insertGroupIfAbsent() {
+        return insertGroup() + " ON DUPLICATE KEY UPDATE groupId = VALUES(groupId)";
+    }
+
+    @Override
     public String selectCountTableTemplate(String countBy, String tableName, String alias,
             String whereClause) {
         return super.selectCountTableTemplate(countBy, "`" + tableName + "`", alias, whereClause);

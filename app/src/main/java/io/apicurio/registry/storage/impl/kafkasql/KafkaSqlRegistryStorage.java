@@ -26,6 +26,7 @@ import io.apicurio.registry.metrics.health.liveness.PersistenceExceptionLiveness
 import io.apicurio.registry.metrics.health.readiness.PersistenceTimeoutReadinessApply;
 import io.apicurio.registry.model.BranchId;
 import io.apicurio.registry.model.GA;
+import io.apicurio.registry.model.GroupId;
 import io.apicurio.registry.model.VersionId;
 import io.apicurio.registry.rules.app.governance.GovernanceLevel;
 import io.apicurio.registry.rules.compatibility.CompatibilityLevel;
@@ -783,7 +784,8 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
         var message = new CreateGroupRule3Message(groupId, rule, config);
         var uuid = blockOnResult(submitter.submitMessage(message));
         coordinator.waitForResponse(uuid);
-        outboxEvent.fire(KafkaSqlOutboxEvent.of(GroupRuleConfigured.of(groupId, rule, config)));
+        outboxEvent.fire(KafkaSqlOutboxEvent.of(
+                GroupRuleConfigured.of(GroupId.displayName(groupId), rule, config)));
     }
 
     @Override
@@ -792,7 +794,8 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
         var message = new UpdateGroupRule3Message(groupId, rule, config);
         var uuid = blockOnResult(submitter.submitMessage(message));
         coordinator.waitForResponse(uuid);
-        outboxEvent.fire(KafkaSqlOutboxEvent.of(GroupRuleConfigured.of(groupId, rule, config)));
+        outboxEvent.fire(KafkaSqlOutboxEvent.of(
+                GroupRuleConfigured.of(GroupId.displayName(groupId), rule, config)));
     }
 
     @Override
@@ -800,15 +803,16 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
         var message = new DeleteGroupRule2Message(groupId, rule);
         var uuid = blockOnResult(submitter.submitMessage(message));
         coordinator.waitForResponse(uuid);
+        String displayGroupId = GroupId.displayName(groupId);
         switch (rule) {
-            case VALIDITY -> outboxEvent.fire(KafkaSqlOutboxEvent.of(GroupRuleConfigured.of(groupId, rule,
+            case VALIDITY -> outboxEvent.fire(KafkaSqlOutboxEvent.of(GroupRuleConfigured.of(displayGroupId, rule,
                     RuleConfigurationDto.builder().configuration(ValidityLevel.NONE.name()).build())));
-            case COMPATIBILITY -> outboxEvent.fire(KafkaSqlOutboxEvent.of(GroupRuleConfigured.of(groupId,
-                    rule,
+            case COMPATIBILITY -> outboxEvent.fire(KafkaSqlOutboxEvent.of(GroupRuleConfigured.of(
+                    displayGroupId, rule,
                     RuleConfigurationDto.builder().configuration(CompatibilityLevel.NONE.name()).build())));
-            case INTEGRITY -> outboxEvent.fire(KafkaSqlOutboxEvent.of(GroupRuleConfigured.of(groupId, rule,
+            case INTEGRITY -> outboxEvent.fire(KafkaSqlOutboxEvent.of(GroupRuleConfigured.of(displayGroupId, rule,
                     RuleConfigurationDto.builder().configuration(IntegrityLevel.NONE.name()).build())));
-            case GOVERNANCE -> outboxEvent.fire(KafkaSqlOutboxEvent.of(GroupRuleConfigured.of(groupId, rule,
+            case GOVERNANCE -> outboxEvent.fire(KafkaSqlOutboxEvent.of(GroupRuleConfigured.of(displayGroupId, rule,
                     RuleConfigurationDto.builder().configuration(GovernanceLevel.NONE.name()).build())));
         }
     }
@@ -1107,10 +1111,17 @@ public class KafkaSqlRegistryStorage extends ReadOnlyDelegatingStorage implement
      */
     @Override
     public void updateGroupMetaData(String groupId, EditableGroupMetaDataDto dto) {
+        boolean isDefault = GroupId.isValid(groupId) && new GroupId(groupId).isDefaultGroup();
+        boolean isLazyCreate = isDefault && !sqlStore.isGroupExists(groupId);
+        boolean hasChanges = dto != null && (dto.getDescription() != null || dto.getLabels() != null
+                || (dto.getOwner() != null && !dto.getOwner().trim().isEmpty()));
         var message = new UpdateGroupMetaData2Message(groupId, dto);
         var uuid = blockOnResult(submitter.submitMessage(message));
         coordinator.waitForResponse(uuid);
-        outboxEvent.fire(KafkaSqlOutboxEvent.of(GroupMetadataUpdated.of(groupId, dto)));
+        if (hasChanges || isLazyCreate) {
+            outboxEvent.fire(KafkaSqlOutboxEvent.of(
+                    GroupMetadataUpdated.of(GroupId.displayName(groupId), dto)));
+        }
     }
 
     /**

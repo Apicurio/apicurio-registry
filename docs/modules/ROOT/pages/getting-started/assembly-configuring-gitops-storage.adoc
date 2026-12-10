@@ -77,7 +77,7 @@ Each metadata file declares its kind and the version of the data format with a `
 | Registry configuration. Fields: `registryId`, `globalRules` (list of `ruleType` and `config` pairs), `properties`, and `peers` (list of peer registries; see below). The `registryId` value must match the `apicurio.polling-storage.id` property of the registry instance.
 
 | `group-v1`
-| An artifact group. Fields: `registryIds` (list), `groupId`, `description`, `labels`, `owner`, `artifactsType`, `rules`, `createdOn`, and `modifiedOn`. Non-default groups referenced by an artifact must be declared in a `group-v1` file; no group file is allowed for the default group (rules that apply to the default group must be configured as global rules in the registry configuration file).
+| An artifact group. Fields: `registryIds` (list), `groupId`, `description`, `labels`, `owner`, `artifactsType`, `rules`, `createdOn`, and `modifiedOn`. Non-default groups referenced by an artifact must be declared in a `group-v1` file. For the built-in `default` group, a `group-v1` file is optional and may configure `description`, `labels`, and `rules`, but must not set `owner` or `artifactsType`.
 
 | `artifact-v1`
 | An artifact with its versions declared inline. Fields: `registryIds`, `groupId` (optional; defaults to `default`), `artifactId`, `artifactType` (required when `versions` is omitted or empty), `name`, `description`, `labels`, `owner`, `createdOn`, `modifiedOn`, `rules`, `validatedUpTo`, and `versions` (optional). Each version has `version`, `state`, and `content`, where `content` is a relative path to a schema file. A version can also have `name`, `description`, `labels`, `owner`, `globalId`, `createdOn`, `modifiedOn`, and `contentMetadata`, which is a relative path to a `content-v1` file.
@@ -318,8 +318,9 @@ When a repository state fails validation:
 Implicit default group::
 The `default` group is built-in and implicit:
 * Artifacts that omit `groupId` or specify `groupId: default` automatically belong to the default group without requiring any group metadata file.
-* You cannot define a `group-v1` (or `group-v0`) file for `groupId: default`. Any group file configuring the default group is rejected because the REST API does not allow creating or configuring the default group.
-* To configure rules that apply to artifacts in the default group, define them as `globalRules` in the registry configuration file (`registry-v1`).
+* You may optionally define a single `group-v1` (or `group-v0`) file with `groupId: default` to configure `description`, `labels`, and `rules` for the default group.
+* Setting `owner` or `artifactsType` on a default-group file is rejected, and defining more than one group file for the default group is rejected.
+* Rules configured via `globalRules` in `registry-v1` apply globally across all groups, while `rules` in the optional `default` group file apply specifically to artifacts in the default group.
 
 Artifacts without versions::
 Artifacts can be declared without versions (metadata-only artifacts):

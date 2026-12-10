@@ -7,6 +7,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLGenerator;
 import io.apicurio.registry.AbstractResourceTestBase;
 import io.apicurio.registry.cdi.Current;
 import io.apicurio.registry.rest.client.models.EditableArtifactMetaData;
+import io.apicurio.registry.rest.client.models.EditableGroupMetaData;
 import io.apicurio.registry.rest.client.models.EditableVersionMetaData;
 import io.apicurio.registry.rest.client.models.Labels;
 import io.apicurio.registry.rules.integrity.IntegrityLevel;
@@ -292,6 +293,73 @@ public class GitOpsExportRoundTripTest extends AbstractResourceTestBase {
                 .get("/registry/v3/admin/export")
                 .then()
                 .statusCode(400);
+    }
+
+    @Test
+    public void testDefaultGroupExportAndFilter() throws Exception {
+        storage.deleteAllUserData();
+        exportedEntries = null;
+
+        final EditableGroupMetaData defaultMeta = new EditableGroupMetaData();
+        defaultMeta.setDescription("Exported default group description");
+        defaultMeta.setLabels(new Labels());
+        defaultMeta.getLabels().setAdditionalData(Map.of("tier", "default-export"));
+        clientV3.groups().byGroupId("default").put(defaultMeta);
+
+        createGroupRule("default", RuleType.VALIDITY, ValidityLevel.FULL.name());
+
+        final Map<String, byte[]> allEntries = exportAndReadZip("gitops-v1");
+        final String defaultGroupPath = "default/default.registry.yaml";
+        Assertions.assertTrue(allEntries.containsKey(defaultGroupPath),
+                "Full GitOps export must include default/default.registry.yaml when configured");
+
+        final Group exported = YAML_MAPPER.readValue(allEntries.get(defaultGroupPath), Group.class);
+        Assertions.assertEquals("group-v1", exported.getType());
+        Assertions.assertEquals("default", exported.getGroupId());
+        Assertions.assertEquals("Exported default group description", exported.getDescription());
+        Assertions.assertEquals(Map.of("tier", "default-export"), exported.getLabels());
+        Assertions.assertNull(exported.getOwner());
+        Assertions.assertNull(exported.getArtifactsType());
+        Assertions.assertNotNull(exported.getRules());
+        Assertions.assertEquals(1, exported.getRules().size());
+        Assertions.assertEquals("VALIDITY", exported.getRules().get(0).getRuleType());
+        Assertions.assertEquals(ValidityLevel.FULL.name(), exported.getRules().get(0).getConfig());
+
+        // Filtered export with ?groupId=default and ?groupId=DEFAULT must include the default group file
+        for (String groupParam : new String[] { "default", "DEFAULT" }) {
+            final String href = given().when()
+                    .queryParam("format", "gitops-v1")
+                    .queryParam("groupId", groupParam)
+                    .accept(CT_JSON)
+                    .get("/registry/v3/admin/export")
+                    .then()
+                    .statusCode(200)
+                    .extract()
+                    .jsonPath()
+                    .getString("href");
+
+            Assertions.assertNotNull(href);
+            final String downloadUrl = String.format("http://localhost:%s%s", testPort, href);
+            final byte[] zipBytes;
+            final HttpURLConnection conn = (HttpURLConnection) URI.create(downloadUrl).toURL().openConnection();
+            conn.setConnectTimeout(30_000);
+            conn.setReadTimeout(30_000);
+            try (final InputStream in = conn.getInputStream()) {
+                zipBytes = in.readAllBytes();
+            }
+            final Map<String, byte[]> filteredEntries = new HashMap<>();
+            try (final ZipInputStream zis = new ZipInputStream(
+                    new ByteArrayInputStream(zipBytes), StandardCharsets.UTF_8)) {
+                ZipEntry entry;
+                while ((entry = zis.getNextEntry()) != null) {
+                    filteredEntries.put(entry.getName(), zis.readAllBytes());
+                    zis.closeEntry();
+                }
+            }
+            Assertions.assertTrue(filteredEntries.containsKey(defaultGroupPath),
+                    "Filtered GitOps export for groupId=" + groupParam
+                            + " must include default/default.registry.yaml");
+        }
     }
 
     private Artifact readArtifactYaml() throws Exception {

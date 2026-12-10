@@ -11,6 +11,11 @@ public class PostgreSQLSqlStatements extends CommonSqlStatements {
         return insertContent() + " ON CONFLICT (contentHash) DO NOTHING";
     }
 
+    @Override
+    public String insertGroupIfAbsent() {
+        return insertGroup() + " ON CONFLICT (groupId) DO NOTHING";
+    }
+
     /**
      * Constructor.
      */

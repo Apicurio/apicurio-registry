@@ -396,16 +396,9 @@ public class GitOpsSmokeTest {
     }
 
     @Test
-    void defaultGroupFileIsRejected() throws Exception {
+    void defaultGroupFileConfiguresMetadataAndRules() throws Exception {
         final var testRepository = GitTestRepositoryManager.getTestRepository();
 
-        // First load valid data so we can verify no swap occurs on failure
-        testRepository.load("git/smoke01");
-        await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> {
-            assertEquals(Set.of("petstore"), withContext(() -> storage.getArtifactIds(10)));
-        });
-
-        // Any group file for default group must be rejected (the default group is implicit and can't be configured)
         testRepository.commitFiles(Map.of(
                 "registry.registry.yaml", """
                         $type: registry-v1
@@ -414,18 +407,153 @@ public class GitOpsSmokeTest {
                 "group-default.registry.yaml", """
                         $type: group-v1
                         groupId: default
-                        description: An invalid default group file
+                        description: Configured default group
+                        labels:
+                          env: prod
+                        rules:
+                          - ruleType: VALIDITY
+                            config: FULL
+                        """,
+                "content/valid.json", """
+                        {"type": "object", "properties": {"id": {"type": "string"}}}
                         """,
                 "artifact-default.registry.yaml", """
                         $type: artifact-v1
                         groupId: default
-                        artifactId: art-with-group-file
+                        artifactId: valid-default-art
                         artifactType: JSON
+                        versions:
+                          - version: '1'
+                            content: content/valid.json
+                        """
+        ));
+
+        await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> {
+            assertEquals(Set.of("valid-default-art"), withContext(() -> storage.getArtifactIds(10)));
+        });
+
+        var groupMeta = withContext(() -> storage.getGroupMetaData("default"));
+        assertNotNull(groupMeta);
+        assertEquals("Configured default group", groupMeta.getDescription());
+        assertTrue(groupMeta.getLabels().entrySet().containsAll(Map.of("env", "prod").entrySet()));
+        assertEquals(Set.of(RuleType.VALIDITY), Set.copyOf(withContext(() -> storage.getGroupRules("default"))));
+        assertEquals("FULL", withContext(() -> storage.getGroupRule("default", RuleType.VALIDITY)).getConfiguration());
+
+        get("/apis/registry/v3/groups/default")
+                .then()
+                .statusCode(200)
+                .body("groupId", equalTo("default"))
+                .body("description", equalTo("Configured default group"));
+
+        get("/apis/registry/v3/groups/default/rules")
+                .then()
+                .statusCode(200)
+                .body("", hasSize(1))
+                .body("[0]", equalTo("VALIDITY"));
+
+        // Verify rule enforcement rejects invalid content on the configured default group
+        testRepository.commitFiles(Map.of(
+                "registry.registry.yaml", """
+                        $type: registry-v1
+                        registryId: test
+                        """,
+                "group-default.registry.yaml", """
+                        $type: group-v1
+                        groupId: default
+                        description: Configured default group
+                        rules:
+                          - ruleType: VALIDITY
+                            config: FULL
+                        """,
+                "content/invalid.json", "{ not valid json",
+                "artifact-default.registry.yaml", """
+                        $type: artifact-v1
+                        groupId: default
+                        artifactId: invalid-default-art
+                        artifactType: JSON
+                        versions:
+                          - version: '1'
+                            content: content/invalid.json
+                        """
+        ));
+
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            get("/apis/registry/v3/admin/gitops/status")
+                    .then()
+                    .statusCode(200)
+                    .body("syncState", equalTo("ERROR"))
+                    .body("errors[0].detail", containsString("Rule VALIDITY violation"));
+        });
+        assertEquals(Set.of("valid-default-art"), withContext(() -> storage.getArtifactIds(10)));
+    }
+
+    @Test
+    void defaultGroupFileWithoutArtifactsIsLoaded() throws Exception {
+        final var testRepository = GitTestRepositoryManager.getTestRepository();
+
+        testRepository.commitFiles(Map.of(
+                "registry.registry.yaml", """
+                        $type: registry-v1
+                        registryId: test
+                        """,
+                "group-default.registry.yaml", """
+                        $type: group-v1
+                        groupId: default
+                        description: Default group without artifacts
+                        labels:
+                          tier: base
+                        rules:
+                          - ruleType: VALIDITY
+                            config: SYNTAX_ONLY
+                        """
+        ));
+
+        await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> {
+            get("/apis/registry/v3/groups/default")
+                    .then()
+                    .statusCode(200)
+                    .body("groupId", equalTo("default"))
+                    .body("description", equalTo("Default group without artifacts"))
+                    .body("labels.tier", equalTo("base"));
+        });
+
+        get("/apis/registry/v3/groups/default/rules")
+                .then()
+                .statusCode(200)
+                .body("", hasSize(1))
+                .body("[0]", equalTo("VALIDITY"));
+
+        get("/apis/registry/v3/search/groups?groupId=default")
+                .then()
+                .statusCode(200)
+                .body("count", equalTo(1))
+                .body("groups[0].groupId", equalTo("default"));
+    }
+
+    @Test
+    void defaultGroupFileWithOwnerIsRejected() throws Exception {
+        final var testRepository = GitTestRepositoryManager.getTestRepository();
+
+        // First load valid data so we can verify no swap occurs on failure
+        testRepository.load("git/smoke01");
+        await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> {
+            assertEquals(Set.of("petstore"), withContext(() -> storage.getArtifactIds(10)));
+        });
+
+        testRepository.commitFiles(Map.of(
+                "registry.registry.yaml", """
+                        $type: registry-v1
+                        registryId: test
+                        """,
+                "group-default.registry.yaml", """
+                        $type: group-v1
+                        groupId: default
+                        description: Default group with owner
+                        owner: alice
                         """
         ));
 
         await().pollDelay(Duration.ofSeconds(3)).untilAsserted(() -> {
-            // Previous data should still be served (failure prevents swap)
             assertEquals(Set.of("petstore"), withContext(() -> storage.getArtifactIds(10)));
         });
 
@@ -434,8 +562,173 @@ public class GitOpsSmokeTest {
                     .then()
                     .statusCode(200)
                     .body("syncState", equalTo("ERROR"))
-                    .body("errors[0].detail", containsString(
-                            "The default group is implicit and can't be configured; remove this file, and use global rules in the registry file for rules that apply to it."));
+                    .body("errors[0].detail", containsString("The default group cannot have an owner."));
+        });
+    }
+
+    @Test
+    void defaultGroupFileWithArtifactsTypeIsRejected() throws Exception {
+        final var testRepository = GitTestRepositoryManager.getTestRepository();
+
+        testRepository.load("git/smoke01");
+        await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> {
+            assertEquals(Set.of("petstore"), withContext(() -> storage.getArtifactIds(10)));
+        });
+
+        testRepository.commitFiles(Map.of(
+                "registry.registry.yaml", """
+                        $type: registry-v1
+                        registryId: test
+                        """,
+                "group-default.registry.yaml", """
+                        $type: group-v1
+                        groupId: default
+                        artifactsType: OPENAPI
+                        """
+        ));
+
+        await().pollDelay(Duration.ofSeconds(3)).untilAsserted(() -> {
+            assertEquals(Set.of("petstore"), withContext(() -> storage.getArtifactIds(10)));
+        });
+
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            get("/apis/registry/v3/admin/gitops/status")
+                    .then()
+                    .statusCode(200)
+                    .body("syncState", equalTo("ERROR"))
+                    .body("errors[0].detail", containsString("The default group cannot specify artifactsType."));
+        });
+    }
+
+    @Test
+    void duplicateDefaultGroupFileIsRejected() throws Exception {
+        final var testRepository = GitTestRepositoryManager.getTestRepository();
+
+        testRepository.load("git/smoke01");
+        await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> {
+            assertEquals(Set.of("petstore"), withContext(() -> storage.getArtifactIds(10)));
+        });
+
+        testRepository.commitFiles(Map.of(
+                "registry.registry.yaml", """
+                        $type: registry-v1
+                        registryId: test
+                        """,
+                "group-default-1.registry.yaml", """
+                        $type: group-v1
+                        groupId: default
+                        description: First default group file
+                        """,
+                "group-default-2.registry.yaml", """
+                        $type: group-v1
+                        groupId: DEFAULT
+                        description: Second default group file
+                        """
+        ));
+
+        await().pollDelay(Duration.ofSeconds(3)).untilAsserted(() -> {
+            assertEquals(Set.of("petstore"), withContext(() -> storage.getArtifactIds(10)));
+        });
+
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            get("/apis/registry/v3/admin/gitops/status")
+                    .then()
+                    .statusCode(200)
+                    .body("syncState", equalTo("ERROR"))
+                    .body("errors", hasSize(1))
+                    .body("errors[0].detail", containsString("Multiple groups with ID default found"));
+        });
+    }
+
+    @Test
+    void defaultGroupFileWithBlankOwnerOrArtifactsTypeIsRejected() throws Exception {
+        final var testRepository = GitTestRepositoryManager.getTestRepository();
+
+        testRepository.load("git/smoke01");
+        await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> {
+            assertEquals(Set.of("petstore"), withContext(() -> storage.getArtifactIds(10)));
+        });
+
+        testRepository.commitFiles(Map.of(
+                "registry.registry.yaml", """
+                        $type: registry-v1
+                        registryId: test
+                        """,
+                "group-default.registry.yaml", """
+                        $type: group-v1
+                        groupId: default
+                        owner: ""
+                        """
+        ));
+
+        await().pollDelay(Duration.ofSeconds(3)).untilAsserted(() -> {
+            assertEquals(Set.of("petstore"), withContext(() -> storage.getArtifactIds(10)));
+        });
+
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            get("/apis/registry/v3/admin/gitops/status")
+                    .then()
+                    .statusCode(200)
+                    .body("syncState", equalTo("ERROR"))
+                    .body("errors[0].detail", containsString("The default group cannot have an owner."));
+        });
+
+        testRepository.commitFiles(Map.of(
+                "registry.registry.yaml", """
+                        $type: registry-v1
+                        registryId: test
+                        """,
+                "group-default.registry.yaml", """
+                        $type: group-v1
+                        groupId: default
+                        artifactsType: "   "
+                        """
+        ));
+
+        await().pollDelay(Duration.ofSeconds(3)).untilAsserted(() -> {
+            assertEquals(Set.of("petstore"), withContext(() -> storage.getArtifactIds(10)));
+        });
+
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            get("/apis/registry/v3/admin/gitops/status")
+                    .then()
+                    .statusCode(200)
+                    .body("syncState", equalTo("ERROR"))
+                    .body("errors[0].detail", containsString("The default group cannot specify artifactsType."));
+        });
+    }
+
+    @Test
+    void groupFileWithBlankGroupIdIsRejected() throws Exception {
+        final var testRepository = GitTestRepositoryManager.getTestRepository();
+
+        testRepository.load("git/smoke01");
+        await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> {
+            assertEquals(Set.of("petstore"), withContext(() -> storage.getArtifactIds(10)));
+        });
+
+        testRepository.commitFiles(Map.of(
+                "registry.registry.yaml", """
+                        $type: registry-v1
+                        registryId: test
+                        """,
+                "group-blank.registry.yaml", """
+                        $type: group-v1
+                        groupId: "   "
+                        description: Group with blank ID
+                        """
+        ));
+
+        await().pollDelay(Duration.ofSeconds(3)).untilAsserted(() -> {
+            assertEquals(Set.of("petstore"), withContext(() -> storage.getArtifactIds(10)));
+        });
+
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            get("/apis/registry/v3/admin/gitops/status")
+                    .then()
+                    .statusCode(200)
+                    .body("syncState", equalTo("ERROR"))
+                    .body("errors[0].detail", containsString("Group file must specify a non-empty groupId"));
         });
     }
 

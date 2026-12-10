@@ -730,7 +730,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
     @Override
     @Authorized(style = AuthorizedStyle.GroupOnly, level = AuthorizedLevel.Read)
     public GroupMetaData getGroupById(String groupId) {
-        GroupMetaDataDto group = storage.getGroupMetaData(groupId);
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        GroupMetaDataDto group = storage.getGroupMetaData(new GroupId(groupId).getRawGroupIdWithNull());
         return V3ApiUtil.groupDtoToGroup(group);
     }
 
@@ -742,6 +743,10 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         if (!restConfig.isGroupDeletionEnabled()) {
             throw new NotAllowedException("Group deletion operation is not enabled.", HttpMethod.GET,
                     (String[]) null);
+        }
+        ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
+        if (new GroupId(groupId).isDefaultGroup()) {
+            throw new BadRequestException("The default group cannot be deleted.");
         }
 
         accessGuard.requireWriteOnAllArtifacts(groupId);
@@ -760,7 +765,11 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         ParameterValidationUtils.requireParameter("body", data);
         ParameterValidationUtils.requireParameter(GROUP_ID_PARAM, groupId);
 
-        String rawGroupId = new GroupId(groupId).getRawGroupIdWithNull();
+        GroupId gid = new GroupId(groupId);
+        String rawGroupId = gid.getRawGroupIdWithNull();
+        if (gid.isDefaultGroup() && data.getOwner() != null) {
+            throw new BadRequestException("Owner cannot be set on the default group.");
+        }
         if (data.getOwner() != null) {
             if (data.getOwner().trim().isEmpty()) {
                 throw new MissingRequiredParameterException("Owner cannot be empty");
@@ -849,18 +858,16 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         }
         ParameterValidationUtils.validateRuleConfig(data.getRuleType(), data.getConfig());
 
-        if (new GroupId(groupId).isDefaultGroup()) {
-            throw new NotAllowedException("Default group is not allowed");
-        }
-
         RuleConfigurationDto config = new RuleConfigurationDto();
         config.setConfiguration(data.getConfig());
 
-        if (!storage.isGroupExists(new GroupId(groupId).getRawGroupIdWithNull())) {
+        GroupId gid = new GroupId(groupId);
+        String rawGroupId = gid.getRawGroupIdWithNull();
+        if (!gid.isDefaultGroup() && !storage.isGroupExists(rawGroupId)) {
             throw new GroupNotFoundException(groupId);
         }
 
-        storage.createGroupRule(new GroupId(groupId).getRawGroupIdWithNull(), data.getRuleType(), config);
+        storage.createGroupRule(rawGroupId, data.getRuleType(), config);
     }
 
     @Override

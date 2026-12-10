@@ -502,6 +502,13 @@ public interface SqlStatements {
     public String insertGroup();
 
     /**
+     * A statement used to insert a row into the groups table if no row with that groupId exists.
+     */
+    default String insertGroupIfAbsent() {
+        return insertGroup();
+    }
+
+    /**
      * A statement used to update a group description.
      */
     public String updateGroupDescription();

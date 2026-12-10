@@ -1,5 +1,6 @@
 package io.apicurio.registry.rest.v2.impl;
 
+import io.apicurio.registry.model.GroupId;
 import io.apicurio.registry.rest.v2.beans.ArtifactMetaData;
 import io.apicurio.registry.rest.v2.beans.ArtifactReference;
 import io.apicurio.registry.rest.v2.beans.ArtifactSearchResults;
@@ -271,7 +272,7 @@ public final class V2ApiUtil {
             sg.setCreatedBy(group.getOwner());
             sg.setCreatedOn(group.getCreatedOn());
             sg.setDescription(group.getDescription());
-            sg.setId(group.getId());
+            sg.setId(GroupId.displayName(group.getId()));
             sg.setModifiedBy(group.getModifiedBy());
             sg.setModifiedOn(group.getModifiedOn());
             results.getGroups().add(sg);
@@ -319,12 +320,12 @@ public final class V2ApiUtil {
 
     public static GroupMetaData groupDtoToGroup(GroupMetaDataDto dto) {
         GroupMetaData group = new GroupMetaData();
-        group.setId(dto.getGroupId());
+        group.setId(GroupId.displayName(dto.getGroupId()));
         group.setDescription(dto.getDescription());
         group.setCreatedBy(dto.getOwner());
         group.setModifiedBy(dto.getModifiedBy());
-        group.setCreatedOn(new Date(dto.getCreatedOn()));
-        group.setModifiedOn(new Date(dto.getModifiedOn()));
+        group.setCreatedOn(dto.getCreatedOn() > 0 ? new Date(dto.getCreatedOn()) : null);
+        group.setModifiedOn(dto.getModifiedOn() > 0 ? new Date(dto.getModifiedOn()) : null);
         group.setProperties(dto.getLabels());
         return group;
     }

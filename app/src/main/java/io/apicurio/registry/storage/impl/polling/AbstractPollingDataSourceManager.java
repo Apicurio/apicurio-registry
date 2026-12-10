@@ -181,9 +181,9 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
 
             for (PollingDataFile groupFile : state.fromTypeIndex(Type.GROUP)) {
                 Group group = groupFile.getEntityUnchecked();
-                if (group.getGroupId() == null || new GroupId(group.getGroupId()).isDefaultGroup()) {
+                if (group.getGroupId() == null || group.getGroupId().isBlank()) {
                     state.recordError(groupFile,
-                            "The default group is implicit and can't be configured; remove this file, and use global rules in the registry file for rules that apply to it.");
+                            "Group file must specify a non-empty groupId (use 'default' to configure the default group).");
                 }
             }
 
@@ -216,7 +216,8 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
             for (PollingDataFile groupFile : state.fromTypeIndex(Type.GROUP)) {
                 if (!groupFile.isProcessed()) {
                     Group group = groupFile.getEntityUnchecked();
-                    if (matchesRegistryId(group.getRegistryIds())) {
+                    if (group.getGroupId() != null && !group.getGroupId().isBlank()
+                            && matchesRegistryId(group.getRegistryIds())) {
                         processGroupRef(state, group.getGroupId());
                     }
                 }
@@ -483,20 +484,20 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
         }
     }
 
-    private void processGroupRules(ProcessingState state, Group group) {
+    private void processGroupRules(ProcessingState state, Group group, String groupId) {
         var rules = group.getRules();
         if (rules != null) {
             for (Rule rule : rules) {
                 try {
                     var e = new GroupRuleEntity();
-                    e.groupId = group.getGroupId();
+                    e.groupId = groupId;
                     e.type = RuleType.fromValue(rule.getRuleType());
                     e.configuration = rule.getConfig();
                     log.trace("Importing {}",e);
                     state.getStorage().importGroupRule(e);
                 } catch (Exception ex) {
                     state.recordError("Could not import rule %s for group '%s': %s", rule.getRuleType(),
-                            group.getGroupId(), ex.getMessage());
+                            groupId, ex.getMessage());
                 }
             }
         }
@@ -504,25 +505,33 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
 
     private Group processGroupRef(ProcessingState state, String groupName) {
         final boolean isDefault = groupName == null || new GroupId(groupName).isDefaultGroup();
-        if (isDefault) {
-            // The default group is implicit; no physical group metadata file is allowed.
-            Group defaultGroup = new Group();
-            defaultGroup.setGroupId(DEFAULT_GROUP_ID);
-            return defaultGroup;
-        }
 
         var groupFiles = state.fromTypeIndex(Type.GROUP).stream().filter(f -> {
             Group group = f.getEntityUnchecked();
-            return matchesRegistryId(group.getRegistryIds()) && groupName.equals(group.getGroupId());
+            if (!matchesRegistryId(group.getRegistryIds()) || group.getGroupId() == null
+                    || group.getGroupId().isBlank()) {
+                return false;
+            }
+            if (isDefault) {
+                return new GroupId(group.getGroupId()).isDefaultGroup();
+            }
+            return groupName.equals(group.getGroupId());
         }).collect(Collectors.toList());
 
         if (groupFiles.isEmpty()) {
+            if (isDefault) {
+                // The default group is implicit when no physical group metadata file is present.
+                Group defaultGroup = new Group();
+                defaultGroup.setGroupId(DEFAULT_GROUP_ID);
+                return defaultGroup;
+            }
             state.recordError("Could not find group with ID %s for registry %s", groupName,
                     pollingConfig.getRegistryId());
             return null;
         } else if (groupFiles.size() > 1) {
-            state.recordError("Multiple groups with ID %s found for registry %s: %s", groupName,
-                    pollingConfig.getRegistryId(), groupFiles);
+            groupFiles.forEach(f -> f.setProcessed(true));
+            state.recordError("Multiple groups with ID %s found for registry %s: %s",
+                    isDefault ? DEFAULT_GROUP_ID : groupName, pollingConfig.getRegistryId(), groupFiles);
             return null;
         } else {
             var groupFile = groupFiles.get(0);
@@ -530,18 +539,30 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
             if (groupFile.isProcessed()) {
                 return group;
             }
+            if (isDefault) {
+                if (group.getOwner() != null) {
+                    groupFile.setProcessed(true);
+                    state.recordError(groupFile, "The default group cannot have an owner.");
+                    return null;
+                }
+                if (group.getArtifactsType() != null) {
+                    groupFile.setProcessed(true);
+                    state.recordError(groupFile, "The default group cannot specify artifactsType.");
+                    return null;
+                }
+            }
             try {
                 var e = new GroupEntity();
-                e.groupId = group.getGroupId();
+                e.groupId = isDefault ? DEFAULT_GROUP_ID : group.getGroupId();
                 e.description = group.getDescription();
                 e.labels = withSourceLabel(group.getLabels(), groupFile.getSourceId());
-                e.owner = group.getOwner();
-                e.artifactsType = group.getArtifactsType();
+                e.owner = isDefault ? null : group.getOwner();
+                e.artifactsType = isDefault ? null : group.getArtifactsType();
                 e.createdOn = TimestampParser.parse(group.getCreatedOn(), state.getCommitTime());
                 e.modifiedOn = TimestampParser.parse(group.getModifiedOn(), state.getCommitTime());
                 log.trace("Importing {}",e);
                 state.getStorage().importGroup(e);
-                processGroupRules(state, group);
+                processGroupRules(state, group, e.groupId);
                 state.incrementGroupCount();
                 groupFile.setProcessed(true);
                 return group;

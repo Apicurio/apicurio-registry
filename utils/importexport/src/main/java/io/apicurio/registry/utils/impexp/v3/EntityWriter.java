@@ -197,7 +197,7 @@ public class EntityWriter {
                 path = String.format("rules/%s.%s.%s", fileName, type.name(), fileExt);
                 break;
             case Group:
-                path = String.format("groups/%s.%s.%s", fileName, type.name(), fileExt);
+                path = String.format("groups/%s.%s.%s", groupOrDefault(fileName), type.name(), fileExt);
                 break;
             case GroupRule:
                 path = String.format("groups/%s/rules/%s.%s.%s", groupOrDefault(groupId), fileName,

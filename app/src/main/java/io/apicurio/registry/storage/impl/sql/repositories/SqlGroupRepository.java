@@ -1,5 +1,6 @@
 package io.apicurio.registry.storage.impl.sql.repositories;
 
+import io.apicurio.registry.model.GroupId;
 import io.apicurio.registry.rest.RestConfig;
 import io.apicurio.registry.storage.dto.EditableGroupMetaDataDto;
 import io.apicurio.registry.storage.dto.GroupMetaDataDto;
@@ -10,6 +11,7 @@ import io.apicurio.registry.storage.dto.SearchFilter;
 import io.apicurio.registry.storage.dto.SearchedGroupDto;
 import io.apicurio.registry.storage.error.GroupAlreadyExistsException;
 import io.apicurio.registry.storage.error.GroupNotFoundException;
+import io.apicurio.registry.storage.error.NotAllowedException;
 import io.apicurio.registry.storage.error.RegistryStorageException;
 import io.apicurio.registry.utils.impexp.v3.GroupEntity;
 import io.apicurio.registry.storage.impl.sql.HandleFactory;
@@ -25,6 +27,7 @@ import io.apicurio.registry.events.GroupCreated;
 import io.apicurio.registry.events.GroupDeleted;
 import io.apicurio.registry.events.GroupMetadataUpdated;
 import io.quarkus.security.identity.SecurityIdentity;
+import jakarta.enterprise.context.ContextNotActiveException;
 import jakarta.enterprise.event.Event;
 import org.apache.commons.lang3.tuple.Pair;
 import org.slf4j.Logger;
@@ -131,23 +134,27 @@ public class SqlGroupRepository {
      * Delete a group and all its artifacts.
      */
     public void deleteGroup(String groupId) throws GroupNotFoundException, RegistryStorageException {
+        if (isDefaultGroup(groupId)) {
+            throw new NotAllowedException("The default group cannot be deleted.");
+        }
+        String storedGroupId = normalizeGroupId(groupId);
         handles.withHandleNoException(handle -> {
             // Delete artifact rules
             handle.createUpdate(sqlStatements.deleteArtifactRulesByGroupId())
-                    .bind(0, normalizeGroupId(groupId)).execute();
+                    .bind(0, storedGroupId).execute();
 
             // Delete artifact-level contract rules and contract audit entries
             handle.createUpdate(sqlStatements.deleteContractRulesByGroupId())
-                    .bind(0, normalizeGroupId(groupId)).execute();
+                    .bind(0, storedGroupId).execute();
             handle.createUpdate(sqlStatements.deleteContractAuditEntriesByGroupId())
-                    .bind(0, normalizeGroupId(groupId)).execute();
+                    .bind(0, storedGroupId).execute();
 
             // Delete all artifacts in the group
-            handle.createUpdate(sqlStatements.deleteArtifactsByGroupId()).bind(0, normalizeGroupId(groupId))
+            handle.createUpdate(sqlStatements.deleteArtifactsByGroupId()).bind(0, storedGroupId)
                     .execute();
 
             // Delete the group
-            int rows = handle.createUpdate(sqlStatements.deleteGroup()).bind(0, groupId).execute();
+            int rows = handle.createUpdate(sqlStatements.deleteGroup()).bind(0, storedGroupId).execute();
             if (rows == 0) {
                 throw new GroupNotFoundException(groupId);
             }
@@ -163,43 +170,100 @@ public class SqlGroupRepository {
      */
     public GroupMetaDataDto getGroupMetaData(String groupId)
             throws GroupNotFoundException, RegistryStorageException {
+        String storedGroupId = normalizeGroupId(groupId);
         return handles.withHandle(handle -> {
             Optional<GroupMetaDataDto> res = handle.createQuery(sqlStatements.selectGroupByGroupId())
-                    .bind(0, groupId).map(GroupMetaDataDtoMapper.instance).findOne();
-            return res.orElseThrow(() -> new GroupNotFoundException(groupId));
+                    .bind(0, storedGroupId).map(GroupMetaDataDtoMapper.instance).findOne();
+            return res.orElseThrow(() -> new GroupNotFoundException(GroupId.displayName(groupId)));
         });
+    }
+
+    /**
+     * Returns true when {@code groupId} represents the built-in default group.
+     */
+    public static boolean isDefaultGroup(String groupId) {
+        return NULL_GROUP_ID.equals(normalizeGroupId(groupId));
+    }
+
+    private String currentPrincipalName() {
+        try {
+            return securityIdentity != null && securityIdentity.getPrincipal() != null
+                    ? securityIdentity.getPrincipal().getName()
+                    : null;
+        } catch (ContextNotActiveException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * Lazily creates the backing row for the default group inside an active transaction if it does
+     * not already exist. Has no effect for non-default groups or when the row already exists.
+     *
+     * @return {@code true} if the row was created by this call, {@code false} otherwise
+     */
+    public boolean ensureDefaultGroupRaw(Handle handle, String groupId) {
+        if (!isDefaultGroup(groupId) || isGroupExistsRaw(handle, groupId)) {
+            return false;
+        }
+        Date now = new Date();
+        String modifiedBy = currentPrincipalName();
+        try {
+            int inserted = handle.createUpdate(sqlStatements.insertGroupIfAbsent())
+                    .bind(0, NULL_GROUP_ID)
+                    .bind(1, (String) null)
+                    .bind(2, (String) null)
+                    .bind(3, (String) null)
+                    .bind(4, now)
+                    .bind(5, modifiedBy)
+                    .bind(6, now)
+                    .bind(7, (String) null)
+                    .execute();
+            return inserted > 0;
+        } catch (Exception ex) {
+            if (!sqlStatements.isPrimaryKeyViolation(ex)) {
+                throw ex;
+            }
+            return false;
+        }
     }
 
     /**
      * Update group metadata.
      */
     public void updateGroupMetaData(String groupId, EditableGroupMetaDataDto dto) {
-        log.debug("Updating metadata for group {}.", groupId);
+        String storedGroupId = normalizeGroupId(groupId);
+        boolean isDefault = NULL_GROUP_ID.equals(storedGroupId);
+        if (isDefault && dto.getOwner() != null && !dto.getOwner().trim().isEmpty()) {
+            throw new NotAllowedException("Owner cannot be set on the default group.");
+        }
+        log.debug("Updating metadata for group {}.", GroupId.displayName(groupId));
 
         handles.withHandleNoException(handle -> {
+            boolean created = isDefault && ensureDefaultGroupRaw(handle, groupId);
+
             boolean modified = false;
 
             // Update description
             if (dto.getDescription() != null) {
                 int rowCount = handle.createUpdate(sqlStatements.updateGroupDescription())
                         .bind(0, dto.getDescription())
-                        .bind(1, groupId)
+                        .bind(1, storedGroupId)
                         .execute();
                 modified = true;
                 if (rowCount == 0) {
-                    throw new GroupNotFoundException(groupId);
+                    throw new GroupNotFoundException(GroupId.displayName(groupId));
                 }
             }
 
-            // Update owner
-            if (dto.getOwner() != null && !dto.getOwner().trim().isEmpty()) {
+            // Update owner (not allowed on the default group)
+            if (!isDefault && dto.getOwner() != null && !dto.getOwner().trim().isEmpty()) {
                 int rowCount = handle.createUpdate(sqlStatements.updateGroupOwner())
                         .bind(0, dto.getOwner())
-                        .bind(1, groupId)
+                        .bind(1, storedGroupId)
                         .execute();
                 modified = true;
                 if (rowCount == 0) {
-                    throw new GroupNotFoundException(groupId);
+                    throw new GroupNotFoundException(GroupId.displayName(groupId));
                 }
             }
 
@@ -207,21 +271,21 @@ public class SqlGroupRepository {
             if (dto.getLabels() != null) {
                 int rowCount = handle.createUpdate(sqlStatements.updateGroupLabels())
                         .bind(0, RegistryContentUtils.serializeLabels(dto.getLabels()))
-                        .bind(1, groupId)
+                        .bind(1, storedGroupId)
                         .execute();
                 modified = true;
                 if (rowCount == 0) {
-                    throw new GroupNotFoundException(groupId);
+                    throw new GroupNotFoundException(GroupId.displayName(groupId));
                 }
 
                 // Delete all appropriate rows in the "group_labels" table
-                handle.createUpdate(sqlStatements.deleteGroupLabelsByGroupId()).bind(0, groupId).execute();
+                handle.createUpdate(sqlStatements.deleteGroupLabelsByGroupId()).bind(0, storedGroupId).execute();
 
                 // Insert new labels into the "group_labels" table
                 if (dto.getLabels() != null && !dto.getLabels().isEmpty()) {
                     dto.getLabels().forEach((k, v) -> {
                         handle.createUpdate(sqlStatements.insertGroupLabel())
-                                .bind(0, groupId)
+                                .bind(0, storedGroupId)
                                 .bind(1, limitStr(asLowerCase(k), 256))
                                 .bind(2, limitStr(asLowerCase(v), 512))
                                 .execute();
@@ -231,19 +295,22 @@ public class SqlGroupRepository {
 
             // Update modifiedBy and modifiedOn if anything changed
             if (modified) {
-                String modifiedBy = securityIdentity.getPrincipal().getName();
+                String modifiedBy = currentPrincipalName();
                 Date modifiedOn = new Date();
 
                 int rowCount = handle.createUpdate(sqlStatements.updateGroupModifiedByOn())
                         .bind(0, modifiedBy)
                         .bind(1, modifiedOn)
-                        .bind(2, groupId)
+                        .bind(2, storedGroupId)
                         .execute();
                 if (rowCount == 0) {
-                    throw new GroupNotFoundException(groupId);
+                    throw new GroupNotFoundException(GroupId.displayName(groupId));
                 }
+            }
 
-                outboxEvent.fire(SqlOutboxEvent.of(GroupMetadataUpdated.of(groupId, dto)));
+            if (modified || created) {
+                outboxEvent.fire(SqlOutboxEvent.of(
+                        GroupMetadataUpdated.of(GroupId.displayName(groupId), dto)));
             }
 
             return null;
@@ -257,7 +324,7 @@ public class SqlGroupRepository {
         return handles.withHandleNoException(handle -> {
             Query query = handle.createQuery(sqlStatements.selectGroups());
             query.bind(0, limit);
-            return query.map(rs -> rs.getString("groupId")).list();
+            return query.map(rs -> GroupId.displayName(rs.getString("groupId"))).list();
         });
     }
 
@@ -305,7 +372,7 @@ public class SqlGroupRepository {
                         break;
                     case groupId:
                         buildWildcardClause(where, G_GROUP_ID,
-                                filter.getStringValue(), filter.isNot(), binders);
+                                normalizeGroupId(filter.getStringValue()), filter.isNot(), binders);
                         break;
                     case authorization:
                         SqlAuthorizationFilter.appendGroupCondition(where, binders,

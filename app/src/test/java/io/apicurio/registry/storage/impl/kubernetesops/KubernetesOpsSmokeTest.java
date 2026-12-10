@@ -27,6 +27,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -221,6 +222,80 @@ class KubernetesOpsSmokeTest {
                 equalTo(Set.of("openapi-yaml")));
 
         assertEquals("OPENAPI", storage.getArtifactMetaData("default", "openapi-yaml").getArtifactType());
+    }
+
+    @Test
+    void defaultGroupConfigMapConfiguresMetadataAndRules() throws Exception {
+        var configMapStore = KubernetesTestResourceManager.getConfigMapStore();
+
+        configMapStore.loadData(Map.of(
+                "registry.registry.yaml", """
+                        $type: registry-v1
+                        registryId: test
+                        """,
+                "group-default.registry.yaml", """
+                        $type: group-v1
+                        groupId: default
+                        description: K8s configured default group
+                        labels:
+                          env: k8s
+                        rules:
+                          - ruleType: VALIDITY
+                            config: FULL
+                        """,
+                "content-item.json", """
+                        {"type": "object", "properties": {"id": {"type": "string"}}}
+                        """,
+                "artifact-default.registry.yaml", """
+                        $type: artifact-v1
+                        groupId: default
+                        artifactId: k8s-default-art
+                        artifactType: JSON
+                        versions:
+                          - version: '1'
+                            content: content-item.json
+                        """
+        ));
+
+        await().atMost(Duration.ofSeconds(30)).until(
+                () -> withContext(() -> storage.getArtifactIds(10)),
+                equalTo(Set.of("k8s-default-art")));
+
+        var groupMeta = withContext(() -> storage.getGroupMetaData("default"));
+        assertNotNull(groupMeta);
+        assertEquals("K8s configured default group", groupMeta.getDescription());
+        assertTrue(groupMeta.getLabels().entrySet().containsAll(Map.of("env", "k8s").entrySet()));
+        assertEquals(Set.of(RuleType.VALIDITY), Set.copyOf(withContext(() -> storage.getGroupRules("default"))));
+        assertEquals("FULL", withContext(() -> storage.getGroupRule("default", RuleType.VALIDITY)).getConfiguration());
+    }
+
+    @Test
+    void defaultGroupConfigMapWithOwnerIsRejected() throws Exception {
+        var configMapStore = KubernetesTestResourceManager.getConfigMapStore();
+
+        configMapStore.load("git/smoke01");
+        await().atMost(Duration.ofSeconds(30)).until(() -> withContext(() -> storage.getArtifactIds(10)),
+                equalTo(Set.of("petstore")));
+
+        configMapStore.loadData(Map.of(
+                "registry.registry.yaml", """
+                        $type: registry-v1
+                        registryId: test
+                        """,
+                "group-default.registry.yaml", """
+                        $type: group-v1
+                        groupId: default
+                        owner: alice
+                        """
+        ));
+
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            var status = kubernetesOpsStorage.getStatus();
+            assertEquals(PollingStorageStatus.SyncState.ERROR, status.getSyncState());
+            assertFalse(status.getErrors().isEmpty());
+            assertTrue(status.getErrors().get(0).detail().contains("The default group cannot have an owner."));
+        });
+        assertEquals(Set.of("petstore"), withContext(() -> storage.getArtifactIds(10)));
     }
 
     private void assertPeerLoadedBeforeTheRefusedRevision() {

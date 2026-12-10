@@ -50,6 +50,18 @@ public class SQLServerSqlStatements extends CommonSqlStatements {
     }
 
     @Override
+    public String insertGroupIfAbsent() {
+        return """
+                MERGE INTO groups WITH (HOLDLOCK) AS target
+                USING (VALUES (?, ?, ?, ?, ?, ?, ?, ?)) AS source (groupId, description, artifactsType, owner, createdOn, modifiedBy, modifiedOn, labels)
+                ON (target.groupId = source.groupId)
+                WHEN NOT MATCHED THEN
+                INSERT (groupId, description, artifactsType, owner, createdOn, modifiedBy, modifiedOn, labels)
+                VALUES (source.groupId, source.description, source.artifactsType, source.owner, source.createdOn, source.modifiedBy, source.modifiedOn, source.labels);
+                """;
+    }
+
+    @Override
     public String upsertConfigProperty() {
         return """
                 MERGE INTO config AS target

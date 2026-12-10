@@ -304,7 +304,7 @@ public class SearchResourceImpl implements SearchResource {
 
         Set<SearchFilter> filters = new HashSet<SearchFilter>();
         if (!StringUtil.isEmpty(groupId)) {
-            filters.add(SearchFilter.ofGroupId(groupId));
+            filters.add(SearchFilter.ofGroupId(new GroupId(groupId).getRawGroupIdWithNull()));
         }
         if (!StringUtil.isEmpty(description)) {
             filters.add(SearchFilter.ofDescription(description));

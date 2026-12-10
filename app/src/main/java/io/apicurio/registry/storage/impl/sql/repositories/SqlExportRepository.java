@@ -33,6 +33,8 @@ import java.util.List;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
+import static io.apicurio.registry.storage.impl.sql.RegistryContentUtils.normalizeGroupId;
+
 /**
  * Repository handling export and snapshot operations in the SQL storage layer.
  * Extracted from AbstractSqlRegistryStorage to improve maintainability.
@@ -195,9 +197,10 @@ public class SqlExportRepository {
      * Export content entities belonging to artifacts in the specified group.
      */
     public void exportContent(String groupId, Function<Entity, Void> handler) {
+        String storedGroupId = normalizeGroupId(groupId);
         handles.withHandle(handle -> {
             Stream<ContentEntity> stream = handle.createQuery(sqlStatements.exportContentByGroup())
-                    .bind(0, groupId).setFetchSize(50).map(ContentEntityMapper.instance).stream();
+                    .bind(0, storedGroupId).setFetchSize(50).map(ContentEntityMapper.instance).stream();
             try (stream) {
                 stream.forEach(handler::apply);
             }
@@ -209,9 +212,10 @@ public class SqlExportRepository {
      * Export the group entity for the specified group.
      */
     public void exportGroups(String groupId, Function<Entity, Void> handler) {
+        String storedGroupId = normalizeGroupId(groupId);
         handles.withHandle(handle -> {
             Stream<GroupEntity> stream = handle.createQuery(sqlStatements.exportGroupsByGroupId())
-                    .bind(0, groupId).setFetchSize(50).map(GroupEntityMapper.instance).stream();
+                    .bind(0, storedGroupId).setFetchSize(50).map(GroupEntityMapper.instance).stream();
             try (stream) {
                 stream.forEach(handler::apply);
             }
@@ -223,9 +227,10 @@ public class SqlExportRepository {
      * Export group rule entities for the specified group.
      */
     public void exportGroupRules(String groupId, Function<Entity, Void> handler) {
+        String storedGroupId = normalizeGroupId(groupId);
         handles.withHandle(handle -> {
             Stream<GroupRuleEntity> stream = handle.createQuery(sqlStatements.exportGroupRulesByGroupId())
-                    .bind(0, groupId).setFetchSize(50).map(GroupRuleEntityMapper.instance).stream();
+                    .bind(0, storedGroupId).setFetchSize(50).map(GroupRuleEntityMapper.instance).stream();
             try (stream) {
                 stream.forEach(handler::apply);
             }
@@ -237,9 +242,10 @@ public class SqlExportRepository {
      * Export artifact entities for the specified group.
      */
     public void exportArtifacts(String groupId, Function<Entity, Void> handler) {
+        String storedGroupId = normalizeGroupId(groupId);
         handles.withHandle(handle -> {
             Stream<ArtifactEntity> stream = handle.createQuery(sqlStatements.exportArtifactsByGroupId())
-                    .bind(0, groupId).setFetchSize(50).map(ArtifactEntityMapper.instance).stream();
+                    .bind(0, storedGroupId).setFetchSize(50).map(ArtifactEntityMapper.instance).stream();
             try (stream) {
                 stream.forEach(handler::apply);
             }
@@ -251,9 +257,10 @@ public class SqlExportRepository {
      * Export artifact version entities for the specified group.
      */
     public void exportArtifactVersions(String groupId, Function<Entity, Void> handler) {
+        String storedGroupId = normalizeGroupId(groupId);
         handles.withHandle(handle -> {
             Stream<ArtifactVersionEntity> stream = handle
-                    .createQuery(sqlStatements.exportArtifactVersionsByGroupId()).bind(0, groupId)
+                    .createQuery(sqlStatements.exportArtifactVersionsByGroupId()).bind(0, storedGroupId)
                     .setFetchSize(50).map(ArtifactVersionEntityMapper.instance).stream();
             try (stream) {
                 stream.forEach(handler::apply);
@@ -266,9 +273,10 @@ public class SqlExportRepository {
      * Export version comment entities for versions in the specified group.
      */
     public void exportVersionComments(String groupId, Function<Entity, Void> handler) {
+        String storedGroupId = normalizeGroupId(groupId);
         handles.withHandle(handle -> {
             Stream<CommentEntity> stream = handle
-                    .createQuery(sqlStatements.exportVersionCommentsByGroupId()).bind(0, groupId)
+                    .createQuery(sqlStatements.exportVersionCommentsByGroupId()).bind(0, storedGroupId)
                     .setFetchSize(50).map(CommentEntityMapper.instance).stream();
             try (stream) {
                 stream.forEach(handler::apply);
@@ -281,9 +289,10 @@ public class SqlExportRepository {
      * Export branch entities for the specified group.
      */
     public void exportBranches(String groupId, Function<Entity, Void> handler) {
+        String storedGroupId = normalizeGroupId(groupId);
         handles.withHandle(handle -> {
             Stream<BranchEntity> stream = handle.createQuery(sqlStatements.exportBranchesByGroupId())
-                    .bind(0, groupId).setFetchSize(50).map(BranchEntityMapper.instance).stream();
+                    .bind(0, storedGroupId).setFetchSize(50).map(BranchEntityMapper.instance).stream();
             try (stream) {
                 stream.forEach(branch -> {
                     branch.versions = getBranchVersionNumbersRaw(branch);
@@ -298,9 +307,10 @@ public class SqlExportRepository {
      * Export artifact rule entities for the specified group.
      */
     public void exportArtifactRules(String groupId, Function<Entity, Void> handler) {
+        String storedGroupId = normalizeGroupId(groupId);
         handles.withHandle(handle -> {
             Stream<ArtifactRuleEntity> stream = handle
-                    .createQuery(sqlStatements.exportArtifactRulesByGroupId()).bind(0, groupId)
+                    .createQuery(sqlStatements.exportArtifactRulesByGroupId()).bind(0, storedGroupId)
                     .setFetchSize(50).map(ArtifactRuleEntityMapper.instance).stream();
             try (stream) {
                 stream.forEach(handler::apply);
@@ -328,9 +338,10 @@ public class SqlExportRepository {
      * Export contract rule entities for the specified group.
      */
     public void exportContractRules(String groupId, Function<Entity, Void> handler) {
+        String storedGroupId = normalizeGroupId(groupId);
         handles.withHandle(handle -> {
             Stream<ContractRuleEntity> stream = handle
-                    .createQuery(sqlStatements.exportContractRulesByGroupId()).bind(0, groupId)
+                    .createQuery(sqlStatements.exportContractRulesByGroupId()).bind(0, storedGroupId)
                     .setFetchSize(50).map(ContractRuleEntityMapper.instance).stream();
             try (stream) {
                 stream.forEach(handler::apply);

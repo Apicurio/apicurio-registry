@@ -54,5 +54,5 @@ The script compares only the `CustomResourceDefinition` document of each install
 The check runs as the "Check CRD compatibility" step of the operator workflow's Build Operator job, which also runs the tests that use the real crdify. Verify's Lint and Validate job runs the other tests with a stub crdify. To run all of them locally:
 
 ```sh
-CRDIFY_REAL=$(command -v crdify) python3 -m unittest discover -s operator/scripts -p 'test_crd_compat.py' -v
+CRDIFY_REAL=$(command -v crdify) YQ=$(command -v yq) python3 -m unittest discover -s operator/scripts -p 'test_crd_compat.py' -v
 ```

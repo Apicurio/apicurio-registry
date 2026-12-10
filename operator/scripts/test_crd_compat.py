@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import re
@@ -179,23 +180,43 @@ class StubCrdifyTest(unittest.TestCase):
         self.assertIn(f"accepted: {REMOVAL}\n", result.stdout)
         self.assertIn(f"accepted: {REMOVAL_2}\n", result.stdout)
 
-    def test_unreadable_accepted_file_is_environment_error(self):
-        path = self.install / "crd-compat-accepted-3.4.0.txt"
+    def with_unreadable_accepted_file(self, version, check):
+        """Runs check() once per case, with crd-compat-accepted-<version>.txt unreadable."""
+        path = self.install / f"crd-compat-accepted-{version}.txt"
+
+        def clear():
+            if path.is_symlink() or path.is_file():
+                path.unlink()
+            elif path.is_dir():
+                path.rmdir()
+
+        self.addCleanup(clear)
         cases = [("directory", path.mkdir), ("broken symlink", lambda: path.symlink_to("missing"))]
         if os.geteuid() != 0:  # root can read a mode-000 file
             cases.append(("mode 000", lambda: (path.write_text(REMOVAL + "\n"), path.chmod(0))))
         for name, make in cases:
             with self.subTest(case=name):
+                clear()
                 make()
-                try:
-                    result = self.run_with_findings(REMOVAL)
-                    self.assertExit(result, 2)
-                    self.assertIn("Cannot read", result.stderr)
-                finally:
-                    if path.is_symlink() or path.is_file():
-                        path.unlink()
-                    elif path.is_dir():
-                        path.rmdir()
+                self.log.unlink(missing_ok=True)
+                check()
+
+    def test_unreadable_accepted_file_is_environment_error(self):
+        def check():
+            result = self.run_with_findings(REMOVAL)
+            self.assertExit(result, 2)
+            self.assertIn("Cannot read", result.stderr)
+            self.assertEqual(self.log_text(), "")
+        self.with_unreadable_accepted_file("3.4.0", check)
+
+    def test_unreadable_shipped_accepted_file_is_not_read(self):
+        def check():
+            result = self.run_stub()
+            self.assertExit(result, 0)
+            self.assertIn("crd-compat-accepted-3.3.0.txt shipped in 3.3.0 and is no longer read",
+                          result.stdout)
+        self.standard_files()
+        self.with_unreadable_accepted_file("3.3.0", check)
 
     def test_stale_accepted_line_fails(self):
         self.accept("3.4.0", f"{REMOVAL}\n{REMOVAL_2}\n")
@@ -296,27 +317,36 @@ class StubCrdifyTest(unittest.TestCase):
 class OlmVersionTest(unittest.TestCase):
     """crdify-config.yaml follows the OLM v1 version the operator workflows install."""
 
+    @staticmethod
+    def mappings(node):
+        """Every mapping in a parsed workflow, at any depth."""
+        if isinstance(node, dict):
+            yield node
+            node = list(node.values())
+        if isinstance(node, list):
+            for child in node:
+                yield from OlmVersionTest.mappings(child)
+
     def test_workflows_install_the_olm_v1_version_the_config_follows(self):
         marker = re.findall(r"^# olm-v1-version: (\S+)$", CONFIG.read_text(), re.M)
         self.assertEqual(len(marker), 1, "crdify-config.yaml needs one '# olm-v1-version: X.Y.Z' line")
         for name in ("operator.yaml", "release-operator.yaml"):
             with self.subTest(workflow=name):
-                text = (WORKFLOWS / name).read_text()
+                # yq, as in test_catalog_automation.py: Verify passes it as YQ.
+                workflow = json.loads(subprocess.check_output(
+                    [os.environ.get("YQ", "yq"), "-o=json", ".", str(WORKFLOWS / name)], text=True))
+                mappings = list(self.mappings(workflow))
                 # Every assignment, so a job- or step-level override cannot differ either.
-                pinned = re.findall(r"^\s*OLM_V1_VERSION:\s*['\"]?([0-9][^'\"\s]*)['\"]?(?:\s+#.*)?\s*$",
-                                    text, re.M)
+                pinned = [str(m["OLM_V1_VERSION"]) for m in mappings if "OLM_V1_VERSION" in m]
                 self.assertTrue(pinned, f"{name} does not set env OLM_V1_VERSION")
-                # Any other assignment, such as a flow mapping, is a form this test cannot read.
-                code = re.sub(r"(?m)^\s*#.*$", "", text)
-                mentions = re.findall(r"\bOLM_V1_VERSION\s*[:=]", code)
-                self.assertEqual(len(pinned), len(mentions),
-                                 f"{name} sets OLM_V1_VERSION in a form this test cannot read")
                 self.assertEqual(set(pinned), set(marker))
                 # Every setup-minikube call that may install OLM v1 passes the pinned version.
-                calls = len(re.findall(r"^\s*olm-v1-enable:\s*\$\{\{", text, re.M))
-                passed = len(re.findall(r"^\s*olm-v1-version:\s*\$\{\{\s*env\.OLM_V1_VERSION\s*\}\}\s*$", text, re.M))
-                self.assertGreater(calls, 0)
-                self.assertEqual(passed, calls)
+                calls = [m.get("with", {}) for m in mappings
+                         if "/setup-minikube@" in str(m.get("uses", ""))]
+                olm = [w for w in calls if str(w.get("olm-v1-enable", "false")) != "false"]
+                self.assertTrue(olm, f"{name} has no setup-minikube call that installs OLM v1")
+                for call in olm:
+                    self.assertEqual(call.get("olm-v1-version"), "${{ env.OLM_V1_VERSION }}", call)
 
 
 @unittest.skipUnless(os.environ.get("CRDIFY_REAL"),

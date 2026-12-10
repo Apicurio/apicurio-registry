@@ -10,8 +10,8 @@
 #
 #   2. Start Registry in dev mode:
 #      pushd ../../..
-#      mvn clean install -Dlocal -pl app -am -DskipTests
-#      cd app
+#      mvn clean install -Dlocal -pl quarkus-app -am -DskipTests
+#      cd quarkus-app
 #      mvn quarkus:dev \
 #        -Dapicurio.storage.kind=gitops \
 #        -Dapicurio.polling-storage.id=prod \

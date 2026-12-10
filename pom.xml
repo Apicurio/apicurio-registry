@@ -81,6 +81,8 @@
   <modules>
     <!-- Essential modules (always built) -->
     <module>app</module>
+    <module>agents</module>
+    <module>quarkus-app</module>
     <module>common</module>
     <module>config-index/definitions</module>
     <module>config-index/deployment</module>
@@ -468,6 +470,16 @@
       <dependency>
         <groupId>io.apicurio</groupId>
         <artifactId>apicurio-registry-app</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.apicurio</groupId>
+        <artifactId>apicurio-registry-agents</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.apicurio</groupId>
+        <artifactId>apicurio-registry-quarkus-app</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>
@@ -1685,7 +1697,7 @@
         </property>
       </activation>
       <properties>
-        <!-- Also build the re-augmentable app distribution (see app/pom.xml, build-mutable) -->
+        <!-- Also build the re-augmentable app distribution (see quarkus-app/pom.xml, build-mutable) -->
         <apicurio.mutable-jar.skip>false</apicurio.mutable-jar.skip>
       </properties>
       <modules>

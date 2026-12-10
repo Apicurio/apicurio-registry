@@ -145,7 +145,11 @@ public class McpAuthenticationTest {
 
             assertTrue(negativeResult.startsWith("Schema rules check failed: "),
                     "Result should report a rule violation, but was: " + negativeResult);
-            assertTrue(negativeResult.contains("Subschema type changed at /properties/id"),
+            // The registry image is latest-release, so assert on where the change is, not on how the
+            // JSON Schema compatibility checker words it: that changed in 3.4 ("Subschema type
+            // changed at /properties/id" became "The declared 'type' of the schema was changed. at
+            // /properties/id/type").
+            assertTrue(negativeResult.contains(" at /properties/id"),
                     "Result should name the incompatible change to the 'id' property, but was: " + negativeResult);
             log.info("Schema compatibility failure path result: {}", negativeResult);
         } finally {

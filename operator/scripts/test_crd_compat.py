@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import re
 import subprocess
 import tempfile
@@ -318,7 +319,11 @@ def mappings(node):
     """Every mapping in a parsed workflow, at any depth."""
     if isinstance(node, dict):
         yield node
-    children = node.values() if isinstance(node, dict) else node if isinstance(node, list) else ()
+        children = node.values()
+    elif isinstance(node, list):
+        children = node
+    else:
+        return
     for child in children:
         yield from mappings(child)
 
@@ -332,17 +337,20 @@ class OlmVersionTest(unittest.TestCase):
         for name in ("operator.yaml", "release-operator.yaml"):
             with self.subTest(workflow=name):
                 # yq, as in test_catalog_automation.py: Verify passes it as YQ.
+                yq = os.environ.get("YQ") or "yq"
+                if not shutil.which(yq):
+                    self.fail(f"{yq} not found: this test needs mikefarah yq v4 (operator/scripts/README.md)")
                 workflow = json.loads(subprocess.check_output(
-                    [os.environ.get("YQ") or "yq", "-o=json", ".", str(WORKFLOWS / name)], text=True))
+                    [yq, "-o=json", ".", str(WORKFLOWS / name)], text=True))
                 maps = list(mappings(workflow))
                 # Every env key at any level, so a job- or step-level env cannot differ either.
                 pinned = [str(m["OLM_V1_VERSION"]) for m in maps if "OLM_V1_VERSION" in m]
                 self.assertTrue(pinned, f"{name} does not set env OLM_V1_VERSION")
                 self.assertEqual(set(pinned), set(marker))
                 # Every setup-minikube call that may install OLM v1 passes the pinned version.
-                olm = [m.get("with") or {} for m in maps
-                       if re.search(r"(^|/)setup-minikube(@|$)", str(m.get("uses", "")))
-                       and str((m.get("with") or {}).get("olm-v1-enable", "false")).lower() != "false"]
+                calls = [m.get("with") or {} for m in maps
+                         if re.search(r"(^|/)setup-minikube(@|$)", str(m.get("uses", "")))]
+                olm = [w for w in calls if str(w.get("olm-v1-enable", "false")).lower() != "false"]
                 self.assertTrue(olm, f"{name} has no setup-minikube call that installs OLM v1")
                 for call in olm:
                     self.assertRegex(str(call.get("olm-v1-version", "")),

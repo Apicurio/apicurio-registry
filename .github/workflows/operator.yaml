@@ -464,7 +464,7 @@ jobs:
             olm-enable: "false"
             olm-v1-enable: "false"
             extra-build-opts: ""
-          # OLM v1 is env.OLM_V1_VERSION.
+          # OLM v1 is env.OLM_V1_VERSION; operator/scripts/crdify-config.yaml follows it.
           - name: olm-v1
             groups: "OLM"
             olm-enable: "true"

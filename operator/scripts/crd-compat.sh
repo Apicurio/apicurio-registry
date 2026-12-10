@@ -70,7 +70,7 @@ extract_crd() {
 # ships them. They apply while the baseline is older than that release, so a maintenance
 # release synced to main keeps them; once X.Y.Z is the baseline, the change has shipped.
 for file in "$INSTALL_DIR"/crd-compat-accepted-*.txt; do
-    # -L keeps a broken symlink, so for an unreleased version it fails as unreadable.
+    # A broken symlink fails -e; -L lets it reach "Cannot read" instead of being skipped.
     [ -e "$file" ] || [ -L "$file" ] || continue
     version=$(basename "$file" .txt | sed 's/^crd-compat-accepted-//')
     grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"$version" || {
@@ -78,9 +78,10 @@ for file in "$INSTALL_DIR"/crd-compat-accepted-*.txt; do
     if newer "$version" "$CLUSTER"; then
         # A failing cat (directory, broken symlink, no permission) is an environment error.
         cat "$file" >"$WORK/accepted-file" || { echo "Cannot read $file" >&2; exit 2; }
-        # The echo ends a file that lacks a final newline, so it cannot join the next file.
+        # The echo ends a file that lacks a final newline, so it cannot join the next file;
+        # the blank line it may add is dropped below.
         echo >>"$WORK/accepted-file"
-        # One line per finding; drop surrounding whitespace and CR, comments, blank lines.
+        # One line per finding; drop surrounding whitespace (CRLF too), comments, blank lines.
         sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^#/d' -e '/^$/d' "$WORK/accepted-file" >>"$WORK/accepted"
     else
         echo "Note: $(basename "$file") shipped in $version and is no longer read; it can be deleted."

@@ -129,7 +129,9 @@ jobs:
       - name: Check base image JDKs are fixed for CVE-2026-114938
         run: python3 .github/scripts/check_base_image_jdk.py --engine docker
 
-      - name: Test operator catalog automation
+      # Runs every operator/scripts test, including test_crd_compat.py, whose OLM version
+      # test reads the operator workflows with this yq.
+      - name: Test operator scripts
         run: |
           curl --fail --silent --show-error --location \
             https://github.com/mikefarah/yq/releases/download/v4.27.5/yq_linux_amd64 \

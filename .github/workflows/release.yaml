@@ -240,7 +240,11 @@ jobs:
         uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1
         with:
           java-version: '25'
-          distribution: 'graalvm-community'
+          # Quarkus 4 checks the native-image version and needs Mandrel/GraalVM 25.0.4 or later;
+          # graalvm-community for Java 25 resolves to 25.0.2. Mandrel is the distribution Quarkus
+          # builds native images with; pinned to a Final release for reproducible builds.
+          distribution: 'mandrel'
+          version: 'mandrel-25.0.5.1-Final'
           github-token: ${{ secrets.GITHUB_TOKEN }}
           # Disabled on Windows for the cross-drive BuildArtifactsExporter failure. See the same
           # note in verify-cli.yaml.

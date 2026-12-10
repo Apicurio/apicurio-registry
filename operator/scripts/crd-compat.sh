@@ -66,6 +66,27 @@ extract_crd() {
     [ "$count" -eq 1 ] || { echo "Expected exactly one CustomResourceDefinition in $1, found $count" >&2; exit 2; }
 }
 
+# add_stored_version <baseline CRD> <release file>: a released install file has no status, so crdify's
+# stored-version check would see none, while a cluster that ran the release has its storage
+# version in status.storedVersions, and OLM v1 rejects a CRD that drops it. The awk reads the
+# layout of the generated install files; any other layout is an environment error.
+add_stored_version() {
+    local storage
+    storage=$(awk '
+        /^[[:space:]]*#/ { next }
+        /^status:/ { status = 1 }
+        /^[^ #]/ { versions = 0 }
+        /^  [^ -]/ { versions = /^  versions:/ }
+        versions && /^  - / { name = ""; stored = 0 }
+        versions && /^(  - |    )name:/ { name = $0; sub(/^ *-? *name: */, "", name); sub(/[[:space:]]*$/, "", name) }
+        versions && /^(  - |    )storage: true[[:space:]]*$/ { stored = 1 }
+        versions && stored && name != "" { n++; found = name; stored = 0 }
+        END { if (n != 1 || status) exit 1; print found }' "$1") || {
+        echo "Expected no status and one spec.versions entry with storage: true, in the layout of the generated install files, in the CRD of $(basename "$2")" >&2
+        exit 2; }
+    printf 'status:\n  storedVersions:\n  - %s\n' "$storage" >>"$1"
+}
+
 # Accepted breaks live in crd-compat-accepted-<X.Y.Z>.txt, named after the release that
 # ships them. They apply while the baseline is older than that release, so a maintenance
 # release synced to main keeps them; once X.Y.Z is the baseline, the change has shipped.
@@ -94,28 +115,37 @@ check() {
     local rc=0
     echo "Checking CRD compatibility: $(basename "$1") -> $(basename "$2")"
     extract_crd "$1" "$WORK/old.yaml"
+    add_stored_version "$WORK/old.yaml" "$1"
     extract_crd "$2" "$WORK/new.yaml"
-    "$CRDIFY" --config "$CONFIG" "file://$WORK/old.yaml" "file://$WORK/new.yaml" >"$WORK/raw" 2>&1 || rc=$?
+    "$CRDIFY" --config "$CONFIG" --output plaintext "file://$WORK/old.yaml" "file://$WORK/new.yaml" >"$WORK/raw" 2>"$WORK/err" || rc=$?
     # go-cmp, which renders crdify's diffs, randomly writes a no-break space (U+00A0) after
     # the -/+ markers to keep its output from being parsed. Make it a plain space.
     LC_ALL=C sed $'s/\xc2\xa0/ /g' "$WORK/raw" >"$WORK/out"
-    # crdify exits 1 when it reports findings. Anything else non-zero, or exit 1
-    # without an ERROR finding, is a crdify failure and never a pass.
-    if [ "$rc" -ne 0 ] && { [ "$rc" -ne 1 ] || ! grep -q ' - ERROR - ' "$WORK/out"; }; then
-        echo "crdify failed (exit $rc):" >&2
-        cat "$WORK/out" >&2
-        exit 2
-    fi
-    # Full output for context.
-    [ "$rc" -eq 0 ] || sed 's/^/    /' "$WORK/out"
-    # One line per finding. An "unhandled" finding names only the property, with the change as
-    # a diff below it; its changed (-/+) lines are joined into the line. README.md says what
-    # an accepted line still covers.
+    # One line per finding. crdify starts each finding with "- " and a name; go-cmp puts
+    # whitespace after the -/+ of a diff line (its root line, the only one at depth 0, never
+    # changes, as crdify diffs two schemas), so a diff line never starts a finding. An
+    # "unhandled" finding names only the property, with the change as a diff below it; its
+    # changed (-/+) lines are joined into the line, and so is any other line that does not
+    # start with whitespace, such as the rest of a name with a newline in it. go-cmp's
+    # unchanged lines start with whitespace and are left out. README.md says what an accepted
+    # line still covers.
     LC_ALL=C awk '
         function emit() { if (head != "") print head diff; head = ""; diff = "" }
-        / - (ERROR|WARNING) - / { emit(); head = $0; next }
-        head != "" && /^[-+]/ { line = $0; gsub(/[[:space:]]+/, " ", line); diff = diff " " line }
-        END { emit() }' "$WORK/out" | sed 's/[[:space:]]*$//' >>"$WORK/findings"
+        /^- [^[:space:]]/ { emit(); head = $0; next }
+        head != "" && /^[^[:space:]]/ { line = $0; gsub(/[[:space:]]+/, " ", line); diff = diff " " line }
+        END { emit() }' "$WORK/out" | sed 's/[[:space:]]*$//' >"$WORK/pair"
+    # crdify prints its report on stdout and exits 1 when it has findings; its own errors are
+    # timestamped log lines on stderr, also with exit 1. Any other exit code, exit 1 without a
+    # finding, or a report with no finding in it, is a crdify failure and never a pass.
+    if [ "$rc" -gt 1 ] || { [ ! -s "$WORK/pair" ] && { [ "$rc" -eq 1 ] || [ -s "$WORK/out" ]; }; }; then
+        echo "crdify failed (exit $rc), or its report has no finding this script recognizes:" >&2
+        cat "$WORK/err" "$WORK/out" >&2
+        exit 2
+    fi
+    [ ! -s "$WORK/err" ] || cat "$WORK/err" >&2
+    # Full output for context.
+    [ ! -s "$WORK/pair" ] || sed 's/^/    /' "$WORK/out"
+    cat "$WORK/pair" >>"$WORK/findings"
 }
 
 check "$INSTALL_DIR/apicurio-registry-operator-$CLUSTER.yaml" "$INSTALL_DIR/install.yaml"
@@ -129,15 +159,15 @@ fi
 blocking=0
 stale=0
 while IFS= read -r line; do
-    case $line in
-        *" - WARNING - "*) echo "  warning: $line" ;;
-        *) if grep -Fxq -- "$line" "$WORK/accepted"; then
-               echo "  accepted: $line"
-           else
-               echo "  BLOCKING: $line"
-               blocking=$((blocking + 1))
-           fi ;;
-    esac
+    # Every finding blocks: crdify-config.yaml sets no validation to Warn, and a finding's
+    # severity cannot be read reliably anyway: crdify writes names and values raw (%v) or with
+    # Go quoting (%q), and neither escapes " - ERROR - " or " - WARNING - ".
+    if grep -Fxq -- "$line" "$WORK/accepted"; then
+        echo "  accepted: $line"
+    else
+        echo "  BLOCKING: $line"
+        blocking=$((blocking + 1))
+    fi
 done < <(sort -u "$WORK/findings")
 while IFS= read -r line; do
     if ! grep -Fxq -- "$line" "$WORK/findings"; then

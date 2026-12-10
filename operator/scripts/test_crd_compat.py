@@ -18,7 +18,9 @@ REMOVAL = "- existingFieldRemoval - ERROR - removed field : v1.^.spec.app.sql"
 REMOVAL_2 = "- existingFieldRemoval - ERROR - removed field : v1.^.spec.app.kafkasql"
 WARNING = ('- v1 - ^.spec.app.storage.gitops - default - WARNING - '
            'default value changed : "a" -> "b"')
-CRD = "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: {}\n"
+CRD = ("apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: {}\n"
+       "spec:\n  versions:\n  - name: v1\n    storage: true\n")
+STORED = "status:\n  storedVersions:\n  - v1\n"
 OTHER = "---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: operator\n"
 
 
@@ -40,6 +42,8 @@ class StubCrdifyTest(unittest.TestCase):
         self.log = self.root / "calls.log"
         self.output = self.root / "output.txt"
         self.output.write_text("")
+        self.errors = self.root / "errors.txt"
+        self.errors.write_text("")
         self.stub = self.root / "crdify"
 
     def install_file(self, name, text=None):
@@ -66,6 +70,7 @@ class StubCrdifyTest(unittest.TestCase):
               for a in "$@"; do case $a in file://*) cat "${{a#file://}}";; esac; done
             }} >> '{self.log}'
             cat '{self.output}'
+            cat '{self.errors}' >&2
             exit {exit_code}
             """))
         self.stub.chmod(0o755)
@@ -120,11 +125,38 @@ class StubCrdifyTest(unittest.TestCase):
                           OTHER + "---\n" + CRD.format("namespaced-old"))
         self.assertExit(self.run_stub(), 0)
         log = self.log_text()
-        self.assertEqual(log.count(f"ARGS --config {CONFIG} file://"), 2)
+        self.assertEqual(log.count(f"ARGS --config {CONFIG} --output plaintext file://"), 2)
         for name in ("apicurio-registry-operator-3.3.5.yaml", "install.yaml",
                      "namespaced-old", "namespaced-new"):
             self.assertIn(f"  name: {name}\n", log)
         self.assertNotIn("ServiceAccount", log)
+
+    def test_baseline_gets_its_storage_version_as_stored(self):
+        # Released files have no status; without one crdify cannot see a stored version removed.
+        self.standard_files()
+        self.install_file("apicurio-registry-operator-3.3.5.yaml", CRD.format("old").replace(
+            "  - name: v1\n    storage: true\n",
+            "  - name: v1beta1\n    storage: false\n  # stored\n  - storage: true\n    name: v1\n") + OTHER)
+        self.assertExit(self.run_stub(), 0)
+        log = self.log_text()
+        # The stub logs each baseline right before its new file; both baselines get the status.
+        self.assertIn("    name: v1\n" + STORED + "apiVersion:", log)
+        self.assertIn("    storage: true\n" + STORED + "apiVersion:", log)
+        self.assertEqual(log.count("status:"), 2, log)
+
+    def test_baseline_without_one_storage_version_is_environment_error(self):
+        for name, text in (("none", CRD.format("old").replace("storage: true", "storage: false")),
+                           ("two", CRD.format("old") + "  - name: v2\n    storage: true\n"),
+                           ("status", CRD.format("old") + STORED)):
+            with self.subTest(name):
+                self.files("install.yaml")
+                self.install_file("apicurio-registry-operator-3.3.5.yaml", text)
+                result = self.run_stub()
+                self.assertExit(result, 2)
+                self.assertIn("Expected no status and one spec.versions entry with storage: true, in the"
+                              " layout of the generated install files, in the CRD of"
+                              " apicurio-registry-operator-3.3.5.yaml", result.stderr)
+                self.assertEqual(self.log_text(), "")
 
     def test_install_file_without_exactly_one_crd_is_environment_error(self):
         for text in (OTHER, CRD.format("a") + "---\n" + CRD.format("b")):
@@ -247,12 +279,83 @@ class StubCrdifyTest(unittest.TestCase):
                       ' - Format: "", + Format: "int32",', result.stdout)
         self.assertIn("STALE accepted line", result.stdout)
 
-    def test_warning_only_passes(self):
+    def test_every_finding_blocks_until_accepted(self):
+        # crdify does not escape names or quoted text, so no severity marker is trusted.
+        lines = ('- v1 - ^.spec.x - description - ERROR - description changed : "a" -> "b - WARNING - c"',
+                 '- v1 - ^.spec.a - WARNING - b - enum - ERROR - allowed enum values removed : ["a"]',
+                 WARNING)
+        result = self.run_with_findings(*lines)
+        self.assertExit(result, 1)
+        for line in lines:
+            self.assertIn(f"BLOCKING: {line}\n", result.stdout)
+        self.assertIn("3 finding(s) above", result.stdout)
+        self.accept("3.4.0", "".join(f"{line}\n" for line in lines))
+        result = self.run_with_findings(*lines)
+        self.assertExit(result, 0)
+        for line in lines:
+            self.assertIn(f"accepted: {line}\n", result.stdout)
+
+    def test_served_version_finding_is_a_finding(self):
+        # crdify names a served-version result "v1 -> v2", with spaces in the version field.
+        served = '- v1 -> v2 - ^.spec.x - enum - ERROR - allowed enum values removed : ["a"]'
+        self.accept("3.4.0", REMOVAL + "\n")
+        result = self.run_with_findings(REMOVAL, served)
+        self.assertExit(result, 1)
+        self.assertIn(f"accepted: {REMOVAL}\n", result.stdout)
+        self.assertIn(f"BLOCKING: {served}\n", result.stdout)
+        self.assertIn("1 finding(s) above", result.stdout)
+
+    def test_property_with_a_space_is_a_finding(self):
+        # crdify does not promise space-free property names, so a finding cannot rely on it.
+        spaced = '- v1 - ^.spec.my key - enum - ERROR - allowed enum values removed : ["a"]'
+        result = self.run_with_findings(REMOVAL, spaced)
+        self.assertExit(result, 1)
+        self.assertIn(f"BLOCKING: {REMOVAL}\n", result.stdout)
+        self.assertIn(f"BLOCKING: {spaced}\n", result.stdout)
+        self.assertIn("2 finding(s) above", result.stdout)
+
+    def test_findings_after_exit_0_block_and_show_crdify_output(self):
+        # A Warn validation would report a finding with exit 0; it blocks like any other.
         self.standard_files()
         self.output.write_text(WARNING + "\n")
-        result = self.run_stub()
+        result = self.run_stub(exit_code=0)
+        self.assertExit(result, 1)
+        self.assertIn(f"    {WARNING}\n", result.stdout)
+        self.assertIn(f"BLOCKING: {WARNING}\n", result.stdout)
+
+    def test_crdify_log_line_on_a_clean_run_passes(self):
+        self.standard_files()
+        self.errors.write_text("2026/12/11 00:09:32 failed to close config file\n")
+        result = self.run_stub(exit_code=0)
         self.assertExit(result, 0)
-        self.assertIn(f"warning: {WARNING}", result.stdout)
+        self.assertIn("CRD is compatible with 3.3.5.", result.stdout)
+        self.assertIn("failed to close config file", result.stderr)
+
+    def test_crdify_log_line_stays_out_of_findings(self):
+        self.errors.write_text("2026/12/11 00:09:32 some log line\n")
+        result = self.run_with_findings(REMOVAL)
+        self.assertExit(result, 1)
+        self.assertIn(f"BLOCKING: {REMOVAL}\n", result.stdout)
+        self.assertIn("some log line", result.stderr)
+
+    def test_line_without_leading_whitespace_stays_in_its_finding(self):
+        # A property name with a newline in it puts the rest of the finding on the next line.
+        result = self.run_with_findings("- v1 - ^.a - WARNING - b",
+                                        'c - enum - ERROR - allowed enum values removed : ["a"]')
+        self.assertExit(result, 1)
+        self.assertIn('BLOCKING: - v1 - ^.a - WARNING - b c - enum - ERROR - allowed enum values'
+                      ' removed : ["a"]\n', result.stdout)
+        self.assertIn("1 finding(s) above", result.stdout)
+
+    def test_marker_in_a_diff_line_does_not_start_a_finding(self):
+        lines = list(self.unhandled('""', '"byte"'))
+        lines[3:3] = ['- \tDescription: "a - ERROR - b",', '+ \tDescription: "c",']
+        result = self.run_with_findings(*lines)
+        self.assertExit(result, 1)
+        self.assertIn('BLOCKING: - v1 - ^.spec.x - unhandled - ERROR - unhandled changes found :'
+                      ' - Format: "", - Description: "a - ERROR - b", + Description: "c",'
+                      ' + Format: "byte",\n', result.stdout)
+        self.assertIn("1 finding(s) above", result.stdout)
 
     def test_relative_install_dir(self):
         self.standard_files()
@@ -261,13 +364,18 @@ class StubCrdifyTest(unittest.TestCase):
         self.assertEqual(self.log_text().count("ARGS"), 2)
 
     def test_crdify_failures_are_environment_errors(self):
-        for code, output in ((2, "panic: something"), (1, "Error: unable to load config")):
-            with self.subTest(code=code):
+        for code, stderr, stdout in ((2, "panic: something", ""),
+                                     (1, '2026/12/11 00:09:32 loading config: unknown enforcement: "Bogus"', ""),
+                                     # A report with no finding line in it: crdify's format changed.
+                                     (1, "", "  - v1 - ^.spec.x - enum - ERROR - removed"),
+                                     (0, "", "  - v1 - ^.spec.x - enum - WARNING - removed")):
+            with self.subTest(code=code, stderr=stderr, stdout=stdout):
                 self.standard_files()
-                self.output.write_text(output + "\n")
+                self.errors.write_text(stderr + "\n" if stderr else "")
+                self.output.write_text(stdout + "\n" if stdout else "")
                 result = self.run_stub(exit_code=code)
                 self.assertExit(result, 2)
-                self.assertIn(output, result.stderr)
+                self.assertIn(stderr or stdout, result.stderr)
 
     def test_missing_namespaced_baseline_skips_pair(self):
         self.files("install.yaml", "install-namespaced.yaml",
@@ -328,20 +436,31 @@ def mappings(node):
         yield from mappings(child)
 
 
+def yq_json(path):
+    # yq, as in test_catalog_automation.py: Verify passes it as YQ.
+    yq = os.environ.get("YQ") or "yq"
+    if not shutil.which(yq):
+        raise AssertionError(f"{yq} not found: this test needs mikefarah yq v4 (operator/scripts/README.md)")
+    return json.loads(subprocess.check_output([yq, "-o=json", ".", str(path)], text=True))
+
+
 class OlmVersionTest(unittest.TestCase):
     """crdify-config.yaml follows the OLM v1 version the operator workflows install."""
+
+    def test_config_sets_no_validation_to_warn(self):
+        # crd-compat.sh blocks on every finding, so a Warn finding would block too. crdify reads
+        # the config through encoding/json, which matches keys without regard to case.
+        values = [v for m in mappings(yq_json(CONFIG))
+                  for k, v in m.items() if k.lower() in ("enforcement", "unhandledenforcement")]
+        self.assertIn("Error", values)
+        self.assertEqual([v for v in values if v not in ("Error", "None")], [])
 
     def test_workflows_install_the_olm_v1_version_the_config_follows(self):
         marker = re.findall(r"^# olm-v1-version: (\S+)$", CONFIG.read_text(), re.M)
         self.assertEqual(len(marker), 1, "crdify-config.yaml needs one '# olm-v1-version: X.Y.Z' line")
         for name in ("operator.yaml", "release-operator.yaml"):
             with self.subTest(workflow=name):
-                # yq, as in test_catalog_automation.py: Verify passes it as YQ.
-                yq = os.environ.get("YQ") or "yq"
-                if not shutil.which(yq):
-                    self.fail(f"{yq} not found: this test needs mikefarah yq v4 (operator/scripts/README.md)")
-                workflow = json.loads(subprocess.check_output(
-                    [yq, "-o=json", ".", str(WORKFLOWS / name)], text=True))
+                workflow = yq_json(WORKFLOWS / name)
                 maps = list(mappings(workflow))
                 # Every env key at any level, so a job- or step-level env cannot differ either.
                 pinned = [str(m["OLM_V1_VERSION"]) for m in maps if "OLM_V1_VERSION" in m]
@@ -441,6 +560,24 @@ class RealCrdifyTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("BLOCKING: - v1 - ^.spec.app.ingress.tlsTermination - enum - ERROR -"
                       ' allowed enum values removed : ["reencrypt"]', result.stdout)
+
+    def test_real_storage_version_removal_is_rejected(self):
+        # The cluster stores v1, so OLM v1 rejects a CRD that drops it.
+        result = self.pair("3.3.5", self.edited("3.3.5", "  - name: v1\n", "  - name: v2\n"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("BLOCKING: - storedVersionRemoval - ERROR - stored versions removed : [v1]",
+                      result.stdout)
+
+    def test_real_description_with_a_warning_marker_is_rejected(self):
+        result = self.pair("3.3.5", self.edited(
+            "3.3.5", "description: Configure GitOps storage",
+            "description: Configure GitOps storage - WARNING - deprecated"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('BLOCKING: - v1 - ^.spec.app.storage.gitops - description - ERROR - description'
+                      ' changed : "Configure GitOps storage type (read-only, experimental).', result.stdout)
+        self.assertIn('-> "Configure GitOps storage - WARNING - deprecated type (read-only,'
+                      ' experimental).', result.stdout)
+        self.assertIn("1 finding(s) above", result.stdout)
 
     def test_real_unhandled_change_carries_its_diff(self):
         result = self.pair("3.3.5", self.edited(

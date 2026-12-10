@@ -129,8 +129,9 @@ jobs:
       - name: Check base image JDKs are fixed for CVE-2026-114938
         run: python3 .github/scripts/check_base_image_jdk.py --engine docker
 
-      # Runs every operator/scripts test, including test_crd_compat.py, whose OLM version
-      # test reads the operator workflows with this yq.
+      # Runs the operator/scripts tests. In test_crd_compat.py the OlmVersionTest tests read
+      # the operator workflows and crdify-config.yaml with this yq; the real-crdify tests skip
+      # here and run in the operator workflow's Build Operator job.
       - name: Test operator scripts
         run: |
           curl --fail --silent --show-error --location \

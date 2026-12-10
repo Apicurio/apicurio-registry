@@ -116,8 +116,8 @@ them next to the website push token. The one implementation is
   heuristic, not a guarantee. A push dismisses the approval and the next Verify
   run decides again. Requires two repository settings: "Allow GitHub Actions
   to create and approve pull requests", and "Dismiss stale pull request
-  approvals when new commits are pushed" on the branch protection of `main`
-  and `3.3.x` (without it, a bot approval survives a push that adds non-docs
+  approvals when new commits are pushed" on the branch protection of `main`,
+  `3.4.x` and `3.3.x` (without it, a bot approval survives a push that adds non-docs
   changes).
 
 Push to main always runs everything regardless of change detection.
@@ -182,7 +182,7 @@ at all, so there is nothing left to race.
 ### Post-merge verification
 
 `post-merge.yml` (`.github/scripts/post-merge.js`) handles every completed
-Verify push run on `main` and `3.3.x` (#10380), each branch with a tracking
+Verify push run on `main`, `3.4.x` and `3.3.x` (#10380), each branch with a tracking
 issue of its own:
 
 | Run | Action | Slack |
@@ -622,7 +622,7 @@ and tags starting with `3.`.
 |----------|---------|---------|----------|
 | `pr-lifecycle.yml` | `workflow_run`, `issue_comment`, `issues`, `workflow_dispatch`, every 6 hours | Background PR & issue automation (zero PR check-runs). Handles comment commands (`/reject`, `/merge`, `/unstale`, `/retry`), `Verify` / `Quick Check` result reconciliation, `Verification Gate` commit status sync, `Review Relay` (starts Verify and reconciles labels on approval for fork and same-repo PRs), issue classification (`classify-issue`), PR revalidation when a linked issue changes (`revalidate`), manual reconciliation, and 6-hour stale / review-overdue sweeps. | <1 min per event |
 | `pr-lifecycle-events.yml` | `pull_request_target` opened/reopened/synchronize/ready_for_review/converted_to_draft/labeled/unlabeled | Single-job PR event dispatcher (`PR Lifecycle`) for the label state machine and human label-guard checks so PRs show 1 check instead of a dozen skipped orchestrator jobs. Never checks out or executes PR code. | <1 min per event |
-| `post-merge.yml` | Verify completed (push to main or 3.3.x) | Re-runs a failed Verify push run once to confirm it, keeps a `ci/broken` tracking issue open per branch while it is broken, posts the transitions to Slack. See [Post-merge verification](#post-merge-verification) | <1 min |
+| `post-merge.yml` | Verify completed (push to main, 3.4.x or 3.3.x) | Re-runs a failed Verify push run once to confirm it, keeps a `ci/broken` tracking issue open per branch while it is broken, posts the transitions to Slack. See [Post-merge verification](#post-merge-verification) | <1 min |
 | `classify.yml` | `pull_request_target` opened/ready for review (non-draft), `workflow_dispatch` | Embedding classifier (`.github/scripts/label-classification`) assigns `area/*` labels to PRs, then picks a reviewer (`pr-reviewer-assignment.js`): assigns contributor PRs, posts a suggestion on maintainer PRs, rotates Renovate PRs. Configured by `reviewer_assignment` in `.github/pr-lifecycle.yml`; see [PR_LIFECYCLE.md](../PR_LIFECYCLE.md#reviewer-assignment). `pull_request_target`, never checks out or runs PR code. Issue classification lives in `pr-lifecycle.yml` (`classify-issue`). | 2-4 min |
 | `update-openapi.yaml` | Push to main (openapi.json changes) | Auto-copies v3 OpenAPI spec to v2 path, commits if changed, then validates via `validate-openapi.yaml` | 10-15 min |
 | `update-website.yaml` | Release event, workflow_dispatch | Updates `latestRelease.json` on apicurio.github.io with release metadata | 5-10 min |

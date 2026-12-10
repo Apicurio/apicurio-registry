@@ -27,7 +27,7 @@ name: Quick Check
 on:
   pull_request:
     types: [opened, reopened, synchronize, labeled]
-    branches: [main, '3.3.x']
+    branches: [main, '3.4.x', '3.3.x']
 
 # A labeled event fires its own run of this workflow (to re-evaluate docs-only
 # classification from a manually toggled label), but quick-verify/build-ui-fast

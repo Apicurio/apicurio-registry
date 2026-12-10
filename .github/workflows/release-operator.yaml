@@ -108,10 +108,30 @@ jobs:
           if [ "$NEWEST" = "$RELEASE_VERSION" ]; then
             ROLLING=true
           fi
-          echo "Previous release: $PREVIOUS, newest release: $NEWEST, rolling channel: $ROLLING"
-          # make reads PREVIOUS_PACKAGE_VERSION from the environment (the Makefile uses ?=).
+          # The last release of an older minor that was published after a newer minor already existed
+          # (e.g. 3.2.6 after 3.3.0) is only in its minor channel, and nothing upgrades it. A rolling
+          # release skips it, so its users get an upgrade when they switch channel.
+          SKIPS=""
+          if [ "$ROLLING" = "true" ]; then
+            RELEASE_MINOR=$(cut -d. -f2 <<< "$RELEASE_VERSION")
+            for MINOR in $(cut -d. -f2 <<< "$RELEASES" | sort -nu); do
+              [ "$MINOR" -ge "$RELEASE_MINOR" ] && continue
+              HEAD=$(grep -E "^$MAJOR\.$MINOR\.[0-9]+$" <<< "$RELEASES" | tail -1)
+              HEAD_DATE=$(git log -1 --format=%ct "refs/tags/$HEAD")
+              for NEWER in $(awk -F. -v m="$MINOR" '$2 > m' <<< "$RELEASES"); do
+                [ "$NEWER" = "$RELEASE_VERSION" ] && continue
+                if [ "$(git log -1 --format=%ct "refs/tags/$NEWER")" -lt "$HEAD_DATE" ]; then
+                  SKIPS="${SKIPS:+$SKIPS,}apicurio-registry-3.v$HEAD"
+                  break
+                fi
+              done
+            done
+          fi
+          echo "Previous release: $PREVIOUS, newest release: $NEWEST, rolling channel: $ROLLING, skips: ${SKIPS:-none}"
+          # make reads PREVIOUS_PACKAGE_VERSION and SKIPS from the environment (the Makefile uses ?=).
           echo "PREVIOUS_PACKAGE_VERSION=$PREVIOUS" >> $GITHUB_ENV
           echo "ROLLING=$ROLLING" >> $GITHUB_ENV
+          echo "SKIPS=$SKIPS" >> $GITHUB_ENV
 
       - name: Configure outputs
         id: config
@@ -638,6 +658,7 @@ jobs:
           fi
           YQ="../../bin/yq"
           PREVIOUS_CSV=$($YQ '.spec.replaces // ""' "../../../registry/operator/target/bundle/$PKG_NAME/$PACKAGE_VERSION/manifests/$PKG_NAME.clusterserviceversion.yaml")
+          CSV_SKIPS=$($YQ '.spec.skips // [] | join(",")' "../../../registry/operator/target/bundle/$PKG_NAME/$PACKAGE_VERSION/manifests/$PKG_NAME.clusterserviceversion.yaml")
 
           for tpl in catalog-templates/v4.*.yaml; do
             echo "  Updating $tpl"
@@ -660,6 +681,9 @@ jobs:
                 if [ -n "$PREVIOUS_CSV" ]; then
                   $YQ -i "(.entries[] | select(.schema == \"olm.channel\" and .name == \"$CH\") | .entries[0].replaces) = \"$PREVIOUS_CSV\"" "$tpl"
                 fi
+              fi
+              if [ -n "${CSV_SKIPS:-}" ]; then
+                CSV_SKIPS="$CSV_SKIPS" $YQ -i "(.entries[] | select(.schema == \"olm.channel\" and .name == \"$CH\") | .entries[] | select(.name == \"$CSV_NAME\")).skips = (strenv(CSV_SKIPS) | split(\",\"))" "$tpl"
               fi
             done
             if ! $YQ -e ".entries[] | select(.schema == \"olm.bundle\" and .image == \"$BUNDLE_IMG\")" "$tpl" >/dev/null 2>&1; then

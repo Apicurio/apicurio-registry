@@ -51,16 +51,17 @@ public abstract class LimitingProxy {
         CompletableFuture<HttpServer> serverFuture = new CompletableFuture<>();
 
         server = vertx.createHttpServer(new HttpServerOptions().setPort(port))
-                .requestHandler(this::proxyRequest).listen(server -> {
-                    if (server.succeeded()) {
-                        logger.info("Proxy server started on port {}", port);
-                        logger.info("Proxying server {}:{}", destinationHost, destinationPort);
-                        serverFuture.complete(server.result());
-                    } else {
-                        logger.error("Error starting server", server.cause());
-                        serverFuture.completeExceptionally(server.cause());
-                    }
-                });
+                .requestHandler(this::proxyRequest);
+        server.listen().onComplete(started -> {
+            if (started.succeeded()) {
+                logger.info("Proxy server started on port {}", port);
+                logger.info("Proxying server {}:{}", destinationHost, destinationPort);
+                serverFuture.complete(started.result());
+            } else {
+                logger.error("Error starting server", started.cause());
+                serverFuture.completeExceptionally(started.cause());
+            }
+        });
 
         return serverFuture;
     }
@@ -115,7 +116,7 @@ public abstract class LimitingProxy {
     }
 
     private void executeProxy(HttpClientRequest clientReq, HttpServerRequest req) {
-        clientReq.response(reqResult -> {
+        clientReq.response().onComplete(reqResult -> {
             if (reqResult.succeeded()) {
                 HttpClientResponse clientRes = reqResult.result();
                 req.response().setChunked(true);

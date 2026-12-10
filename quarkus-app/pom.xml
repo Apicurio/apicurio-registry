@@ -40,6 +40,15 @@
   </dependencies>
 
   <build>
+    <resources>
+      <!-- Quarkus reads META-INF/web.xml only from the root application archive, which is this module. -->
+      <resource>
+        <directory>../app/src/main/resources-unfiltered</directory>
+        <includes>
+          <include>META-INF/web.xml</include>
+        </includes>
+      </resource>
+    </resources>
     <plugins>
       <plugin>
         <groupId>io.quarkus</groupId>

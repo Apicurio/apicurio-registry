@@ -70,12 +70,13 @@ extract_crd() {
 # ships them. They apply while the baseline is older than that release, so a maintenance
 # release synced to main keeps them; once X.Y.Z is the baseline, the change has shipped.
 for file in "$INSTALL_DIR"/crd-compat-accepted-*.txt; do
-    [ -e "$file" ] || continue
+    # -L lets a broken symlink through to the readability check instead of skipping it.
+    [ -e "$file" ] || [ -L "$file" ] || continue
     version=$(basename "$file" .txt | sed 's/^crd-compat-accepted-//')
     grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"$version" || {
         echo "$(basename "$file"): name must be crd-compat-accepted-X.Y.Z.txt, a release version" >&2; exit 2; }
-    [ -f "$file" ] && [ -r "$file" ] || { echo "Cannot read $file" >&2; exit 2; }
     if newer "$version" "$CLUSTER"; then
+        [ -f "$file" ] && [ -r "$file" ] || { echo "Cannot read $file" >&2; exit 2; }
         # One line per finding; drop surrounding whitespace and CR, comments, blank lines.
         # The echo ends a file that lacks a final newline, so it cannot join the next file.
         { cat "$file"; echo; } | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^#/d' -e '/^$/d' >>"$WORK/accepted"

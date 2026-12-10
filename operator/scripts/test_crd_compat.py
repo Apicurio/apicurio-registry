@@ -180,10 +180,22 @@ class StubCrdifyTest(unittest.TestCase):
         self.assertIn(f"accepted: {REMOVAL_2}\n", result.stdout)
 
     def test_unreadable_accepted_file_is_environment_error(self):
-        (self.install / "crd-compat-accepted-3.4.0.txt").mkdir()
-        result = self.run_with_findings(REMOVAL)
-        self.assertExit(result, 2)
-        self.assertIn("Cannot read", result.stderr)
+        path = self.install / "crd-compat-accepted-3.4.0.txt"
+        cases = [("directory", path.mkdir), ("broken symlink", lambda: path.symlink_to("missing"))]
+        if os.geteuid() != 0:  # root can read a mode-000 file
+            cases.append(("mode 000", lambda: (path.write_text(REMOVAL + "\n"), path.chmod(0))))
+        for name, make in cases:
+            with self.subTest(case=name):
+                make()
+                try:
+                    result = self.run_with_findings(REMOVAL)
+                    self.assertExit(result, 2)
+                    self.assertIn("Cannot read", result.stderr)
+                finally:
+                    if path.is_symlink() or path.is_file():
+                        path.unlink()
+                    elif path.is_dir():
+                        path.rmdir()
 
     def test_stale_accepted_line_fails(self):
         self.accept("3.4.0", f"{REMOVAL}\n{REMOVAL_2}\n")
@@ -294,8 +306,9 @@ class OlmVersionTest(unittest.TestCase):
                 pinned = re.findall(r"^\s*OLM_V1_VERSION:\s*['\"]?([0-9][^'\"\s]*)['\"]?(?:\s+#.*)?\s*$",
                                     text, re.M)
                 self.assertTrue(pinned, f"{name} does not set env OLM_V1_VERSION")
-                # Any other mention, such as a flow mapping, is a form this test cannot read.
-                mentions = re.findall(r"(?<!env\.)\bOLM_V1_VERSION\b", text)
+                # Any other assignment, such as a flow mapping, is a form this test cannot read.
+                code = re.sub(r"(?m)^\s*#.*$", "", text)
+                mentions = re.findall(r"\bOLM_V1_VERSION\s*[:=]", code)
                 self.assertEqual(len(pinned), len(mentions),
                                  f"{name} sets OLM_V1_VERSION in a form this test cannot read")
                 self.assertEqual(set(pinned), set(marker))
@@ -369,10 +382,20 @@ class RealCrdifyTest(unittest.TestCase):
         enum = "                        - reencrypt\n"
         result = self.pair("3.3.5",
                            self.edited("3.3.5", enum, enum + "                        - other\n"
-                                       "                        maxLength: 20\n"),
-                           self.edited("3.3.5", enum, enum + "                        maxLength: 10\n"))
+                                       "                        maxLength: 32\n"),
+                           self.edited("3.3.5", enum, enum + "                        maxLength: 16\n"))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("CRD is compatible with 3.3.5.", result.stdout)
+
+    def test_real_enum_addition_does_not_hide_a_smaller_max_length(self):
+        enum = "                        - reencrypt\n"
+        result = self.pair("3.3.5",
+                           self.edited("3.3.5", enum, enum + "                        - other\n"
+                                       "                        maxLength: 16\n"),
+                           self.edited("3.3.5", enum, enum + "                        maxLength: 32\n"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("BLOCKING: - v1 - ^.spec.app.ingress.tlsTermination - maxLength - ERROR -"
+                      " maximum decreased : 32 -> 16", result.stdout)
 
     def test_real_enum_removal_is_rejected(self):
         result = self.pair("3.3.5", self.edited(

@@ -32,7 +32,7 @@ name: Verify
 
 on:
   push:
-    branches: [main, '3.3.x']
+    branches: [main, '3.4.x', '3.3.x']
   # No labeled/unlabeled: a label change never alters the SHA, and a run it
   # started cancelled the in-flight suite (the push run for that SHA) and then
   # skipped everything, leaving a failed Verification Gate as the most recent
@@ -42,7 +42,7 @@ on:
   # changes it (see handleLabelChange in pr-lifecycle.js).
   pull_request:
     types: [opened, reopened, synchronize]
-    branches: [main, '3.3.x']
+    branches: [main, '3.4.x', '3.3.x']
   # No pull_request_review: a review started a second run on a commit that
   # already had one. For a trusted author that repeated a full suite that had
   # already run, and every commit showed a (pull_request) and a

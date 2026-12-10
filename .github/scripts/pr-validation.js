@@ -69,7 +69,7 @@ const VALIDATION_WORKFLOW_FILE = 'pr-validation.yml';
 // The base branches pr-validation.yml validates (its pull_request_target
 // branches filter). Issue events can't be filtered by branch, so
 // revalidateForIssue applies the same scope itself.
-const VALIDATED_BASE_BRANCHES = ['main', '3.3.x'];
+const VALIDATED_BASE_BRANCHES = ['main', '3.4.x', '3.3.x'];
 
 // How long revalidateForIssue waits for a validation run that is still going
 // before re-running it: such a run may already have read the old milestone.

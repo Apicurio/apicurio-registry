@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import textwrap
@@ -101,9 +102,17 @@ class CatalogChannelsTest(unittest.TestCase):
         # The development version continues from the newest release in the rolling channel,
         # read from the template so this does not need updating after every release.
         newest = [e for e in self.channels(before)["3.x"] if e["name"] != PLACEHOLDER][0]["name"]
-        after = self.run_update("3.4.x")
+        # Likewise the minor to bump to: the one after the newest X.Y.x channel in the template.
+        # The post-release bookkeeping adds the released minor's channel, so a fixed name would
+        # already exist, with the release in it, after the next release.
+        minors = [tuple(int(p) for p in name.split(".")[:2])
+                  for name in self.channels(before) if re.fullmatch(r"\d+\.\d+\.x", name)]
+        major, minor = max(minors)
+        next_minor = f"{major}.{minor + 1}.x"
+        self.assertNotIn(next_minor, self.channels(before))
+        after = self.run_update(next_minor)
         channels = self.channels(after)
-        self.assertEqual(channels["3.4.x"], [{"name": PLACEHOLDER, "replaces": newest}])
+        self.assertEqual(channels[next_minor], [{"name": PLACEHOLDER, "replaces": newest}])
         for name, entries in self.channels(before).items():
             self.assertEqual([e for e in channels[name] if e["name"] != PLACEHOLDER],
                              [e for e in entries if e["name"] != PLACEHOLDER])

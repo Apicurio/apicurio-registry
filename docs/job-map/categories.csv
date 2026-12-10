@@ -1,0 +1,7 @@
+category,summary
+Configure,"Make {registry} reachable and trusted in your network, and keep it available through failures with replicas, highly available storage, and backups that you test."
+Secure,"Control who can sign in to {registry}, what each user and service can do, and how several teams share one platform without affecting each other."
+Develop,"Add schemas and API designs to {registry}, find and reuse them, use them in Kafka applications, and work with the CLI, the SDKs, and the features for AI agents, MCP tools, and prompts."
+Administer,"Govern the content of {registry}: apply content rules, manage the lifecycle of versions, keep content as files in Git, define data contracts, and export or import data."
+Integrate,"Connect {registry} to other systems with change events, the Iceberg REST Catalog, and the Apache Flink catalog."
+Migrate,"Move from Confluent Schema Registry to {registry}, or from version 2 to version 3, and update the client applications that depend on it."

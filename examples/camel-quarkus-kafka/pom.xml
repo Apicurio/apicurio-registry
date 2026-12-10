@@ -18,8 +18,8 @@
 
     <properties>
         <projectRoot>${project.basedir}/../..</projectRoot>
-        <quarkus.version>3.33.1</quarkus.version>
-        <camel-quarkus.version>3.33.1</camel-quarkus.version>
+        <quarkus.version>3.40.2</quarkus.version>
+        <camel-quarkus.version>3.40.1</camel-quarkus.version>
         <compiler-plugin.version>3.13.0</compiler-plugin.version>
         <maven.compiler.release>17</maven.compiler.release>
         <skipITs>true</skipITs>

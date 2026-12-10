@@ -358,6 +358,81 @@ public class WellKnownMcpToolsTest extends AbstractResourceTestBase {
                 .statusCode(404);
     }
 
+    @Test
+    public void testGetRegisteredMcpToolByExplicitVersion() throws Exception {
+        String groupId = TestUtils.generateGroupId();
+        String artifactId = TestUtils.generateArtifactId();
+
+        CreateArtifact createArtifact = new CreateArtifact();
+        createArtifact.setArtifactId(artifactId);
+        createArtifact.setArtifactType(ArtifactType.MCP_TOOL);
+        CreateVersion firstVersion = new CreateVersion();
+        firstVersion.setVersion("1");
+        VersionContent firstContent = new VersionContent();
+        firstContent.setContent(SEARCH_DATABASE_TOOL);
+        firstContent.setContentType(ContentTypes.APPLICATION_JSON);
+        firstVersion.setContent(firstContent);
+        createArtifact.setFirstVersion(firstVersion);
+        clientV3.groups().byGroupId(groupId).artifacts().post(createArtifact);
+
+        CreateVersion secondVersion = new CreateVersion();
+        secondVersion.setVersion("2");
+        VersionContent secondContent = new VersionContent();
+        secondContent.setContent(GET_WEATHER_TOOL);
+        secondContent.setContentType(ContentTypes.APPLICATION_JSON);
+        secondVersion.setContent(secondContent);
+        clientV3.groups().byGroupId(groupId).artifacts().byArtifactId(artifactId).versions()
+                .post(secondVersion);
+
+        givenAtRoot()
+                .when()
+                .pathParam("groupId", groupId)
+                .pathParam("artifactId", artifactId)
+                .get("/.well-known/mcp-tools/{groupId}/{artifactId}")
+                .then()
+                .statusCode(200)
+                .body("name", equalTo("get_weather"));
+
+        givenAtRoot()
+                .when()
+                .pathParam("groupId", groupId)
+                .pathParam("artifactId", artifactId)
+                .queryParam("version", "1")
+                .get("/.well-known/mcp-tools/{groupId}/{artifactId}")
+                .then()
+                .statusCode(200)
+                .body("name", equalTo("search_database"));
+    }
+
+    @Test
+    public void testGetRegisteredMcpToolWithMissingVersionReturnsNotFound() throws Exception {
+        String groupId = TestUtils.generateGroupId();
+        String artifactId = TestUtils.generateArtifactId();
+
+        createMcpTool(groupId, artifactId, SEARCH_DATABASE_TOOL);
+
+        givenAtRoot()
+                .when()
+                .pathParam("groupId", groupId)
+                .pathParam("artifactId", artifactId)
+                .queryParam("version", "999999")
+                .get("/.well-known/mcp-tools/{groupId}/{artifactId}")
+                .then()
+                .statusCode(404);
+    }
+
+    @Test
+    public void testGetMcpToolSchemaV1Headers() {
+        givenAtRoot()
+                .when()
+                .get("/.well-known/schemas/mcp-tool/v1")
+                .then()
+                .statusCode(200)
+                .header("Content-Type", startsWith("application/schema+json"))
+                .header("Content-Disposition", equalTo("inline; filename=\"mcp-tool-v1.json\""))
+                .header("Cache-Control", equalTo("public, max-age=86400"));
+    }
+
     private static final String COMPAT_SOURCE_TOOL = """
             {
                 "name": "db_search",

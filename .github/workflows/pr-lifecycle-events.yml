@@ -13,7 +13,7 @@ name: PR Lifecycle Events
 on:
   pull_request_target:
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, labeled, unlabeled]
-    branches: [main, '3.3.x']
+    branches: [main, '3.4.x', '3.3.x']
 
 permissions:
   actions: write

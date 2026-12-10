@@ -4,7 +4,7 @@ on:
     paths:
       - common/src/main/resources/META-INF/openapi.json
       - common/src/main/resources/META-INF/openapi-v2.json
-    branches: [main, '3.3.x']
+    branches: [main, '3.4.x', '3.3.x']
 
 permissions:
   contents: read

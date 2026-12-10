@@ -6,6 +6,7 @@
   ],
   "baseBranches": [
     "main",
+    "3.4.x",
     "3.3.x"
   ],
   "enabledManagers": [
@@ -474,8 +475,9 @@
     },
 
     {
-      "description": "On 3.3.x LTS branch, only allow patch updates",
+      "description": "On the 3.4.x and 3.3.x maintenance branches, only allow patch updates",
       "matchBaseBranches": [
+        "3.4.x",
         "3.3.x"
       ],
       "matchUpdateTypes": [

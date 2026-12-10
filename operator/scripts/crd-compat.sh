@@ -76,10 +76,12 @@ for file in "$INSTALL_DIR"/crd-compat-accepted-*.txt; do
     grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"$version" || {
         echo "$(basename "$file"): name must be crd-compat-accepted-X.Y.Z.txt, a release version" >&2; exit 2; }
     if newer "$version" "$CLUSTER"; then
-        # One line per finding; drop surrounding whitespace and CR, comments, blank lines.
-        # The echo ends a file that lacks a final newline, so it cannot join the next file.
         # A failing cat (directory, broken symlink, no permission) is an environment error.
-        { cat "$file" || { echo "Cannot read $file" >&2; exit 2; }; echo; } | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^#/d' -e '/^$/d' >>"$WORK/accepted"
+        cat "$file" >"$WORK/accepted-file" || { echo "Cannot read $file" >&2; exit 2; }
+        # The echo ends a file that lacks a final newline, so it cannot join the next file.
+        echo >>"$WORK/accepted-file"
+        # One line per finding; drop surrounding whitespace and CR, comments, blank lines.
+        sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^#/d' -e '/^$/d' "$WORK/accepted-file" >>"$WORK/accepted"
     else
         echo "Note: $(basename "$file") shipped in $version and is no longer read; it can be deleted."
     fi

@@ -1,0 +1,364 @@
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import textwrap
+import unittest
+
+
+SCRIPTS = Path(__file__).resolve().parent
+SCRIPT = SCRIPTS / "crd-compat.sh"
+CONFIG = SCRIPTS / "crdify-config.yaml"
+INSTALL = SCRIPTS.parent / "install"
+WORKFLOWS = SCRIPTS.parent.parent / ".github" / "workflows"
+REMOVAL = "- existingFieldRemoval - ERROR - removed field : v1.^.spec.app.sql"
+REMOVAL_2 = "- existingFieldRemoval - ERROR - removed field : v1.^.spec.app.kafkasql"
+WARNING = ('- v1 - ^.spec.app.storage.gitops - default - WARNING - '
+           'default value changed : "a" -> "b"')
+CRD = "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: {}\n"
+OTHER = "---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: operator\n"
+
+
+def run_script(crdify, *args, cwd=None):
+    return subprocess.run(["bash", str(SCRIPT), *args], cwd=cwd,
+                          env=dict(os.environ, CRDIFY=str(crdify)),
+                          capture_output=True, text=True, timeout=120)
+
+
+class StubCrdifyTest(unittest.TestCase):
+    """Script logic against a stub crdify: no Go, no network."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.install = self.root / "install"
+        self.install.mkdir()
+        self.log = self.root / "calls.log"
+        self.output = self.root / "output.txt"
+        self.output.write_text("")
+        self.stub = self.root / "crdify"
+
+    def install_file(self, name, text=None):
+        """An install file whose CRD name records the file it came from."""
+        (self.install / name).write_text(text if text is not None else CRD.format(name) + OTHER)
+
+    def files(self, *names):
+        for name in names:
+            self.install_file(name)
+
+    def standard_files(self):
+        self.files("install.yaml", "install-namespaced.yaml",
+                   "apicurio-registry-operator-3.3.5.yaml",
+                   "apicurio-registry-operator-namespaced-3.3.5.yaml")
+
+    def accept(self, version, text):
+        (self.install / f"crd-compat-accepted-{version}.txt").write_text(text)
+
+    def run_stub(self, *args, exit_code=0, cwd=None):
+        # Logs the arguments, then the content of each file:// argument.
+        self.stub.write_text(textwrap.dedent(f"""\
+            #!/usr/bin/env bash
+            {{ printf 'ARGS %s\\n' "$*"
+              for a in "$@"; do case $a in file://*) cat "${{a#file://}}";; esac; done
+            }} >> '{self.log}'
+            cat '{self.output}'
+            exit {exit_code}
+            """))
+        self.stub.chmod(0o755)
+        if cwd is None:
+            args = ("--install-dir", str(self.install), *args)
+        return run_script(self.stub, *args, cwd=cwd)
+
+    def run_with_findings(self, *lines):
+        """Standard install files; crdify reports the given lines and exits 1."""
+        self.standard_files()
+        self.output.write_text("".join(f"{line}\n" for line in lines))
+        return self.run_stub(exit_code=1)
+
+    def log_text(self):
+        return self.log.read_text() if self.log.exists() else ""
+
+    def assertExit(self, result, code):
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+
+    def test_picks_highest_version_with_version_sort(self):
+        self.files("install.yaml", "install-namespaced.yaml",
+                   "apicurio-registry-operator-3.3.9.yaml",
+                   "apicurio-registry-operator-3.3.10.yaml",
+                   "apicurio-registry-operator-3.2.6.yaml",
+                   "apicurio-registry-operator-namespaced-3.3.10.yaml",
+                   "apicurio-registry-operator-namespaced-3.3.2.yaml",
+                   "apicurio-registry-operator-3.4.0-RC1.yaml")
+        result = self.run_stub()
+        self.assertExit(result, 0)
+        self.assertIn("Checking CRD compatibility: apicurio-registry-operator-3.3.10.yaml -> install.yaml",
+                      result.stdout)
+        self.assertIn("Checking CRD compatibility: apicurio-registry-operator-namespaced-3.3.10.yaml"
+                      " -> install-namespaced.yaml", result.stdout)
+        self.assertIn("CRD is compatible with 3.3.10.", result.stdout)
+
+    def test_different_cluster_and_namespaced_baselines_are_environment_error(self):
+        # Accepted files are keyed to one baseline, so the two must be the same release.
+        self.files("install.yaml", "install-namespaced.yaml",
+                   "apicurio-registry-operator-3.3.6.yaml",
+                   "apicurio-registry-operator-namespaced-3.3.5.yaml")
+        result = self.run_stub()
+        self.assertExit(result, 2)
+        self.assertIn("Latest released install files differ: apicurio-registry-operator-3.3.6.yaml"
+                      " and apicurio-registry-operator-namespaced-3.3.5.yaml", result.stderr)
+        self.assertEqual(self.log_text(), "")
+
+    def test_passes_only_the_crd_document_and_config(self):
+        self.files("install.yaml", "apicurio-registry-operator-3.3.5.yaml")
+        self.install_file("install-namespaced.yaml",
+                          OTHER.lstrip("-\n") + "---\n" + CRD.format("namespaced-new"))
+        self.install_file("apicurio-registry-operator-namespaced-3.3.5.yaml",
+                          OTHER + "---\n" + CRD.format("namespaced-old"))
+        self.assertExit(self.run_stub(), 0)
+        log = self.log_text()
+        self.assertEqual(log.count(f"ARGS --config {CONFIG} file://"), 2)
+        for name in ("apicurio-registry-operator-3.3.5.yaml", "install.yaml",
+                     "namespaced-old", "namespaced-new"):
+            self.assertIn(f"  name: {name}\n", log)
+        self.assertNotIn("ServiceAccount", log)
+
+    def test_install_file_without_exactly_one_crd_is_environment_error(self):
+        for text in (OTHER, CRD.format("a") + "---\n" + CRD.format("b")):
+            with self.subTest(text=text):
+                self.standard_files()
+                self.install_file("install.yaml", text)
+                result = self.run_stub()
+                self.assertExit(result, 2)
+                self.assertIn("Expected exactly one CustomResourceDefinition", result.stderr)
+
+    def test_unaccepted_error_fails_once_per_finding(self):
+        result = self.run_with_findings(REMOVAL)
+        self.assertExit(result, 1)
+        self.assertEqual(result.stdout.count(f"BLOCKING: {REMOVAL}"), 1)
+        self.assertIn("1 finding(s) above would make OLM v1 reject the upgrade from the last release",
+                      result.stdout)
+        self.assertIn("crd-compat-accepted-<X.Y.Z>.txt", result.stdout)
+
+    def test_accepted_error_for_unreleased_version_passes(self):
+        self.accept("3.4.0", f"  # removed in 3.4.0 on purpose\n\n  {REMOVAL}  \r\n   \r\n")
+        result = self.run_with_findings(REMOVAL)
+        self.assertExit(result, 0)
+        self.assertIn(f"accepted: {REMOVAL}", result.stdout)
+
+    def test_maintenance_release_keeps_acceptance(self):
+        # 3.3.6 synced to main from 3.3.x moves the baseline but has not shipped 3.4.0's break.
+        self.files("apicurio-registry-operator-3.3.6.yaml", "apicurio-registry-operator-namespaced-3.3.6.yaml")
+        self.accept("3.4.0", REMOVAL + "\n")
+        result = self.run_with_findings(REMOVAL)
+        self.assertExit(result, 0)
+        self.assertIn("apicurio-registry-operator-3.3.6.yaml -> install.yaml", result.stdout)
+
+    def test_shipped_acceptance_is_not_read(self):
+        self.files("apicurio-registry-operator-3.4.0.yaml", "apicurio-registry-operator-namespaced-3.4.0.yaml")
+        self.accept("3.4.0", REMOVAL + "\n")
+        result = self.run_with_findings(REMOVAL)
+        self.assertExit(result, 1)
+        self.assertIn(f"BLOCKING: {REMOVAL}", result.stdout)
+        self.assertIn("crd-compat-accepted-3.4.0.txt shipped in 3.4.0 and is no longer read",
+                      result.stdout)
+
+    def test_partially_accepted_fails_on_the_rest(self):
+        self.accept("3.4.0", REMOVAL + "\n")
+        result = self.run_with_findings(REMOVAL, REMOVAL_2)
+        self.assertExit(result, 1)
+        self.assertIn(f"BLOCKING: {REMOVAL_2}", result.stdout)
+        self.assertNotIn(f"BLOCKING: {REMOVAL}\n", result.stdout)
+
+    def test_stale_accepted_line_fails(self):
+        self.accept("3.4.0", f"{REMOVAL}\n{REMOVAL_2}\n")
+        result = self.run_with_findings(REMOVAL)
+        self.assertExit(result, 1)
+        self.assertIn(f"STALE accepted line, matches no finding: {REMOVAL_2}", result.stdout)
+        self.assertNotIn("BLOCKING", result.stdout)
+
+    def unhandled(self, old, new):
+        return ("- v1 - ^.spec.x - unhandled - ERROR - unhandled changes found :",
+                "  &v1.JSONSchemaProps{", f"- \tFormat:      {old},", f"+ \tFormat:      {new},",
+                "  \tTitle:       \"\",", "  }", "")
+
+    def test_unhandled_finding_carries_its_diff(self):
+        result = self.run_with_findings(*self.unhandled('""', '"byte"'))
+        self.assertExit(result, 1)
+        self.assertIn('BLOCKING: - v1 - ^.spec.x - unhandled - ERROR - unhandled changes found :'
+                      ' - Format: "", + Format: "byte",\n', result.stdout)
+        self.assertIn('    + \tFormat:      "byte",', result.stdout)
+
+    def test_accepted_unhandled_change_does_not_cover_another(self):
+        self.accept("3.4.0", '- v1 - ^.spec.x - unhandled - ERROR - unhandled changes found :'
+                    ' - Format: "", + Format: "byte",\n')
+        result = self.run_with_findings(*self.unhandled('""', '"int32"'))
+        self.assertExit(result, 1)
+        self.assertIn('BLOCKING: - v1 - ^.spec.x - unhandled - ERROR - unhandled changes found :'
+                      ' - Format: "", + Format: "int32",', result.stdout)
+        self.assertIn("STALE accepted line", result.stdout)
+
+    def test_warning_only_passes(self):
+        self.standard_files()
+        self.output.write_text(WARNING + "\n")
+        result = self.run_stub()
+        self.assertExit(result, 0)
+        self.assertIn(f"warning: {WARNING}", result.stdout)
+
+    def test_relative_install_dir(self):
+        self.standard_files()
+        result = self.run_stub("--install-dir", "install", cwd=self.root)
+        self.assertExit(result, 0)
+        self.assertEqual(self.log_text().count("ARGS"), 2)
+
+    def test_crdify_failures_are_environment_errors(self):
+        for code, output in ((2, "panic: something"), (1, "Error: unable to load config")):
+            with self.subTest(code=code):
+                self.standard_files()
+                self.output.write_text(output + "\n")
+                result = self.run_stub(exit_code=code)
+                self.assertExit(result, 2)
+                self.assertIn(output, result.stderr)
+
+    def test_missing_namespaced_baseline_skips_pair(self):
+        self.files("install.yaml", "install-namespaced.yaml",
+                   "apicurio-registry-operator-3.3.5.yaml")
+        self.assertExit(self.run_stub(), 0)
+        self.assertEqual(self.log_text().count("ARGS"), 1)
+
+    def test_no_break_space_in_crdify_diff_is_a_space(self):
+        # go-cmp randomly writes U+00A0 after the diff markers.
+        self.accept("3.4.0", '- v1 - ^.spec.x - unhandled - ERROR - unhandled changes found :'
+                    ' - Format: "", + Format: "byte",\n')
+        result = self.run_with_findings(*self.unhandled('""', '"byte"'))
+        self.assertExit(result, 0)
+        self.output.write_text("\n".join(self.unhandled('""', '"byte"'))
+                               .replace("- \t", "-\u00a0\t").replace("+ \t", "+\u00a0\t"))
+        result = self.run_stub(exit_code=1)
+        self.assertExit(result, 0)
+        self.assertNotIn("\u00a0", result.stdout)
+
+    def test_accepted_file_name_must_be_a_release_version(self):
+        for name in ("3.4.0-RC1", "3.4", "next"):
+            with self.subTest(name=name):
+                self.accept(name, REMOVAL + "\n")
+                result = self.run_with_findings(REMOVAL)
+                self.assertExit(result, 2)
+                self.assertIn(f"crd-compat-accepted-{name}.txt: name must be", result.stderr)
+                (self.install / f"crd-compat-accepted-{name}.txt").unlink()
+
+    def test_missing_namespaced_install_file_is_environment_error(self):
+        self.files("install.yaml", "apicurio-registry-operator-3.3.5.yaml",
+                   "apicurio-registry-operator-namespaced-3.3.5.yaml")
+        result = self.run_stub()
+        self.assertExit(result, 2)
+        self.assertIn("Missing", result.stderr)
+        self.assertIn("install-namespaced.yaml", result.stderr)
+
+    def test_missing_baseline_is_environment_error(self):
+        self.files("install.yaml")
+        self.assertExit(self.run_stub(), 2)
+        self.assertEqual(self.log_text(), "")
+
+    def test_missing_crdify_binary_is_environment_error(self):
+        self.standard_files()
+        result = run_script(self.root / "nonexistent", "--install-dir", str(self.install))
+        self.assertExit(result, 2)
+
+
+class OlmVersionTest(unittest.TestCase):
+    """crdify-config.yaml follows the OLM v1 version the operator workflows install."""
+
+    def test_workflows_install_the_olm_v1_version_the_config_follows(self):
+        marker = re.findall(r"^# olm-v1-version: (\S+)$", CONFIG.read_text(), re.M)
+        self.assertEqual(len(marker), 1, "crdify-config.yaml needs one '# olm-v1-version: X.Y.Z' line")
+        for name in ("operator.yaml", "release-operator.yaml"):
+            with self.subTest(workflow=name):
+                text = (WORKFLOWS / name).read_text()
+                # Every assignment, so a job- or step-level override cannot differ either.
+                pinned = re.findall(r"^\s*OLM_V1_VERSION:\s*['\"]?([^'\"\s]+)['\"]?\s*$", text, re.M)
+                self.assertTrue(pinned, f"{name} does not set env OLM_V1_VERSION")
+                self.assertEqual(set(pinned), set(marker))
+                # Every setup-minikube call that may install OLM v1 passes the pinned version.
+                calls = len(re.findall(r"^\s*olm-v1-enable:\s*\$\{\{", text, re.M))
+                passed = len(re.findall(r"^\s*olm-v1-version:\s*\$\{\{\s*env\.OLM_V1_VERSION\s*\}\}\s*$", text, re.M))
+                self.assertGreater(calls, 0)
+                self.assertEqual(passed, calls)
+
+
+@unittest.skipUnless(os.environ.get("CRDIFY_REAL"),
+                     "set CRDIFY_REAL to a crdify binary to run (operator/scripts/README.md)")
+class RealCrdifyTest(unittest.TestCase):
+    """The real crdify and crdify-config.yaml against committed release files.
+
+    Verdicts were observed with the crdify version operator.yaml pins. The gate itself
+    (main against the last release) is the "Check CRD compatibility" step of operator.yaml.
+    """
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.install = Path(temp.name)
+
+    def release(self, version):
+        path = INSTALL / f"apicurio-registry-operator-{version}.yaml"
+        self.assertTrue(path.is_file(), f"fixture {path.name} is no longer in operator/install")
+        return path.read_text()
+
+    def pair(self, baseline, new_text):
+        (self.install / f"apicurio-registry-operator-{baseline}.yaml").write_text(self.release(baseline))
+        (self.install / "install.yaml").write_text(new_text)
+        return run_script(os.environ["CRDIFY_REAL"], "--install-dir", str(self.install))
+
+    def edited(self, version, old, new):
+        text = self.release(version)
+        edited = text.replace(old, new, 1)
+        self.assertNotEqual(edited, text, "fixture edit did not apply")
+        return edited
+
+    def test_real_field_removal_release_is_rejected(self):
+        result = self.pair("3.3.1", self.release("3.3.2"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"BLOCKING: {REMOVAL}", result.stdout)
+        self.assertIn("21 finding(s) above", result.stdout)
+
+    def test_real_compatible_release_passes(self):
+        result = self.pair("3.3.4", self.release("3.3.5"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_real_description_change_is_rejected(self):
+        # OLM v1 before 1.4.0 (the version CI pins) rejects description-only changes.
+        result = self.pair("3.3.5", self.edited(
+            "3.3.5", "description: Configure GitOps storage",
+            "description: Configure GITOPS storage"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("BLOCKING: - v1 - ^.spec.app.storage.gitops - description - ERROR -",
+                      result.stdout)
+
+    def test_real_enum_addition_passes(self):
+        # OLM v1 1.3.0, the version CI pins, allows new enum values.
+        result = self.pair("3.3.5", self.edited(
+            "3.3.5", "                        - reencrypt\n",
+            "                        - reencrypt\n                        - other\n"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("CRD is compatible with 3.3.5.", result.stdout)
+
+    def test_real_enum_removal_is_rejected(self):
+        result = self.pair("3.3.5", self.edited(
+            "3.3.5", "                        - reencrypt\n", ""))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("BLOCKING: - v1 - ^.spec.app.ingress.tlsTermination - enum - ERROR -"
+                      ' allowed enum values removed : ["reencrypt"]', result.stdout)
+
+    def test_real_unhandled_change_carries_its_diff(self):
+        result = self.pair("3.3.5", self.edited(
+            "3.3.5", "                        - reencrypt\n",
+            "                        - reencrypt\n                        format: byte\n"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("BLOCKING: - v1 - ^.spec.app.ingress.tlsTermination - unhandled - ERROR -"
+                      ' unhandled changes found : - Format: "", + Format: "byte",', result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

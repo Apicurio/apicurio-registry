@@ -33,3 +33,28 @@ python3 -m unittest discover -s operator/scripts -p 'test_catalog_automation.py'
 ```
 
 These tests also run in Verify's required Lint and Validate job.
+
+# CRD compatibility check
+
+`crd-compat.sh` compares the `ApicurioRegistry3` CRD in `operator/install/install.yaml` and `install-namespaced.yaml` with the latest released install files in the same directory (the highest `apicurio-registry-operator-X.Y.Z.yaml` and `apicurio-registry-operator-namespaced-X.Y.Z.yaml`). It uses [crdify](https://github.com/kubernetes-sigs/crdify), the library behind OLM v1's CRD upgrade-safety preflight since operator-controller 1.4.0, and fails on any change that the OLM v1 version CI runs, 1.3.0, would reject on upgrade, such as removing a field, changing a type, or changing a description. Adding an enum value passes, because 1.3.0 accepts it. The version is `OLM_V1_VERSION` in the operator workflows, and the header of `crdify-config.yaml` says what to review when it changes. Which changes fail is set in `crdify-config.yaml`, with the reasons in its comments.
+
+One known gap: OLM v1 before 1.4.0 has its own checker, which rejects a property with two different kinds of change at once (for example a new enum value and a larger maxLength) as an "unknown change". crdify judges each change on its own, so this check can pass such a change; `UpgradeOLMv1ITTest` in the olm-v1 job catches it when it runs an upgrade, which depends on the entries in the test catalog.
+
+To run it locally, install the crdify version that `.github/workflows/operator.yaml` pins in `CRDIFY_VERSION`, then run the script:
+
+```sh
+go install sigs.k8s.io/crdify@<CRDIFY_VERSION>
+bash operator/scripts/crd-compat.sh
+```
+
+The crdify binary is taken from `CRDIFY` (default `crdify` on the `PATH`). Exit code 0 means compatible, 1 means a breaking change or a stale accepted line, 2 means a usage or environment problem.
+
+When a breaking change is deliberate (for example removing deprecated fields at a minor-version boundary), add each line reported as `BLOCKING:` to `operator/install/crd-compat-accepted-X.Y.Z.txt`, where `X.Y.Z` is the release that will ship the change. Write one line per finding, without the `BLOCKING: ` prefix; `#` starts a comment. Document the manual upgrade step for OLM v1 users in the upgrade guide in the same PR. The script reads the file while the baseline is older than `X.Y.Z`, so a maintenance release synced to `main` does not undo the acceptance. Once `X.Y.Z` is released, the file is no longer read, and the script prints a note that it can be deleted. An accepted line that matches no finding fails the check as stale.
+
+The script compares only the `CustomResourceDefinition` document of each install file and fails if a file does not contain exactly one. A crdify "unhandled" finding names the property and puts the change in a diff below it. The script prints crdify's full output whenever it reports findings, and joins the changed (`-`/`+`) lines of the diff into the finding line, so accepting that line accepts that change only. One exception: for an enum, crdify reports removed values and then stops, so accepting an "allowed enum values removed" line also hides values added to the same enum later. Check such an enum by hand before the release.
+
+The check runs as the "Check CRD compatibility" step of the operator workflow's Build Operator job, which also runs the tests that use the real crdify. Verify's Lint and Validate job runs the other tests with a stub crdify. To run all of them locally:
+
+```sh
+CRDIFY_REAL=$(command -v crdify) python3 -m unittest discover -s operator/scripts -p 'test_crd_compat.py' -v
+```

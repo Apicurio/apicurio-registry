@@ -179,6 +179,12 @@ class StubCrdifyTest(unittest.TestCase):
         self.assertIn(f"accepted: {REMOVAL}\n", result.stdout)
         self.assertIn(f"accepted: {REMOVAL_2}\n", result.stdout)
 
+    def test_unreadable_accepted_file_is_environment_error(self):
+        (self.install / "crd-compat-accepted-3.4.0.txt").mkdir()
+        result = self.run_with_findings(REMOVAL)
+        self.assertExit(result, 2)
+        self.assertIn("Cannot read", result.stderr)
+
     def test_stale_accepted_line_fails(self):
         self.accept("3.4.0", f"{REMOVAL}\n{REMOVAL_2}\n")
         result = self.run_with_findings(REMOVAL)
@@ -285,10 +291,12 @@ class OlmVersionTest(unittest.TestCase):
             with self.subTest(workflow=name):
                 text = (WORKFLOWS / name).read_text()
                 # Every assignment, so a job- or step-level override cannot differ either.
-                pinned = re.findall(r"^\s*OLM_V1_VERSION:\s*['\"]?([0-9][^'\"\s#]*)['\"]?\s*(?:#.*)?$",
+                pinned = re.findall(r"^\s*OLM_V1_VERSION:\s*['\"]?([0-9][^'\"\s]*)['\"]?(?:\s+#.*)?\s*$",
                                     text, re.M)
                 self.assertTrue(pinned, f"{name} does not set env OLM_V1_VERSION")
-                self.assertEqual(len(pinned), len(re.findall(r"^\s*OLM_V1_VERSION:", text, re.M)),
+                # Any other mention, such as a flow mapping, is a form this test cannot read.
+                mentions = re.findall(r"(?<!env\.)\bOLM_V1_VERSION\b", text)
+                self.assertEqual(len(pinned), len(mentions),
                                  f"{name} sets OLM_V1_VERSION in a form this test cannot read")
                 self.assertEqual(set(pinned), set(marker))
                 # Every setup-minikube call that may install OLM v1 passes the pinned version.
@@ -317,8 +325,9 @@ class RealCrdifyTest(unittest.TestCase):
         self.assertTrue(path.is_file(), f"fixture {path.name} is no longer in operator/install")
         return path.read_text()
 
-    def pair(self, baseline, new_text):
-        (self.install / f"apicurio-registry-operator-{baseline}.yaml").write_text(self.release(baseline))
+    def pair(self, baseline, new_text, baseline_text=None):
+        (self.install / f"apicurio-registry-operator-{baseline}.yaml").write_text(
+            self.release(baseline) if baseline_text is None else baseline_text)
         (self.install / "install.yaml").write_text(new_text)
         return run_script(os.environ["CRDIFY_REAL"], "--install-dir", str(self.install))
 
@@ -352,6 +361,16 @@ class RealCrdifyTest(unittest.TestCase):
         result = self.pair("3.3.5", self.edited(
             "3.3.5", "                        - reencrypt\n",
             "                        - reencrypt\n                        - other\n"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("CRD is compatible with 3.3.5.", result.stdout)
+
+    def test_real_enum_addition_with_larger_max_length_passes(self):
+        # OLM v1 1.3.0 accepts several compatible kinds of change on one property.
+        enum = "                        - reencrypt\n"
+        result = self.pair("3.3.5",
+                           self.edited("3.3.5", enum, enum + "                        - other\n"
+                                       "                        maxLength: 20\n"),
+                           self.edited("3.3.5", enum, enum + "                        maxLength: 10\n"))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("CRD is compatible with 3.3.5.", result.stdout)
 

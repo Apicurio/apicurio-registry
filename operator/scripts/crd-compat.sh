@@ -74,6 +74,7 @@ for file in "$INSTALL_DIR"/crd-compat-accepted-*.txt; do
     version=$(basename "$file" .txt | sed 's/^crd-compat-accepted-//')
     grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"$version" || {
         echo "$(basename "$file"): name must be crd-compat-accepted-X.Y.Z.txt, a release version" >&2; exit 2; }
+    [ -f "$file" ] && [ -r "$file" ] || { echo "Cannot read $file" >&2; exit 2; }
     if newer "$version" "$CLUSTER"; then
         # One line per finding; drop surrounding whitespace and CR, comments, blank lines.
         # The echo ends a file that lacks a final newline, so it cannot join the next file.
@@ -104,8 +105,8 @@ check() {
     # Full output for context.
     [ "$rc" -eq 0 ] || sed 's/^/    /' "$WORK/out"
     # One line per finding. An "unhandled" finding names only the property, with the change as
-    # a diff below it; its changed (-/+) lines are joined into the line, so accepting it
-    # accepts that change and not any later one to the same property.
+    # a diff below it; its changed (-/+) lines are joined into the line. README.md says what
+    # an accepted line still covers.
     LC_ALL=C awk '
         function emit() { if (head != "") print head diff; head = ""; diff = "" }
         / - (ERROR|WARNING) - / { emit(); head = $0; next }

@@ -15,7 +15,7 @@ name: Scripts Tests
 on:
   pull_request:
     types: [opened, reopened, synchronize]
-    branches: [main, '3.3.x']
+    branches: [main, '3.4.x', '3.3.x']
     paths:
       - '.github/scripts/**'
       - '.github/actions/newer-than-published/**'

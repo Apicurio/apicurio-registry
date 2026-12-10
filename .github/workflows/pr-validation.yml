@@ -20,7 +20,7 @@ on:
     # pr-lifecycle.yml (revalidate job) so that issues-only job does not appear
     # as a skipped check on every PR.
     types: [opened, reopened, synchronize, edited, milestoned, demilestoned]
-    branches: [main, '3.3.x']
+    branches: [main, '3.4.x', '3.3.x']
 
 permissions:
   contents: read

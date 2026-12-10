@@ -22,8 +22,8 @@ public class TlsAuthTestProfile implements QuarkusTestProfile {
 
         // Enable HTTPS for Registry with self-signed certificate
         props.put("quarkus.http.ssl-port", "0"); // Use random available port
-        props.put("quarkus.http.ssl.certificate.key-store-file", "tls/registry-keystore.jks");
-        props.put("quarkus.http.ssl.certificate.key-store-password", "registrytest");
+        props.put("quarkus.tls.key-store.jks.path", "tls/registry-keystore.jks");
+        props.put("quarkus.tls.key-store.jks.password", "registrytest");
         props.put("quarkus.http.insecure-requests", "disabled"); // Force HTTPS only
 
         // Enable artifact/group deletion for testing

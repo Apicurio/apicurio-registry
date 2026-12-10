@@ -49,16 +49,27 @@ public class GrantsHotReloadTest extends AbstractResourceTestBase {
             otherwise deny;
             """;
 
-    static final Path GRANTS = createGrantsFile();
+    private static final String GRANTS_PROPERTY = GrantsHotReloadTest.class.getName() + ".grants";
 
-    private static Path createGrantsFile() {
-        try {
-            Path file = Files.createTempFile("grants-reload", ".acl");
-            Files.writeString(file, NO_RULES);
-            file.toFile().deleteOnExit();
-            return file;
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
+    // The profile and the test load this class through different class loaders, so the grants
+    // file the registry reads is created once per JVM and found through a system property.
+    static final Path GRANTS = grantsFile();
+
+    private static Path grantsFile() {
+        synchronized (System.getProperties()) {
+            String path = System.getProperty(GRANTS_PROPERTY);
+            if (path == null) {
+                try {
+                    Path file = Files.createTempFile("grants-reload", ".acl");
+                    Files.writeString(file, NO_RULES);
+                    file.toFile().deleteOnExit();
+                    path = file.toString();
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+                System.setProperty(GRANTS_PROPERTY, path);
+            }
+            return Path.of(path);
         }
     }
 

@@ -334,19 +334,20 @@ class OlmVersionTest(unittest.TestCase):
             with self.subTest(workflow=name):
                 # yq, as in test_catalog_automation.py: Verify passes it as YQ.
                 workflow = json.loads(subprocess.check_output(
-                    [os.environ.get("YQ", "yq"), "-o=json", ".", str(WORKFLOWS / name)], text=True))
+                    [os.environ.get("YQ") or "yq", "-o=json", ".", str(WORKFLOWS / name)], text=True))
                 mappings = list(self.mappings(workflow))
-                # Every assignment, so a job- or step-level override cannot differ either.
+                # Every env key at any level, so a job- or step-level env cannot differ either.
                 pinned = [str(m["OLM_V1_VERSION"]) for m in mappings if "OLM_V1_VERSION" in m]
                 self.assertTrue(pinned, f"{name} does not set env OLM_V1_VERSION")
                 self.assertEqual(set(pinned), set(marker))
                 # Every setup-minikube call that may install OLM v1 passes the pinned version.
-                calls = [m.get("with", {}) for m in mappings
-                         if "/setup-minikube@" in str(m.get("uses", ""))]
-                olm = [w for w in calls if str(w.get("olm-v1-enable", "false")) != "false"]
+                calls = [m.get("with") or {} for m in mappings
+                         if re.search(r"(^|/)setup-minikube(@|$)", str(m.get("uses", "")))]
+                olm = [w for w in calls if str(w.get("olm-v1-enable", "false")).lower() != "false"]
                 self.assertTrue(olm, f"{name} has no setup-minikube call that installs OLM v1")
                 for call in olm:
-                    self.assertEqual(call.get("olm-v1-version"), "${{ env.OLM_V1_VERSION }}", call)
+                    self.assertRegex(str(call.get("olm-v1-version", "")),
+                                     r"^\$\{\{\s*env\.OLM_V1_VERSION\s*\}\}$", call)
 
 
 @unittest.skipUnless(os.environ.get("CRDIFY_REAL"),

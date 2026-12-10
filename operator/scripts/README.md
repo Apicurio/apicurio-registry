@@ -51,8 +51,8 @@ When a breaking change is deliberate (for example removing deprecated fields at 
 
 The script compares only the `CustomResourceDefinition` document of each install file and fails if a file does not contain exactly one. A crdify "unhandled" finding names the property and puts the change in a diff below it. The script prints crdify's full output whenever it reports findings, and joins the changed (`-`/`+`) lines of the diff into the finding line, so accepting that line accepts that change and not a different one to the same property. The diff does not say where in the property the change sits, so the same change at another nested level of that property produces the same line. One exception: for an enum, crdify reports removed values and then stops, so accepting an "allowed enum values removed" line also hides values added to the same enum later. Check such an enum by hand before the release.
 
-The check runs as the "Check CRD compatibility" step of the operator workflow's Build Operator job, which also runs the tests that use the real crdify. Verify's Lint and Validate job runs the other tests with a stub crdify. To run all of them locally:
+The check runs as the "Check CRD compatibility" step of the operator workflow's Build Operator job, which also runs the tests that use the real crdify. Verify's Lint and Validate job runs the other tests: the stub-crdify tests, and a test that reads the operator workflows with [mikefarah yq](https://github.com/mikefarah/yq) v4 (the `yq` on `PATH`, or `YQ`). To run all of them locally:
 
 ```sh
-CRDIFY_REAL=$(command -v crdify) YQ=$(command -v yq) python3 -m unittest discover -s operator/scripts -p 'test_crd_compat.py' -v
+CRDIFY_REAL=$(command -v crdify) python3 -m unittest discover -s operator/scripts -p 'test_crd_compat.py' -v
 ```

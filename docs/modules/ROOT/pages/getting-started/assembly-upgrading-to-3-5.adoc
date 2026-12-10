@@ -6,7 +6,7 @@ include::{mod-loc}shared/all-attributes.adoc[]
 :_mod-docs-content-type: ASSEMBLY
 
 [role="_abstract"]
-{registry} 3.5 upgrades in place from 3.4.x and earlier 3.x versions. Most deployments need no changes, but some changes in this version can affect your runtime configuration, TLS connections, or clients.
+{registry} 3.5 upgrades in place from 3.4.x and earlier 3.x versions. Most deployments need no changes, but some changes in this version can affect your runtime configuration, HTTPS configuration, TLS connections, or clients.
 Review this page before you upgrade, together with the release notes.
 
 For the general upgrade procedure, backups, and rollbacks, see the versioning and support policy in Additional resources.
@@ -65,6 +65,25 @@ JAVA_OPTS_APPEND=-Djdk.tls.namedGroups=x25519,secp256r1,secp384r1
 At startup, {registry} logs whether hybrid key exchange is enabled.
 The JVM disables hybrid key exchange in FIPS mode.
 
+
+// con-upgrading-to-3-5-https
+[id="upgrading-to-3-5-https_{context}"]
+== HTTPS configuration changes in {registry} 3.5
+
+:_mod-docs-content-type: CONCEPT
+
+[role="_abstract"]
+{registry} 3.5 recommends configuring the HTTPS key store with the Quarkus TLS registry (`quarkus.tls.*`), which the {operator} already uses.
+
+TLS protocol and cipher suite settings now apply to the TLS registry::
+`apicurio.http.ssl.protocols` and `apicurio.http.ssl.cipher-suites` now also apply when HTTPS is configured with `quarkus.tls.*`.
+In earlier versions they applied only to the `quarkus.http.ssl.*` properties, so on {operator} deployments they had no effect, and the HTTPS endpoint accepted only TLS 1.3, the TLS registry default.
+If you set either property, for example in `spec.app.env`, check its value before you upgrade: it now takes effect.
+
+Message for the `quarkus.http.ssl.certificate.*` properties::
+If you configure the HTTPS key store with `quarkus.http.ssl.certificate.key-store-file`, `quarkus.http.ssl.certificate.files`, or `quarkus.http.ssl.certificate.key-files`, {registry} logs a message at startup.
+These properties still work, but settings of the Quarkus TLS registry do not apply to a server configured with them.
+To move to the TLS registry, replace them with `quarkus.tls.key-store.p12.*`, `quarkus.tls.key-store.jks.*`, or `quarkus.tls.key-store.pem.*`.
 
 // con-upgrading-to-3-5-clients
 [id="upgrading-to-3-5-clients_{context}"]

@@ -257,21 +257,7 @@ public class MtlsSdkClientJdkAdapterTest extends MtlsSdkClientTest {
             client.system().info().get();
         });
 
-        // Verify it's an SSL-related error about client authentication
-        String message = exception.getMessage() != null ? exception.getMessage().toLowerCase() : "";
-        Throwable cause = exception;
-        while (cause.getCause() != null) {
-            cause = cause.getCause();
-        }
-        String rootMessage = cause.getMessage() != null ? cause.getMessage().toLowerCase() : "";
-
-        boolean isMtlsError = message.contains("ssl") || message.contains("certificate") ||
-                message.contains("handshake") || message.contains("peer") ||
-                rootMessage.contains("ssl") || rootMessage.contains("certificate") ||
-                rootMessage.contains("handshake") || rootMessage.contains("peer");
-
-        Assertions.assertTrue(isMtlsError,
-                "Expected SSL handshake failure (no client cert), got: " + exception.getClass().getName() + ": " + message);
+        MtlsRejection.assertRefusedWithoutClientCertificate(exception);
     }
 
     /**
@@ -293,20 +279,6 @@ public class MtlsSdkClientJdkAdapterTest extends MtlsSdkClientTest {
             client.system().info().get();
         });
 
-        // Verify it's an SSL-related error about client authentication
-        String message = exception.getMessage() != null ? exception.getMessage().toLowerCase() : "";
-        Throwable cause = exception;
-        while (cause.getCause() != null) {
-            cause = cause.getCause();
-        }
-        String rootMessage = cause.getMessage() != null ? cause.getMessage().toLowerCase() : "";
-
-        boolean isMtlsError = message.contains("ssl") || message.contains("certificate") ||
-                message.contains("handshake") || message.contains("peer") ||
-                rootMessage.contains("ssl") || rootMessage.contains("certificate") ||
-                rootMessage.contains("handshake") || rootMessage.contains("peer");
-
-        Assertions.assertTrue(isMtlsError,
-                "Expected SSL handshake failure (no client cert), got: " + exception.getClass().getName() + ": " + message);
+        MtlsRejection.assertRefusedWithoutClientCertificate(exception);
     }
 }

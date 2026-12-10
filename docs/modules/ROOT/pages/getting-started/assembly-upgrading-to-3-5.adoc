@@ -63,6 +63,7 @@ JAVA_OPTS_APPEND=-Djdk.tls.namedGroups=x25519,secp256r1,secp384r1
 ----
 
 At startup, {registry} logs whether hybrid key exchange is enabled.
+To require hybrid key exchange on the HTTPS endpoint, set `QUARKUS_TLS_PQC_ENFORCEMENT_POLICY=strict`, as described in the post-quantum readiness guide.
 The JVM disables hybrid key exchange in FIPS mode.
 
 

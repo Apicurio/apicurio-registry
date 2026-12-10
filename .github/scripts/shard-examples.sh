@@ -7,12 +7,22 @@
 #   - build-1..N:      Compose examples with CI_NEEDS_BUILD=true (share JDK + Maven cache)
 #   - compose-1..M:    Compose examples without a Java build (no JDK / Maven setup)
 #
+# Examples with a CI_SUITE are left out: verify-examples.yaml runs each of them in its own job.
+# --suites prints exactly those instead (same rule, so the two halves cannot disagree).
+#
 # Within the build and compose classes, examples are packed deterministically using
 # longest-processing-time-first (LPT) greedy bin-packing keyed by timeout (tie-broken
 # by name and variant). Adding a new example requires no registration.
 #
-# Usage: .github/scripts/discover-examples.sh | .github/scripts/shard-examples.sh [compose-shards] [build-shards]
+# Usage: .github/scripts/discover-examples.sh | .github/scripts/shard-examples.sh [--suites | compose-shards build-shards]
 set -euo pipefail
+
+# --suites: print only the examples with a CI suite, the exact complement of what the sharding
+# below leaves out (a null or missing suite counts as no suite). The discover step of
+# verify-examples.yaml uses this mode, so both halves of the split share one rule.
+if [ "${1:-}" = "--suites" ]; then
+  exec jq -c 'map(select((.suite // "") != ""))'
+fi
 
 compose_shards=${1:-3}
 build_shards=${2:-3}
@@ -65,7 +75,8 @@ jq -c --argjson compose_n "$compose_shards" --argjson build_n "$build_shards" '
       | map(aggregate("\($prefix)-\(.key + 1)"; .value.items))
     end;
 
-  (map(select(.compose == false))
+  map(select((.suite // "") == ""))
+  | (map(select(.compose == false))
     | sort_by([.name, .variant])
     | map(
         (if .variant != "" then "\(.name)-\(.variant)" else .name end) as $slug

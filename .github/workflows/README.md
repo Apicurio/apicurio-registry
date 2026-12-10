@@ -72,6 +72,7 @@ disagree with one that started after — Decide re-evaluates live, every time.
 | `sdk` | `java-sdk/`, `go-sdk/`, `python-sdk/`, `typescript-sdk/` | build, sdk |
 | `cli` | `cli/`, `java-sdk/`, `verify-cli.yaml` | build, cli-verify |
 | `examples` | `examples/`, `.github/scripts/discover-examples.sh` | build, examples |
+| `example-suites` | `examples/usage-telemetry-otel/`, `distro/metrics/usage/`, the usage counter's code (`UsageTelemetryFilter`, `storage/UsageTelemetryConfig`, the `metrics/` classes it and the provider use), the example runner scripts, and the three workflows that wire the suites | examples (only its suite jobs) |
 | `ci` | `.github/workflows/**` | all test phases except cli-verify |
 | `docs` | `docs/`, `docs-playbook/` | docs (Docs Check) |
 
@@ -367,7 +368,7 @@ non-Java changes (docs, UI).
 | `scalpel-report` (job in `verify.yaml`) | PR with java changes | Scalpel affected-module analysis in report mode; uploads a JSON artifact plus a summary for offline analysis (see [Reading the Scalpel report](#reading-the-scalpel-report)). Not in the Verification Gate. Opt out per PR with the `ci/disable-scalpel` label, which also turns off Scalpel in the `non-app` unit-test shard | ~2 min |
 | `verify-integration-tests.yaml` | Called by verify | 11-job matrix across storage backends (10 Minikube + 1 pure-Docker standalone job) | ~14 min (critical path) |
 | `verify-extras.yaml` | Called by verify | 2 parallel jobs: UI Playwright tests, legacy V2 compatibility tests | ~5 min |
-| `verify-examples.yaml` | Called by verify | Balanced shards of runnable examples (`discover-examples.sh` + `shard-examples.sh`, each example run twice against this commit's images; see `examples/TEMPLATE.md`), plus compilation of the Java examples | ~13 min |
+| `verify-examples.yaml` | Called by verify | Balanced shards of runnable examples (`discover-examples.sh` + `shard-examples.sh`, each example run twice against this commit's images; see `examples/TEMPLATE.md`), one job of its own for each example with a `CI_SUITE`, plus compilation of the Java examples. A suite job runs always on a push, on a pull request only when Decide's `run-example-suites` selects it (a change to what a suite exercises), and a skipped one does not block the gate | the shards and the suite job run in parallel, so the phase lasts the longer of the two: about 13 min for the shards, the suite job 22-24 measured minutes against its 45-minute budget |
 | `verify-sdk.yaml` | Called by verify | Combined Python, Go, and TypeScript SDK verification in a single job | ~3 min |
 | `verify-cli.yaml` | Called by verify | CLI native build (GraalVM) + tests on Linux and macOS. Conditional on `cli/` or `java-sdk/` changes | ~15-25 min |
 | `verify-publish.yaml` | Called by verify | Push Docker images (app, UI, MCP, GitOps) to DockerHub and Quay.io. Main branch only, one run at a time, and only a commit newer than the one `latest-snapshot` holds (see [Re-runs and snapshot publishing on main](#re-runs-and-snapshot-publishing-on-main)). Uses `reusable-docker-build.yaml` for multi-arch builds | ~30-40 min |

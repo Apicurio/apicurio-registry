@@ -1,0 +1,21 @@
+# The measured seconds of every phase of tests/ci-suite.sh, from hosted run 45723068489 (the artifact
+# example-ci-usage-telemetry-otel, its summary.tsv). tests/ci-suite-test.sh fails when a deadline in
+# tests/ci-suite.sh drops below twice the phase's number here, so a rescale below what a real runner
+# needed cannot land. A new measurement updates this file and the deadlines together.
+unit	254
+dashboard-unit	23
+dashboard-promql	7
+suite-selftest	25
+browser-setup	9
+ui-tooling	19
+ui-selftest	14
+ui-runner	52
+ui-clone	1
+ui-real-tooling	42
+dashboard-test	2
+ui-seeded	172
+ui-screenshots	42
+lifecycle	288
+scenarios	340
+ui-scenario	26
+scenarios-teardown	6

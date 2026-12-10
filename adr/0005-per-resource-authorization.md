@@ -572,7 +572,7 @@ Paths below are repository-relative; within each directory the listed names are 
 | Index translation | [ElasticsearchSearchService](../app/src/main/java/io/apicurio/registry/storage/impl/search/ElasticsearchSearchService.java), [decorator](../app/src/main/java/io/apicurio/registry/storage/decorator/ElasticsearchSearchDecorator.java) | Indexed query restrictions and live ownership names |
 | Permission reporting | [ResourcePermissionsEvaluator](../app/src/main/java/io/apicurio/registry/auth/ResourcePermissionsEvaluator.java), [SearchResultPermissions](../app/src/main/java/io/apicurio/registry/rest/v3/impl/SearchResultPermissions.java) | Quiet page-level evaluation and v3 DTO decoration |
 | Reference traversal | [references](../app/src/main/java/io/apicurio/registry/references/), [RegistryContentUtils](../app/src/main/java/io/apicurio/registry/storage/impl/sql/RegistryContentUtils.java), [ProtobufExporter](../app/src/main/java/io/apicurio/registry/rest/v3/impl/shared/ProtobufExporter.java) | Graph walking, contextual rewriting, export; batching additions in #10883 |
-| Write planning | [GroupsResourceImpl](../app/src/main/java/io/apicurio/registry/rest/v3/impl/GroupsResourceImpl.java), [EmbeddedSchemaService](../app/src/main/java/io/apicurio/registry/agents/services/EmbeddedSchemaService.java) | Plan/check/commit ordering for generated schemas |
+| Write planning | [GroupsResourceImpl](../app/src/main/java/io/apicurio/registry/rest/v3/impl/GroupsResourceImpl.java), [EmbeddedSchemaService](../agents/src/main/java/io/apicurio/registry/agents/services/EmbeddedSchemaService.java) | Plan/check/commit ordering for generated schemas |
 
 Published module coordinates are `io.apicurio:apicurio-authz-core`,
 `io.apicurio:apicurio-scope-api`, and `io.apicurio:apicurio-scope-api-tck`, versioned with Registry.
@@ -602,7 +602,8 @@ From the repository root, after building the dependencies as described in
 
 ```bash
 ./mvnw test -pl authz -am -Dtest=AccessRulesTest,AccessRulesAuthorizerTest,AccessRulesConformanceTest -Dsurefire.failIfNoSpecifiedTests=false
-./mvnw test -pl app -Dtest=GrantsAccessControllerTest,GrantsAuthorizationTest,GrantsInteractionsTest,GrantsIndirectAccessTest,SearchPermissionsTest
+./mvnw test -pl app -Dtest=GrantsAccessControllerTest,GrantsAuthorizationTest,GrantsInteractionsTest,SearchPermissionsTest
+./mvnw test -pl agents -Dtest=GrantsAgentsAuthorizationTest,GrantsIndirectAccessTest
 ```
 
 The [per-resource authorization example](../examples/per-resource-authorization/) supplies

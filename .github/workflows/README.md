@@ -66,9 +66,9 @@ disagree with one that started after — Decide re-evaluates live, every time.
 
 | Flag | Paths | Phases |
 |------|-------|--------|
-| `java` | `app/`, `common/`, `schema-*/`, `serdes/`, `config-index/`, `java-sdk/`, `mcp/`, `distro/`, `pom.xml`, and the code or generated parts of `docs/` (`docs/pom.xml`, `docs/config-generator/`, `docs/rest-api/`, `ref-registry-all-configs.*`) | build, unit-tests, extras, examples, sdk |
+| `java` | `app/`, `agents/`, `quarkus-app/`, `common/`, `schema-*/`, `serdes/`, `config-index/`, `java-sdk/`, `mcp/`, `distro/`, `pom.xml`, and the code or generated parts of `docs/` (`docs/pom.xml`, `docs/config-generator/`, `docs/rest-api/`, `ref-registry-all-configs.*`) | build, unit-tests, extras, examples, sdk |
 | `ui` | `ui/` | build, extras, examples |
-| `integration` | `app/`, `common/`, `integration-tests/`, `schema-*/`, `serdes/`, `distro/`, `pom.xml` | integration-tests |
+| `integration` | `app/`, `agents/`, `quarkus-app/`, `common/`, `integration-tests/`, `schema-*/`, `serdes/`, `distro/`, `pom.xml` | integration-tests |
 | `sdk` | `java-sdk/`, `go-sdk/`, `python-sdk/`, `typescript-sdk/` | build, sdk |
 | `cli` | `cli/`, `java-sdk/`, `verify-cli.yaml` | build, cli-verify |
 | `examples` | `examples/`, `.github/scripts/discover-examples.sh` | build, examples |
@@ -251,19 +251,19 @@ is the 600 s per-shard warning threshold in `verify-unit-tests.yaml`.
 | Shard | Intent | Typical duration |
 |-------|--------|-----------------|
 | `app-rest-v3` | REST API v3 and Confluent-compatibility (`ccompat`) noprofile endpoint tests | ~7–8 min |
-| `app-rest-misc` | Remaining noprofile REST tests (v2, root-level) and noprofile agent registry tests | ~13 min |
-| `app-agents` | Profiled agent registry tests (A2A, MCP tools/import, inventory, AI Catalog, ARD) | ~9 min |
+| `app-rest-misc` | Remaining noprofile REST tests (v2, root-level) | ~13 min |
 | `app-sql` | SQL storage variant tests, plus shared storage tests that aren't variant-specific (search backend, polling/blue-green, read-only decorator, DTOs) and SQL eventing | ~7 min |
 | `app-kafkasql` | KafkaSQL storage variant | ~7.5 min |
 | `app-gitops-k8sops` | GitOps and Kubernetes ConfigMaps storage variants | ~9 min |
 | `app-auth` | Authentication, authorization and rate-limit tests (`auth`, `rbac`, `limits`) | ~14 min |
 | `app-transport-metrics` | TLS/mTLS, HTTP security headers, CORS, metrics, tracing and search-index tests (`tls`, `headers`, `cors`, `metrics`, `search`) | ~9 min |
 | `app-other` | Catch-all for everything else in `app/`: rules, ui, services, contracts, customTypes and most of `noprofile/*` (compatibility, resolver, serde, proxy, etc.), excluding the packages claimed by every other `app-*` shard | ~11 min |
-| `non-app` | All modules except `app/`, `distro/docker`, `docs`, `docs/config-generator`, `docs/rest-api` (schema-util, serdes, java-sdk, cli, mcp, etc.) | ~5 min |
+| `agents` / `agents-other` | The `agents` module (A2A, MCP tools and Registry, AI Catalog, ARD): `io.apicurio.registry.agents.**` and everything else. Built with `-pl agents -am -DskipAppTests=true` so app's own tests are left to the `app-*` shards | not yet measured |
+| `non-app` | All modules except `app/`, `agents/`, `quarkus-app/`, `distro/docker`, `docs`, `docs/config-generator`, `docs/rest-api` (schema-util, serdes, java-sdk, cli, mcp, etc.) | ~5 min |
 
 ### How sharding works
 
-- **app-rest-v3**, **app-rest-misc**, **app-agents**, **app-sql**,
+- **app-rest-v3**, **app-rest-misc**, **app-sql**,
   **app-kafkasql**, **app-gitops-k8sops**, **app-auth**, and
   **app-transport-metrics** each use surefire's `-Dtest=` to *include* a
   specific set of packages.
@@ -275,8 +275,12 @@ is the 600 s per-shard warning threshold in `verify-unit-tests.yaml`.
   by default), and each distinct profile makes Quarkus tear down and rebuild
   the application in that JVM. Concentrating many profiles in one shard is what
   exhausted its heap in issue #9265.
-- **non-app** uses Maven's `-pl` to run all modules except `app` and modules that
-  depend on the `app` JAR (`distro/docker`, `docs`, `docs/config-generator`, `docs/rest-api`).
+- **agents** and **agents-other** use Maven's `-pl agents -am` with
+  `-DskipAppTests=true`, so they run only the `agents` module's tests: `agents`
+  includes `io.apicurio.registry.agents.**` and `agents-other` excludes it.
+- **non-app** uses Maven's `-pl` to run all modules except `app`, `agents`,
+  `quarkus-app` and modules that depend on the `app` JAR (`distro/docker`, `docs`,
+  `docs/config-generator`, `docs/rest-api`).
 
 ### Adding new tests
 
@@ -284,13 +288,14 @@ Most new test classes are automatically picked up, but storage/event
 subpackages are an exception. Read this before adding one:
 
 - **In `app/`**: `noprofile.rest.v3` and `noprofile.ccompat` run in
-  `app-rest-v3`; remaining `noprofile.rest` and `agents.noprofile` run in
-  `app-rest-misc`; profiled `agents` run in `app-agents`. A `storage.impl.*` /
+  `app-rest-v3`; remaining `noprofile.rest` run in `app-rest-misc`. A `storage.impl.*` /
   `event.*` subpackage that is already covered by one of the storage-variant
   include filters (`app-sql`, `app-kafkasql`, `app-gitops-k8sops`) runs there.
   `auth`/`rbac`/`limits` run in `app-auth`, and
   `tls`/`headers`/`cors`/`metrics`/`search` run in `app-transport-metrics`.
   Everything else lands in `app-other` (the exclusion-based shard).
+- **In `agents/`**: `io.apicurio.registry.agents.**` runs in `agents`, everything
+  else in `agents-other`.
 - **In any other module**: runs in `non-app`.
 
 **Warning:** `app-other`'s filter excludes *all* of `storage.**` and

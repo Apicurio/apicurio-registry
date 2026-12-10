@@ -124,9 +124,9 @@ Feature flags are in Decision 3. Other properties:
 | Layer | Source | Responsibility |
 |---|---|---|
 | Boundary | [`extensions`](../app/src/main/java/io/apicurio/registry/extensions/), [`AgentsBoundaryTest`](../app/src/test/java/io/apicurio/registry/architecture/AgentsBoundaryTest.java) | Extension points; the build-time check |
-| Agent code | [`agents`](../app/src/main/java/io/apicurio/registry/agents/) | All agent features |
+| Agent code | [`agents`](../agents/src/main/java/io/apicurio/registry/agents/) | All agent features |
 | Artifact types | [`schema-util/agents`](../schema-util/agents/src/main/java/io/apicurio/registry/agents/) | The five types |
-| Outbound policy | [`OutboundAddressPolicy`](../app/src/main/java/io/apicurio/registry/http/OutboundAddressPolicy.java), [`McpImportTargetPolicy`](../app/src/main/java/io/apicurio/registry/agents/mcpimport/McpImportTargetPolicy.java) | SSRF protection |
+| Outbound policy | [`OutboundAddressPolicy`](../app/src/main/java/io/apicurio/registry/http/OutboundAddressPolicy.java), [`McpImportTargetPolicy`](../agents/src/main/java/io/apicurio/registry/agents/mcpimport/McpImportTargetPolicy.java) | SSRF protection |
 | Label rules | [`.claude/rules/labels.md`](../.claude/rules/labels.md) | Reserved namespaces, `FeatureLabelOwner` |
 
 ## Limitations and open work

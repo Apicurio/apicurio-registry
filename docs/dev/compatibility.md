@@ -99,7 +99,7 @@ Treat `common/src/main/resources/META-INF/openapi.json` as a public contract.
   `ClusterExtension` installs stuck on the old version. To retire a field,
   add a new CRD version with a conversion webhook instead of removing it from
   the existing one.
-- The Build Operator job checks these rules on every operator PR. Its "Check CRD compatibility" step (`operator/scripts/crd-compat.sh`) runs crdify against the latest released install file and fails on any change that the OLM v1 version CI installs (`OLM_V1_VERSION`) would reject. A deliberate break is accepted by listing it in `operator/install/crd-compat-accepted-<version>.txt`. `operator/scripts/README.md` describes the check and its known gap.
+- The Build Operator job checks these rules on every operator PR. Its "Check CRD compatibility" step (`operator/scripts/crd-compat.sh`) runs crdify against the latest released install file and fails on any change that the OLM v1 version CI installs (`OLM_V1_VERSION`) would reject. A deliberate break is accepted by listing it in `operator/install/crd-compat-accepted-<version>.txt`. `operator/scripts/README.md` describes the check.
 - When a field is replaced, keep the old field in the CRD schema and add a
   migration updater under
   `operator/controller/src/main/java/io/apicurio/registry/operator/updater/`.

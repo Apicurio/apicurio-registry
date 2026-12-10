@@ -76,7 +76,8 @@ for file in "$INSTALL_DIR"/crd-compat-accepted-*.txt; do
         echo "$(basename "$file"): name must be crd-compat-accepted-X.Y.Z.txt, a release version" >&2; exit 2; }
     if newer "$version" "$CLUSTER"; then
         # One line per finding; drop surrounding whitespace and CR, comments, blank lines.
-        sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^#/d' -e '/^$/d' "$file" >>"$WORK/accepted"
+        # The echo ends a file that lacks a final newline, so it cannot join the next file.
+        { cat "$file"; echo; } | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^#/d' -e '/^$/d' >>"$WORK/accepted"
     else
         echo "Note: $(basename "$file") shipped in $version and is no longer read; it can be deleted."
     fi

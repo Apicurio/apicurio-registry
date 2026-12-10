@@ -171,6 +171,14 @@ class StubCrdifyTest(unittest.TestCase):
         self.assertIn(f"BLOCKING: {REMOVAL_2}", result.stdout)
         self.assertNotIn(f"BLOCKING: {REMOVAL}\n", result.stdout)
 
+    def test_accepted_files_without_final_newline_stay_separate(self):
+        self.accept("3.4.0", REMOVAL)
+        self.accept("3.5.0", REMOVAL_2)
+        result = self.run_with_findings(REMOVAL, REMOVAL_2)
+        self.assertExit(result, 0)
+        self.assertIn(f"accepted: {REMOVAL}\n", result.stdout)
+        self.assertIn(f"accepted: {REMOVAL_2}\n", result.stdout)
+
     def test_stale_accepted_line_fails(self):
         self.accept("3.4.0", f"{REMOVAL}\n{REMOVAL_2}\n")
         result = self.run_with_findings(REMOVAL)
@@ -277,8 +285,11 @@ class OlmVersionTest(unittest.TestCase):
             with self.subTest(workflow=name):
                 text = (WORKFLOWS / name).read_text()
                 # Every assignment, so a job- or step-level override cannot differ either.
-                pinned = re.findall(r"^\s*OLM_V1_VERSION:\s*['\"]?([^'\"\s]+)['\"]?\s*$", text, re.M)
+                pinned = re.findall(r"^\s*OLM_V1_VERSION:\s*['\"]?([0-9][^'\"\s#]*)['\"]?\s*(?:#.*)?$",
+                                    text, re.M)
                 self.assertTrue(pinned, f"{name} does not set env OLM_V1_VERSION")
+                self.assertEqual(len(pinned), len(re.findall(r"^\s*OLM_V1_VERSION:", text, re.M)),
+                                 f"{name} sets OLM_V1_VERSION in a form this test cannot read")
                 self.assertEqual(set(pinned), set(marker))
                 # Every setup-minikube call that may install OLM v1 passes the pinned version.
                 calls = len(re.findall(r"^\s*olm-v1-enable:\s*\$\{\{", text, re.M))

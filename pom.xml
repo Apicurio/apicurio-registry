@@ -160,7 +160,7 @@
     <!--
     WARNING: The following group of dependencies has to be aligned with the best corresponding Quarkus version.
     -->
-    <quarkus.version>3.33.4.2</quarkus.version>
+    <quarkus.version>3.40.2</quarkus.version>
     <!--
     # QOSDK
 

@@ -15,8 +15,15 @@
     <name>Registry :: MCP Server</name>
 
     <properties>
-        <!-- Quarkus 4 requires Java 21 -->
         <maven.compiler.release>21</maven.compiler.release>
+        <!-- quarkus-mcp-server has no final release for Quarkus 4 yet (3.0.0.Alpha1 only), so the MCP
+             server stays on the Quarkus 3 it was built and tested with: the Quarkus BOM and plugin the
+             parent POM declares follow this property. Netty and the OpenTelemetry CVE override are the
+             ones that Quarkus needs, not the Netty 4.2 / OpenTelemetry 1.67 of Quarkus 4. Move to Quarkus 4
+             with the first final quarkus-mcp-server release built on it. -->
+        <quarkus.version>3.33.4.2</quarkus.version>
+        <netty.version>4.1.139.Final</netty.version>
+        <opentelemetry.version>1.62.0</opentelemetry.version>
         <projectRoot>${project.basedir}/..</projectRoot>
         <docker.app.file>app-files/apicurio-registry-mcp-server-${project.version}-all.tar.gz</docker.app.file>
         <!-- Exclude integration tests by default. Use -DexcludedGroups= to run them -->
@@ -25,6 +32,23 @@
 
     <dependencyManagement>
         <dependencies>
+            <!-- CVE-2026-45292 (baggage parsing) is fixed in opentelemetry-api 1.62.0. Only the API/context/common
+                 artifacts are overridden: importing the full 1.62 BOM breaks the Quarkus 3.33 exporters. -->
+            <dependency>
+                <groupId>io.opentelemetry</groupId>
+                <artifactId>opentelemetry-api</artifactId>
+                <version>${opentelemetry.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.opentelemetry</groupId>
+                <artifactId>opentelemetry-context</artifactId>
+                <version>${opentelemetry.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.opentelemetry</groupId>
+                <artifactId>opentelemetry-common</artifactId>
+                <version>${opentelemetry.version}</version>
+            </dependency>
             <dependency>
                 <groupId>io.quarkiverse.mcp</groupId>
                 <artifactId>quarkus-mcp-server-bom</artifactId>

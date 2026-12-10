@@ -1,0 +1,112 @@
+include::{mod-loc}shared/all-attributes.adoc[]
+
+[id="upgrading-to-3-5_{context}"]
+= Upgrading to {registry} 3.5
+
+:_mod-docs-content-type: ASSEMBLY
+
+[role="_abstract"]
+{registry} 3.5 upgrades in place from 3.4.x and earlier 3.x versions. {registry} 3.5 runs on Quarkus 4. Most deployments need no changes, but some changes in this version can affect your configuration, clients, or how you run {registry}.
+Review this page before you upgrade, together with the release notes.
+
+For the general upgrade procedure, backups, and rollbacks, see the versioning and support policy in Additional resources.
+
+[role="_additional-resources"]
+.Additional resources
+* xref:getting-started/assembly-versioning-support-policy.adoc[]
+
+
+// ref-upgrading-to-3-5-runtime
+[id="upgrading-to-3-5-runtime_{context}"]
+== Runtime changes in {registry} 3.5
+
+:_mod-docs-content-type: REFERENCE
+
+[role="_abstract"]
+{registry} 3.5 moves from Quarkus 3 to Quarkus 4.
+
+[%header,cols="2,3"]
+|===
+|Component
+|Change
+
+|{registry} server, CLI, and {operator}
+|Run on Quarkus 4 and require Java 21. The container images include a Java 21 runtime, so this affects you only if you run these components outside the images, for example the server from its `quarkus-app` directory or the CLI with your own Java installation.
+
+|Java SDK, Kafka serializers and deserializers, Maven plugin, and schema utility libraries
+|No change. They still require Java 17 and use Jackson 2, so applications that use them do not need to change.
+|===
+
+
+// ref-upgrading-to-3-5-configuration
+[id="upgrading-to-3-5-configuration_{context}"]
+== Configuration changes in {registry} 3.5
+
+:_mod-docs-content-type: REFERENCE
+
+[role="_abstract"]
+Quarkus 4 renamed some Quarkus properties that you might set on {registry}, and one {registry} property is deprecated.
+
+Quarkus 4 does not recognize the following properties under their old names. If you set one of them, for example as an environment variable, rename it. Quarkus logs a warning for the old name and ignores it, so the setting would no longer take effect.
+
+[%header,cols="2,2"]
+|===
+|Old property
+|New property
+
+|`quarkus.log.console.json` (`QUARKUS_LOG_CONSOLE_JSON`)
+|`quarkus.log.console.json.enabled` (`QUARKUS_LOG_CONSOLE_JSON_ENABLED`)
+
+|`quarkus.log.console.color` (`QUARKUS_LOG_CONSOLE_COLOR`)
+|`quarkus.console.color` (`QUARKUS_CONSOLE_COLOR`)
+
+|`quarkus.otel.instrument.kafka` (`QUARKUS_OTEL_INSTRUMENT_KAFKA`)
+|`quarkus.otel.instrument.messaging` (`QUARKUS_OTEL_INSTRUMENT_MESSAGING`)
+|===
+
+The following {registry} property is deprecated in {registry} 3.5 and will be removed in 4.0.
+If it is set, {registry} logs a warning at startup.
+Remove it from your configuration.
+
+[%header,cols="2,3"]
+|===
+|Property
+|Why
+
+|`apicurio.rest.compression.enabled`
+|It has no effect. The Quarkus HTTP layer compresses REST API responses, as set at build time by `quarkus.http.enable-compression`. You can no longer turn response compression off at runtime.
+|===
+
+
+// ref-upgrading-to-3-5-clients
+[id="upgrading-to-3-5-clients_{context}"]
+== Changes for client applications in {registry} 3.5
+
+:_mod-docs-content-type: REFERENCE
+
+[role="_abstract"]
+The following changes to response compression are visible to HTTP clients of the REST API.
+
+* A client that accepts `deflate` can receive a `deflate`-compressed response. In earlier versions, {registry} compressed responses only with gzip. When the `Accept-Encoding` header accepts both, the coding with the higher quality value is used, and gzip is used when the values are equal.
+* Coding names in the `Accept-Encoding` header are matched case-sensitively. A header such as `GZIP` no longer gets a compressed response. Use lowercase names.
+* `Vary: Accept-Encoding` is set on every REST API response under `/apis`, not only on compressed responses.
+
+HTTP clients and libraries that send `Accept-Encoding` decode the responses they accept, so most clients need no changes.
+
+[role="_additional-resources"]
+.Additional resources
+* xref:getting-started/assembly-configuring-the-registry.adoc#registry-http-compression_{context}[HTTP compression in {registry}]
+
+
+// ref-upgrading-to-3-5-operator
+[id="upgrading-to-3-5-operator_{context}"]
+== Changes to the {operator} in {registry} 3.5
+
+:_mod-docs-content-type: REFERENCE
+
+[role="_abstract"]
+The {operator} runs on Quarkus 4. No action is required.
+
+* The {operator} runs on Quarkus 4, Java Operator SDK 5.7, and the fabric8 Kubernetes client 8.
+* The `ApicurioRegistry3` custom resource definition only gains schema: format hints for numbers and dates, and the pod template fields of a newer Kubernetes API. Existing resources stay valid, and no fields are removed or renamed.
+* The MCP server stays on Quarkus 3 in this version and does not change.

@@ -93,6 +93,9 @@ public class DeprecatedPropertiesCheck {
     @Inject
     public DeprecatedPropertiesCheck() {
         this(List.of(
+                new DeprecatedPropertyDef("apicurio.rest.compression.enabled", null, "3.5.0", VERSION_4_0_0, false,
+                        "It has no effect: the Quarkus HTTP layer compresses REST API responses, as set at build time by"
+                                + " quarkus.http.enable-compression."),
                 new DeprecatedPropertyDef("apicurio.compat.json-schema.use-apitomy", null, "3.4.0", VERSION_4_0_0, false,
                         "It no longer has any effect: JSON Schema compatibility is always checked with Apitomy Data Models,"
                                 + " because the legacy everit-based checker was removed."),

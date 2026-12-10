@@ -138,6 +138,7 @@ public class DeprecatedPropertiesCheckTest {
         List<String> oldNames = defaultCheck.getRegistry().stream()
                 .map(DeprecatedPropertiesCheck.DeprecatedPropertyDef::getOldName).toList();
         assertEquals(List.of(
+                "apicurio.rest.compression.enabled",
                 "apicurio.compat.json-schema.use-apitomy",
                 "apicurio.usage.dead-threshold-days",
                 "apicurio.a2a.agent.protocol-version",
@@ -159,9 +160,10 @@ public class DeprecatedPropertiesCheckTest {
                 "apicurio.gitops.workdir"), oldNames);
         List<String> replacementNames = defaultCheck.getRegistry().stream()
                 .map(DeprecatedPropertiesCheck.DeprecatedPropertyDef::getReplacementName).toList();
-        // The JSON Schema checker, dead-threshold and advertised-version properties have no
-        // replacement: they do nothing.
+        // The REST compression switch, JSON Schema checker, dead-threshold and advertised-version
+        // properties have no replacement: they do nothing.
         assertEquals(Arrays.asList(
+                null,
                 null,
                 null,
                 null,
@@ -271,5 +273,24 @@ public class DeprecatedPropertiesCheckTest {
                 "apicurio.usage.dead-threshold-days", "3.4.0", "4.0.0",
                 " It has no effect: a schema version whose last fetch is older than the stale threshold"
                         + " (apicurio.usage.stale-threshold-days) is classified as DEAD.");
+    }
+
+    /**
+     * The runtime compression switch could be set to false through the operator's env, so it is
+     * deprecated rather than removed: startup goes on, and the warning says it does nothing.
+     */
+    @Test
+    void testRestCompressionEnabledDeprecationWarnsThatItHasNoEffect() {
+        DeprecatedPropertiesCheck defaultCheck = new DeprecatedPropertiesCheck();
+        defaultCheck.config = config;
+        defaultCheck.log = log;
+        when(config.getOptionalValue("apicurio.rest.compression.enabled", String.class)).thenReturn(Optional.of("false"));
+
+        assertDoesNotThrow(() -> defaultCheck.validate());
+
+        verify(log).warn("Property '{}' is deprecated since {} and will be removed in {}.{}",
+                "apicurio.rest.compression.enabled", "3.5.0", "4.0.0",
+                " It has no effect: the Quarkus HTTP layer compresses REST API responses, as set at build time by"
+                        + " quarkus.http.enable-compression.");
     }
 }

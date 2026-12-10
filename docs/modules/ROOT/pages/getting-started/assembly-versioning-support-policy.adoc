@@ -215,6 +215,11 @@ The following table lists the deprecated properties.
 | Deprecated since
 | To be removed in
 
+| `apicurio.rest.compression.enabled`
+| None. The property has no effect.
+| 3.5.0
+| 4.0.0
+
 | `apicurio.compat.json-schema.use-apitomy`
 | None. The property has no effect.
 | 3.4.0

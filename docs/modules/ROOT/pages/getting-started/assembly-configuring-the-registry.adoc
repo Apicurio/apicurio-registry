@@ -521,7 +521,7 @@ The TypeScript SDK and the Go SDK gzip-compress request bodies by default. Web b
 
 The `quarkus.http.enable-compression`, `quarkus.http.enable-decompression`, and `quarkus.http.compress-media-types` Quarkus HTTP settings control compression. The {registry} build sets `quarkus.http.enable-compression` and `quarkus.http.enable-decompression` to `true`. Quarkus fixes these settings at build time, so you cannot change the values in the {registry} image by setting environment variables on a running instance, and you cannot turn response compression off at runtime. If a proxy in front of {registry} must compress responses itself, configure the proxy to skip responses that already carry a `Content-Encoding` header.
 
-NOTE: Before {registry} 3.5, the dynamic `apicurio.rest.compression.enabled` property turned response compression on and off at runtime. The property no longer exists, and {registry} ignores it.
+NOTE: Before {registry} 3.5, the dynamic `apicurio.rest.compression.enabled` property turned response compression on and off at runtime. The property is deprecated since 3.5.0 and has no effect. {registry} logs a warning at startup when it is set.
 
 [role="_additional-resources"]
 .Additional resources

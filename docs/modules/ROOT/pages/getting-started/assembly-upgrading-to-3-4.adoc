@@ -221,6 +221,10 @@ Disabled versions through the v2 API::
 `GET /apis/registry/v2/ids/globalIds/\{id\}` for a version in state `DISABLED` now returns HTTP 404, matching the v3 API.
 Before 3.4, the v2 API returned the content of a disabled version.
 
+Search values match `%`, `_` and `\` literally::
+With SQL storage, `%`, `_` and `\` in a `description` search, and in the `*` wildcard forms of `name`, `groupId`, `artifactId` and label values, and in the contract rule `tag` search, now match only themselves. On SQL Server, so does `[`.
+Before 3.4, they were passed to the database as `LIKE` wildcards or escapes, so for example `description=100%` also matched `1000`, and `artifactId=a_*` matched `ab1`. Only `*` remains a wildcard.
+
 New `GOVERNANCE` rule type::
 `RuleType` gets a new value, `GOVERNANCE`, for a rule that checks `contract.*` labels on data contract artifacts.
 A client built against an earlier version's enum, including older SDKs and the v2 API, sees an unknown value if a `GOVERNANCE` rule is configured on a registry it talks to.

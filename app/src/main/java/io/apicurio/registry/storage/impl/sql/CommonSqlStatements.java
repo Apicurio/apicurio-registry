@@ -1705,7 +1705,7 @@ public abstract class CommonSqlStatements implements SqlStatements {
 
     @Override
     public String selectContractRulesByTag() {
-        return "SELECT r.* FROM contract_rules r WHERE r.tags LIKE ?";
+        return "SELECT r.* FROM contract_rules r WHERE r.tags LIKE ? ESCAPE '!'";
     }
 
     @Override

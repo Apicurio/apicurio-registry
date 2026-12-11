@@ -298,9 +298,11 @@ public class SqlGroupRepository {
                         op = filter.isNot() ? "NOT LIKE" : "LIKE";
                         where.append("g.description ");
                         where.append(op);
-                        where.append(" ?");
+                        where.append(" ?").append(SqlSearchRepository.LIKE_ESCAPE);
+                        String gPattern = "%" + SqlSearchRepository.escapeLikeValue(
+                                filter.getStringValue(), sqlStatements.dbType()) + "%";
                         binders.add((query, idx) -> {
-                            query.bind(idx, "%" + filter.getStringValue() + "%");
+                            query.bind(idx, gPattern);
                         });
                         break;
                     case groupId:
@@ -439,8 +441,8 @@ public class SqlGroupRepository {
             List<SqlStatementVariableBinder> binders) {
         if (value.contains("*")) {
             String op = not ? "NOT LIKE" : "LIKE";
-            where.append(column).append(" ").append(op).append(" ?");
-            String pattern = value.replace('*', '%');
+            where.append(column).append(" ").append(op).append(" ?").append(SqlSearchRepository.LIKE_ESCAPE);
+            String pattern = SqlSearchRepository.wildcardToLikePattern(value, sqlStatements.dbType());
             binders.add((query, idx) -> {
                 query.bind(idx, pattern);
             });

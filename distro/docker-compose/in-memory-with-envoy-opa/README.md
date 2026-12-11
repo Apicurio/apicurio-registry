@@ -360,7 +360,7 @@ environment:
   REGISTRY_AUTH_OBAC_ENABLED: "false"
 ```
 
-Additional UI configuration options available (see `ui/.docker-scripts/create-config.cjs`):
+Additional UI configuration options available (see `ui/.docker-scripts/create-config.sh`):
 - `REGISTRY_AUTH_CLIENT_SCOPES` - Custom OIDC scopes
 - `REGISTRY_AUTH_LOGOUT_URL` - Custom logout URL
 - `REGISTRY_FEATURE_READ_ONLY` - Enable read-only mode for UI

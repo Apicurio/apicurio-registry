@@ -1,0 +1,18 @@
+include::{mod-loc}shared/all-attributes.adoc[]
+
+[id="upgrading-to-3-5_{context}"]
+= Upgrading to {registry} 3.5
+
+:_mod-docs-content-type: ASSEMBLY
+
+Review these behavior changes before upgrading to {registry} 3.5.
+
+== YAML metadata and search extraction for agent artifacts
+
+`MODEL_SCHEMA` and `PROMPT_TEMPLATE` artifacts written in YAML now expose the same
+metadata and structured search elements as their JSON equivalents.
+See https://github.com/Apicurio/apicurio-registry/issues/11203[issue #11203].
+
+[role="_additional-resources"]
+.Additional resources
+* xref:getting-started/assembly-versioning-support-policy.adoc[]

@@ -58,4 +58,45 @@ public class GraphQLReferenceFinderTest extends ArtifactUtilProviderTestBase {
                 TypedContent.create(ContentHandle.create(sdl), ContentTypes.APPLICATION_GRAPHQL));
         Assertions.assertEquals(Set.of(), refs);
     }
+
+    @Test
+    public void testTripleQuoteInCommentDoesNotHideImport() {
+        String sdl = """
+                # Descriptions below use \""" block strings
+                #import "common-types.graphql"
+                type Query { a: Profile }
+                """;
+        Assertions.assertEquals(Set.of(new ExternalReference("common-types.graphql")), findReferences(sdl));
+    }
+
+    @Test
+    public void testEscapedTripleQuoteDoesNotCloseDescription() {
+        String sdl = """
+                \"""
+                Wrap text in \\\""" to write a block string.
+                \"""
+                scalar Text
+
+                #import "common-types.graphql"
+                type Query { a: Profile }
+                """;
+        Assertions.assertEquals(Set.of(new ExternalReference("common-types.graphql")), findReferences(sdl));
+    }
+
+    @Test
+    public void testImportLookingTextAfterEscapedTripleQuoteIsIgnored() {
+        String sdl = """
+                \"""
+                Escaped delimiter: \\\"""
+                #import "not-a-reference.graphql"
+                \"""
+                type Query { a: Int }
+                """;
+        Assertions.assertEquals(Set.of(), findReferences(sdl));
+    }
+
+    private static Set<ExternalReference> findReferences(String sdl) {
+        return new GraphQLReferenceFinder().findExternalReferences(
+                TypedContent.create(ContentHandle.create(sdl), ContentTypes.APPLICATION_GRAPHQL));
+    }
 }

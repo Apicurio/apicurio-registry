@@ -20,6 +20,10 @@ COPY --from=micro / /mnt/rootfs
 RUN dnf install -y --installroot /mnt/rootfs --releasever 10 \
         --setopt install_weak_deps=false --setopt tsflags=nodocs --nodocs \
         java-21-openjdk-headless gawk grep sed findutils \
+    && rpm -r /mnt/rootfs -qa --qf '%{NAME}\n' \
+        alsa-lib cups-libs cups-filesystem avahi-libs dbus-libs systemd-libs \
+        libevent gnutls libidn2 libunistring lksctp-tools \
+        | xargs -r rpm -r /mnt/rootfs --erase --nodeps \
     && dnf clean all --installroot /mnt/rootfs \
     && rm -rf /mnt/rootfs/var/cache/* /mnt/rootfs/var/log/dnf* /mnt/rootfs/var/log/yum* \
     && mkdir -p /mnt/rootfs/deployments /mnt/rootfs/home/default \

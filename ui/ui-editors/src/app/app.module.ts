@@ -20,7 +20,7 @@ import {BrowserModule} from "@angular/platform-browser";
 import {BrowserAnimationsModule} from "@angular/platform-browser/animations";
 import {AppComponent} from "./app.component";
 import {FormsModule} from "@angular/forms";
-import {HttpClientModule} from "@angular/common/http";
+import {provideHttpClient} from "@angular/common/http";
 import {ModalModule} from "ngx-bootstrap/modal";
 import {BsDropdownModule} from "ngx-bootstrap/dropdown";
 import {LoggerService} from "./services/logger.service";
@@ -40,12 +40,12 @@ import {OpenApiEditorComponent} from "./components/editors/openapi-editor.compon
         BrowserModule,
         BrowserAnimationsModule,
         FormsModule,
-        HttpClientModule,
         ModalModule.forRoot(),
         BsDropdownModule.forRoot(),
         ApicurioEditorModule
     ],
     providers: [
+        provideHttpClient(),
         WindowRef,
         LoggerService,
         ConfigService

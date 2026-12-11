@@ -32,7 +32,7 @@ public class AppRoleBindingResource
         var roleBinding = new RoleBindingBuilder()
                 .withMetadata(new ObjectMetaBuilder()
                         .withName(KubernetesOps.getRoleBindingName(primary))
-                        .withNamespace(KubernetesOps.getNamespace(primary))
+                        .withNamespace(primary.getMetadata().getNamespace())
                         .build())
                 .withRoleRef(new RoleRefBuilder()
                         .withApiGroup("rbac.authorization.k8s.io")

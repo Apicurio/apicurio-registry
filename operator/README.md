@@ -203,6 +203,7 @@ Available configuration options:
 | test.operator.ingress-skip    | `true` / `false`   | `false`       | Skip testing of Ingresses. Useful when testing on clusters without an Ingress controller or without an accessible base hostname.                        |
 | test.operator.ingress-host    | string             | -             | Used when testing Ingresses. For some clusters, you might need to provide the base hostname from where the applications on your cluster are accessible. |
 | test.operator.cleanup-enabled | `true` / `false`   | `true`        | Clean test namespaces from the cluster after the tests finish.                                                                                          |
+| test.operator.gitops.pv.storage-class | string      | -             | StorageClass for `GitOpsPersistentVolumeITTest`'s PVC-backed GitOps volume. Needs a CSI driver advertising `fsGroupPolicy: File` to actually exercise the permission fix; unset uses the cluster's default storage class, which works against most managed Kubernetes offerings but not against kind/minikube's default `hostPath`-backed one (the test skips with a clear reason in that case; see the CI workflow for how it installs a CSI driver fixture). |
 
 ### Remote Tests
 
@@ -520,4 +521,4 @@ Apicurio Registry compresses REST API responses by default at the application le
 
 **Runtime Kill Switch:** To disable application-level **response** compression at runtime without rebuilding the image, set `APICURIO_REST_COMPRESSION_ENABLED=false` in your CR's `env:` block. This disables the custom JAX-RS response compression interceptor, so REST API responses will be returned uncompressed. Note that Vert.x-level request decompression (`quarkus.http.enable-decompression`) is a build-time-fixed property and remains active independently of this setting — clients can still send gzip-compressed request bodies.
 
-**Decompression Limits:** Compressed request bodies that exceed `quarkus.http.limits.max-body-size` (50 MB) after decompression are rejected, preventing decompression-bomb attacks. Note that the rejection surfaces as HTTP 400 (not 413) because Vert.x decompresses the payload before the body-size limiter evaluates it, so the application layer rejects the oversized content first.
+**Decompression Limits:** Compressed request bodies that exceed `quarkus.http.limits.max-body-size` (50 MB) after decompression are rejected with HTTP `400` or `413`, preventing decompression-bomb attacks.

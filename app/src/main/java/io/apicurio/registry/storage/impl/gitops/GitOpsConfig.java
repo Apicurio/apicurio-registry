@@ -3,11 +3,14 @@ package io.apicurio.registry.storage.impl.gitops;
 import io.apicurio.common.apps.config.Info;
 import io.apicurio.registry.exception.ConfigurationException;
 import io.apicurio.registry.storage.impl.polling.AbstractPollingStorageConfig;
+import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
 import lombok.Getter;
 import org.eclipse.microprofile.config.ConfigProvider;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -21,7 +24,7 @@ import static io.apicurio.common.apps.config.ConfigPropertyCategory.CATEGORY_GIT
 public class GitOpsConfig extends AbstractPollingStorageConfig {
 
     @ConfigProperty(name = "apicurio.gitops.workspace", defaultValue = "/repos")
-    @Info(category = CATEGORY_GITOPS, experimental = true, description = """
+    @Info(category = CATEGORY_GITOPS, description = """
             Base directory where Git repositories are mounted. \
             Repository directories are resolved relative to this path.""", availableSince = "3.2.0")
     @Getter
@@ -30,43 +33,89 @@ public class GitOpsConfig extends AbstractPollingStorageConfig {
     // Single-repo shorthand properties (used when apicurio.gitops.repos.N.* is not configured).
     // Optional so we can detect when the user explicitly sets them (vs using defaults).
     @ConfigProperty(name = "apicurio.gitops.repo.dir")
-    @Info(category = CATEGORY_GITOPS, experimental = true, description = """
+    @Info(category = CATEGORY_GITOPS, description = """
             Directory name of the Git repository, relative to the workspace. \
             This is a shorthand for single-repo setups. For multiple repositories, \
             use the indexed apicurio.gitops.repos.N.dir properties instead.""", availableSince = "3.2.0")
     Optional<String> repoDir;
 
     @ConfigProperty(name = "apicurio.gitops.repo.branch")
-    @Info(category = CATEGORY_GITOPS, experimental = true, description = """
+    @Info(category = CATEGORY_GITOPS, description = """
             Branch to read from. \
             This is a shorthand for single-repo setups. For multiple repositories, \
             use the indexed apicurio.gitops.repos.N.branch properties instead.""", availableSince = "3.2.0")
     Optional<String> repoBranch;
 
     @ConfigProperty(name = "apicurio.gitops.validate.enabled", defaultValue = "true")
-    @Info(category = CATEGORY_GITOPS, experimental = true, description = """
+    @Info(category = CATEGORY_GITOPS, description = """
             Enable the dry-run validation endpoints and the sidecar validation watch loop. \
             When disabled, validation endpoints return HTTP 503.""", availableSince = "3.3.0")
     @Getter
     boolean validateEnabled;
 
     @ConfigProperty(name = "apicurio.gitops.validate.task.ttl.seconds", defaultValue = "3600")
-    @Info(category = CATEGORY_GITOPS, experimental = true, description = """
+    @Info(category = CATEGORY_GITOPS, description = """
             Time-to-live for dry-run validation tasks in seconds. \
             Tasks are automatically removed after this period.""", availableSince = "3.3.0")
     @Getter
     int validateTaskTtlSeconds;
 
     @ConfigProperty(name = "apicurio.gitops.validate.max-tasks", defaultValue = "5")
-    @Info(category = CATEGORY_GITOPS, experimental = true, description = """
+    @Info(category = CATEGORY_GITOPS, description = """
             Maximum number of validation tasks with disk resources (submitted, fetching, \
             validating, or awaiting cleanup) before new requests are queued. Prevents disk \
             exhaustion from too many concurrent checkouts.""", availableSince = "3.3.0")
     @Getter
     int validateMaxTasks;
 
+    @ConfigProperty(name = "apicurio.gitops.validate.hmac-key")
+    @Info(category = CATEGORY_GITOPS, description = """
+            Shared HMAC key for signing self-describing validation task IDs. \
+            Required for multi-replica deployments so all replicas can verify \
+            each other's task IDs. If unset, a random key is generated at startup \
+            (single-replica only).""", availableSince = "3.4.0")
+    Optional<String> validateHmacKeyConfig;
+
+    @ConfigProperty(name = "apicurio.gitops.validate.grace-period.seconds", defaultValue = "5")
+    @Info(category = CATEGORY_GITOPS, description = """
+            Grace period in seconds before a replica starts validation for a task ID \
+            it did not create, giving the replica that created it a chance to finish first. \
+            If you cannot configure session affinity, or see too much repeated validation \
+            work across replicas, increase it. The cost: if the replica that created the \
+            task is lost, the result arrives up to this many seconds later. Keep it well \
+            below how long your clients wait for a result, such as the CLI's --timeout \
+            (300 seconds by default).""", availableSince = "3.4.0")
+    @Getter
+    int validateGracePeriodSeconds;
+
+    private static final int MIN_HMAC_KEY_LENGTH = 32;
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
+    private byte[] validateHmacKey;
+
+    @PostConstruct
+    void initHmacKey() {
+        if (validateHmacKeyConfig.isPresent()) {
+            final byte[] keyBytes = validateHmacKeyConfig.get().getBytes(StandardCharsets.UTF_8);
+            if (keyBytes.length < MIN_HMAC_KEY_LENGTH) {
+                throw new ConfigurationException(
+                        "apicurio.gitops.validate.hmac-key must be at least "
+                        + MIN_HMAC_KEY_LENGTH + " bytes");
+            }
+            validateHmacKey = keyBytes;
+        } else {
+            final byte[] randomKey = new byte[MIN_HMAC_KEY_LENGTH];
+            SECURE_RANDOM.nextBytes(randomKey);
+            validateHmacKey = randomKey;
+        }
+    }
+
+    public byte[] getValidateHmacKey() {
+        return validateHmacKey.clone();
+    }
+
     @ConfigProperty(name = "apicurio.gitops.validate.fetch.timeout.seconds", defaultValue = "120")
-    @Info(category = CATEGORY_GITOPS, experimental = true, description = """
+    @Info(category = CATEGORY_GITOPS, description = """
             Timeout for the sidecar to fetch a git ref during dry-run validation, in seconds.""", availableSince = "3.3.0")
     @Getter
     int validateFetchTimeoutSeconds;

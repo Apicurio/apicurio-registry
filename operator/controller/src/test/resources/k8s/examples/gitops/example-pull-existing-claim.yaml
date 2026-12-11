@@ -1,0 +1,27 @@
+# GitOps Pull Mode with an Existing Persistent Volume Claim
+#
+# Same as example-pull-https.yaml, but with spec.app.storage.gitops.persistence
+# .existingClaim set, so the operator mounts a user-managed PersistentVolumeClaim
+# instead of creating one or using the default emptyDir. See #11132.
+#
+# The named PersistentVolumeClaim must already exist in the same namespace:
+#   kubectl apply -f my-gitops-pvc.yaml
+apiVersion: registry.apicur.io/v1
+kind: ApicurioRegistry3
+metadata:
+  name: gitops-pull-existing-claim
+spec:
+  app:
+    storage:
+      type: gitops
+      gitops:
+        repos:
+          - url: https://github.com/Apicurio/apicurio-registry-gitops-example.git
+        registryId: prod
+        persistence:
+          existingClaim: my-gitops-pvc
+    ingress:
+      host: gitops-pull-existing-claim-app.apps.cluster.example
+  ui:
+    ingress:
+      host: gitops-pull-existing-claim-ui.apps.cluster.example

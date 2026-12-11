@@ -4,7 +4,7 @@ on:
     paths:
       - common/src/main/resources/META-INF/openapi.json
       - common/src/main/resources/META-INF/openapi-v2.json
-    branches: [main, '3.3.x']
+    branches: [main, '3.4.x', '3.3.x']
 
 permissions:
   contents: read
@@ -31,7 +31,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
 
       - name: Generate Go SDK
         run: |

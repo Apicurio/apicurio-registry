@@ -7,7 +7,7 @@ metadata:
     app.kubernetes.io/instance: apicurio-registry-operator
     app.kubernetes.io/name: apicurio-registry-operator
     app.kubernetes.io/part-of: apicurio-registry
-    app.kubernetes.io/version: 3.4.0-SNAPSHOT
+    app.kubernetes.io/version: 3.5.0-SNAPSHOT
   name: apicurioregistries3.registry.apicur.io
 spec:
   group: registry.apicur.io
@@ -3613,6 +3613,52 @@ spec:
                             - pull
                             - push
                             type: string
+                          persistence:
+                            description: Use a PersistentVolumeClaim instead of the
+                              default emptyDir for the GitOps repository volume, so
+                              the data survives the pod being replaced. Recommended
+                              for push mode, whose single replica has no other replica
+                              to serve from in the meantime. Only valid with a single
+                              replica and without autoscaling.
+                            properties:
+                              existingClaim:
+                                description: Name of an existing PersistentVolumeClaim
+                                  to use for the GitOps repository volume, instead
+                                  of the default emptyDir. Takes precedence over `size`
+                                  and `storageClassName`, which are ignored when this
+                                  is set, and the operator does not create a PersistentVolumeClaim
+                                  itself. Recommended for push mode to keep its data
+                                  when the pod is replaced (a rollout, a node drain,
+                                  or an eviction all delete an emptyDir). Only valid
+                                  with a single replica and without autoscaling.
+                                type: string
+                              managePermissions:
+                                description: 'Whether the operator sets `fsGroup:
+                                  0` on the pod''s `securityContext` so a freshly
+                                  provisioned PersistentVolumeClaim is writable by
+                                  the non-root GitOps sync sidecar (a fresh PVC is
+                                  typically root-owned by the CSI driver, which otherwise
+                                  blocks the sidecar from creating its git repository
+                                  on it). Defaults to `true`. Set to `false` on a
+                                  CSI driver that doesn''t support `fsGroup`, and
+                                  apply an equivalent fix yourself, for example an
+                                  `initContainer` running `chown -R :0 /repos && chmod
+                                  -R g+rwX /repos` as root, added via `podTemplateSpec`.'
+                                type: boolean
+                              size:
+                                description: Size of the PersistentVolumeClaim the
+                                  operator creates for the GitOps repository volume,
+                                  for example `10Gi`. Ignored when `existingClaim`
+                                  is set. Only valid with a single replica and without
+                                  autoscaling.
+                                type: string
+                              storageClassName:
+                                description: Storage class for the PersistentVolumeClaim
+                                  the operator creates for the GitOps repository volume.
+                                  Ignored when `existingClaim` is set. If unset, the
+                                  cluster's default storage class is used.
+                                type: string
+                            type: object
                           pull:
                             description: Configure SSH secrets for pull mode (authenticating
                               to remote Git servers).
@@ -7315,7 +7361,7 @@ metadata:
     app.kubernetes.io/instance: apicurio-registry-operator
     app.kubernetes.io/name: apicurio-registry-operator
     app.kubernetes.io/part-of: apicurio-registry
-    app.kubernetes.io/version: 3.4.0-SNAPSHOT
+    app.kubernetes.io/version: 3.5.0-SNAPSHOT
   name: apicurio-registry-operator
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -7327,7 +7373,7 @@ metadata:
     app.kubernetes.io/instance: apicurio-registry-operator
     app.kubernetes.io/name: apicurio-registry-operator
     app.kubernetes.io/part-of: apicurio-registry
-    app.kubernetes.io/version: 3.4.0-SNAPSHOT
+    app.kubernetes.io/version: 3.5.0-SNAPSHOT
   name: apicurio-registry-operator-role
 rules:
 - apiGroups:
@@ -7422,7 +7468,24 @@ rules:
   - secrets
   verbs:
   - create
+  - delete
   - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - persistentvolumeclaims
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
 - apiGroups:
   - coordination.k8s.io
   resources:
@@ -7443,7 +7506,7 @@ metadata:
     app.kubernetes.io/instance: apicurio-registry-operator
     app.kubernetes.io/name: apicurio-registry-operator
     app.kubernetes.io/part-of: apicurio-registry
-    app.kubernetes.io/version: 3.4.0-SNAPSHOT
+    app.kubernetes.io/version: 3.5.0-SNAPSHOT
   name: apicurio-registry-operator-clusterrole-PLACEHOLDER_NAMESPACE
 rules:
 - apiGroups:
@@ -7472,7 +7535,7 @@ metadata:
     app.kubernetes.io/instance: apicurio-registry-operator
     app.kubernetes.io/name: apicurio-registry-operator
     app.kubernetes.io/part-of: apicurio-registry
-    app.kubernetes.io/version: 3.4.0-SNAPSHOT
+    app.kubernetes.io/version: 3.5.0-SNAPSHOT
   name: apicurio-registry-operator-rolebinding
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -7492,7 +7555,7 @@ metadata:
     app.kubernetes.io/instance: apicurio-registry-operator
     app.kubernetes.io/name: apicurio-registry-operator
     app.kubernetes.io/part-of: apicurio-registry
-    app.kubernetes.io/version: 3.4.0-SNAPSHOT
+    app.kubernetes.io/version: 3.5.0-SNAPSHOT
   name: apicurio-registry-operator-clusterrolebinding-PLACEHOLDER_NAMESPACE
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -7512,8 +7575,8 @@ metadata:
     app.kubernetes.io/instance: apicurio-registry-operator
     app.kubernetes.io/name: apicurio-registry-operator
     app.kubernetes.io/part-of: apicurio-registry
-    app.kubernetes.io/version: 3.4.0-SNAPSHOT
-  name: apicurio-registry-operator-v3.4.0-snapshot
+    app.kubernetes.io/version: 3.5.0-SNAPSHOT
+  name: apicurio-registry-operator-v3.5.0-snapshot
   namespace: PLACEHOLDER_NAMESPACE
 spec:
   replicas: 1
@@ -7524,7 +7587,7 @@ spec:
       app.kubernetes.io/instance: apicurio-registry-operator
       app.kubernetes.io/name: apicurio-registry-operator
       app.kubernetes.io/part-of: apicurio-registry
-      app.kubernetes.io/version: 3.4.0-SNAPSHOT
+      app.kubernetes.io/version: 3.5.0-SNAPSHOT
   template:
     metadata:
       labels:
@@ -7533,7 +7596,7 @@ spec:
         app.kubernetes.io/instance: apicurio-registry-operator
         app.kubernetes.io/name: apicurio-registry-operator
         app.kubernetes.io/part-of: apicurio-registry
-        app.kubernetes.io/version: 3.4.0-SNAPSHOT
+        app.kubernetes.io/version: 3.5.0-SNAPSHOT
     spec:
       automountServiceAccountToken: true
       containers:

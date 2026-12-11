@@ -23,7 +23,7 @@ import static lombok.AccessLevel.PRIVATE;
 
 @JsonDeserialize(using = None.class)
 @JsonInclude(NON_NULL)
-@JsonPropertyOrder({ "mode", "repos", "registryId", "pull", "push" })
+@JsonPropertyOrder({ "mode", "repos", "registryId", "pull", "push", "persistence" })
 @NoArgsConstructor
 @AllArgsConstructor(access = PRIVATE)
 @SuperBuilder(toBuilder = true)
@@ -66,4 +66,13 @@ public class GitOpsSpec {
             Configure SSH secrets for push mode (SSH server accepting pushes).""")
     @JsonSetter(nulls = SKIP)
     private GitOpsPushSpec push;
+
+    @JsonProperty("persistence")
+    @JsonPropertyDescription("""
+            Use a PersistentVolumeClaim instead of the default emptyDir for the GitOps repository \
+            volume, so the data survives the pod being replaced. Recommended for push mode, \
+            whose single replica has no other replica to serve from in the meantime. Only valid \
+            with a single replica and without autoscaling.""")
+    @JsonSetter(nulls = SKIP)
+    private GitOpsPersistenceSpec persistence;
 }

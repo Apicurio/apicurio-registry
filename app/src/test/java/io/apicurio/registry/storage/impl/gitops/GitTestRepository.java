@@ -11,6 +11,7 @@ import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 
 import static java.util.Objects.requireNonNull;
 
@@ -31,7 +32,7 @@ public class GitTestRepository implements AutoCloseable {
             git = Git.init().setDirectory(gitDir.toFile()).setInitialBranch(gitRepoBranch).call();
             Files.write(gitDir.resolve(".init"), "init".getBytes(StandardCharsets.UTF_8));
             Files.write(gitDir.resolve("registry.registry.yaml"),
-                    "$type: registry-v0\nregistryId: test\nglobalRules: []\nproperties: []\n"
+                    "$type: registry-v1\nregistryId: test\nglobalRules: []\nproperties: []\n"
                             .getBytes(StandardCharsets.UTF_8));
             git.add().addFilepattern(".").call();
             git.commit().setMessage("Initial commit").call();
@@ -62,6 +63,30 @@ public class GitTestRepository implements AutoCloseable {
             throw new RuntimeException(e);
         }
 
+    }
+
+    public void commitFiles(Map<String, String> filesToCommit) {
+        try {
+            var files = FileUtils.listFiles(git.getRepository().getWorkTree(), null, true);
+            for (File f : files) {
+                var prefix = Path.of(git.getRepository().getWorkTree().getPath(), ".git");
+                if (!f.toPath().startsWith(prefix)) {
+                    FileUtils.delete(f);
+                }
+            }
+            for (Map.Entry<String, String> entry : filesToCommit.entrySet()) {
+                Path filePath = git.getRepository().getWorkTree().toPath().resolve(entry.getKey());
+                if (filePath.getParent() != null) {
+                    Files.createDirectories(filePath.getParent());
+                }
+                Files.writeString(filePath, entry.getValue(), StandardCharsets.UTF_8);
+            }
+            git.add().setUpdate(true).addFilepattern(".").call();
+            git.add().addFilepattern(".").call();
+            git.commit().setMessage("test dynamic commit").call();
+        } catch (IOException | GitAPIException e) {
+            throw new RuntimeException(e);
+        }
     }
 
     @Override

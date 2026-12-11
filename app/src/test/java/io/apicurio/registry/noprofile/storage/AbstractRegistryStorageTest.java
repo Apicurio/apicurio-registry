@@ -22,6 +22,7 @@ import io.apicurio.registry.types.ContentTypes;
 import io.apicurio.registry.types.RuleType;
 import io.apicurio.registry.types.VersionState;
 import io.apicurio.registry.utils.impexp.EntityType;
+import io.apicurio.registry.utils.impexp.v3.GroupEntity;
 import io.apicurio.registry.utils.tests.TestUtils;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Assertions;
@@ -37,6 +38,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBase {
 
@@ -146,6 +148,53 @@ public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBa
         List<String> versions = storage().getArtifactVersions(GROUP_ID, artifactId);
         Assertions.assertNotNull(versions);
         Assertions.assertEquals("1", versions.iterator().next());
+    }
+
+    /**
+     * The version and artifact read together for authorization match what each read returns on its
+     * own, and the batch read returns the artifacts that exist.
+     */
+    @Test
+    public void testVersionWithArtifactMetaDataAndBatchArtifactMetaData() throws Exception {
+        String artifactId = "testVersionWithArtifactMetaData-1";
+        ContentWrapperDto content = ContentWrapperDto.builder().contentType(ContentTypes.APPLICATION_JSON)
+                .content(ContentHandle.create(OPENAPI_CONTENT)).build();
+        ArtifactVersionMetaDataDto created = storage().createArtifact(GROUP_ID, artifactId, ArtifactType.OPENAPI,
+                EditableArtifactMetaDataDto.builder().name("The artifact").description("Artifact description")
+                        .labels(Map.of("team", "a")).build(),
+                null, content, EditableVersionMetaDataDto.builder().name("The version").build(),
+                Collections.emptyList(), false, false, null).getValue();
+        storage().createArtifact(GROUP_ID, artifactId + "-other", ArtifactType.OPENAPI, null, null, content, null,
+                Collections.emptyList(), false, false, null);
+
+        VersionWithArtifactMetaDataDto read = storage().getArtifactVersionWithArtifactMetaData(created.getGlobalId());
+        ArtifactVersionMetaDataDto version = storage().getArtifactVersionMetaData(created.getGlobalId());
+        ArtifactMetaDataDto artifact = storage().getArtifactMetaData(GROUP_ID, artifactId);
+        Assertions.assertEquals(version, read.version());
+        Assertions.assertEquals(artifact, read.artifact());
+        Assertions.assertEquals("The version", read.version().getName());
+        Assertions.assertEquals("The artifact", read.artifact().getName());
+        Assertions.assertEquals(Map.of("team", "a"), read.artifact().getLabels());
+        Assertions.assertThrows(VersionNotFoundException.class,
+                () -> storage().getArtifactVersionWithArtifactMetaData(Long.MAX_VALUE));
+
+        List<ArtifactMetaDataDto> batch = storage().getArtifactsMetaData(List.of(new GA(GROUP_ID, artifactId),
+                new GA(GROUP_ID, artifactId + "-other"), new GA(GROUP_ID, artifactId + "-missing"),
+                new GA(GROUP_ID, artifactId)));
+        Assertions.assertEquals(Set.of(artifactId, artifactId + "-other"),
+                batch.stream().map(ArtifactMetaDataDto::getArtifactId).collect(Collectors.toSet()));
+        Assertions.assertEquals(2, batch.size());
+        Assertions.assertTrue(batch.contains(artifact));
+        Assertions.assertEquals(List.of(), storage().getArtifactsMetaData(List.of()));
+
+        // More artifacts than one query binds: read in several queries
+        List<GA> many = new ArrayList<>();
+        for (int i = 0; i < 450; i++) {
+            many.add(new GA(GROUP_ID, artifactId + "-missing-" + i));
+        }
+        many.add(new GA(GROUP_ID, artifactId + "-other"));
+        Assertions.assertEquals(List.of(artifactId + "-other"),
+                storage().getArtifactsMetaData(many).stream().map(ArtifactMetaDataDto::getArtifactId).toList());
     }
 
     @Test
@@ -1139,6 +1188,16 @@ public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBa
             }
             Assertions.assertEquals(expected, paged, "artifacts, " + direction);
 
+            // Sorting on a key column must not list that column twice in ORDER BY: SQL Server rejects it
+            for (OrderBy keySort : List.of(OrderBy.groupId, OrderBy.artifactId)) {
+                List<String> pagedByKey = new ArrayList<>();
+                for (int offset = 0; offset < 30; offset += 7) {
+                    storage().searchArtifacts(filters, keySort, direction, offset, 7, false).getArtifacts()
+                            .forEach(artifact -> pagedByKey.add(artifact.getArtifactId()));
+                }
+                Assertions.assertEquals(expected, pagedByKey, "artifacts by " + keySort + ", " + direction);
+            }
+
             List<String> pagedVersions = new ArrayList<>();
             for (int offset = 0; offset < 30; offset += 7) {
                 storage().searchVersions(filters, OrderBy.version, direction, offset, 7, false).getVersions()
@@ -1146,6 +1205,43 @@ public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBa
             }
             // Every version is "1", so creation order decides
             Assertions.assertEquals(expected, pagedVersions, "versions, " + direction);
+        }
+    }
+
+    /**
+     * Groups only tie on createdOn/modifiedOn, which the REST API cannot set, so import them with one
+     * timestamp.
+     */
+    @Test
+    public void testSearchGroupsPagesThroughTiedTimestamps() throws Exception {
+        String prefix = "testSearchGroupTies-" + UUID.randomUUID() + "-";
+        long timestamp = System.currentTimeMillis();
+        List<String> groupIds = new ArrayList<>();
+        try {
+            for (int idx = 0; idx < 12; idx++) {
+                String groupId = prefix + (idx < 10 ? "0" : "") + idx;
+                storage().importGroup(GroupEntity.builder().groupId(groupId).owner("test").createdOn(timestamp)
+                        .modifiedBy("test").modifiedOn(timestamp).labels(Map.of(prefix, "true")).build());
+                groupIds.add(groupId);
+            }
+            Set<SearchFilter> filters = Set.of(SearchFilter.ofLabel(prefix, "true"));
+            for (OrderBy orderBy : List.of(OrderBy.createdOn, OrderBy.modifiedOn)) {
+                for (OrderDirection direction : OrderDirection.values()) {
+                    List<String> paged = new ArrayList<>();
+                    for (int offset = 0; offset < 12; offset += 5) {
+                        storage().searchGroups(filters, orderBy, direction, offset, 5).getGroups()
+                                .forEach(group -> paged.add(group.getId()));
+                    }
+                    List<String> expected = new ArrayList<>(groupIds);
+                    if (direction == OrderDirection.desc) {
+                        Collections.reverse(expected);
+                    }
+                    Assertions.assertEquals(expected, paged, orderBy + ", " + direction);
+                }
+            }
+        } finally {
+            // testSearchGroups counts every group in the database, so leave none behind
+            groupIds.forEach(groupId -> storage().deleteGroup(groupId));
         }
     }
 

@@ -65,7 +65,7 @@ jobs:
       # Minikube has to start before the image is built: with the none driver it switches Docker
       # to the overlay2 storage driver and restarts it, which hides images in the containerd image
       # store (ubuntu-26.04). See perf-main.yaml.
-      - uses: apicurio/apicurio-github-actions/setup-minikube@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+      - uses: apicurio/apicurio-github-actions/setup-minikube@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3
         with:
           driver: none
           ingress-enable: "false"

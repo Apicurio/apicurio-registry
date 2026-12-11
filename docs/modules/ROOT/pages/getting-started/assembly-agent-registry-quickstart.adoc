@@ -279,7 +279,7 @@ curl -X POST http://localhost:8080/apis/registry/v3/groups/demo/artifacts/weathe
 .Verification
 * The report's `status` and every tool's `status` are `UNCHANGED`: importing again from the same server writes nothing.
 
-The stack allows imports only from `weather-mcp`, over plain HTTP, because it runs on the stack's private network. For the settings, the import results, and the outbound connection rules, see xref:getting-started/assembly-mcp-tool-features.adoc[MCP tool definition features].
+The stack allows imports only from `weather-mcp`, over plain HTTP, because it runs on the stack's private network. For the settings, the import results, importing in the background with `"async": true` for servers with many tools, and the outbound connection rules, see xref:getting-started/assembly-mcp-tool-features.adoc[MCP tool definition features].
 
 NOTE: Importing tools from a running MCP server is available from {registry} 3.4.
 
@@ -288,6 +288,9 @@ NOTE: Importing tools from a running MCP server is available from {registry} 3.4
 == Stopping the quick start stack
 
 :_mod-docs-content-type: PROCEDURE
+
+[role="_abstract"]
+When you finish the quick start, stop the stack with Docker Compose.
 
 .Procedure
 * Stop the stack and keep the catalog:
@@ -444,7 +447,7 @@ Replace `<registry-url>` with the URL of your {registry} instance. For local dev
 .Verification
 . Verify the connection by asking Claude a question about {registry}, for example: "What groups are present in {registry}?"
 +
-The MCP server provides tools for working with groups, artifacts, versions, and configuration properties in {registry}.
+The MCP server provides tools for working with groups, artifacts, versions, configuration properties, prompt templates, and rules in {registry}, and for discovering the A2A agents and MCP tools stored there.
 endif::[]
 
 [role="_additional-resources"]

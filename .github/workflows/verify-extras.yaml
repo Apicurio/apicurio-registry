@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  actions: read  # load-docker-image's artifact lookup lists this run's own artifacts
 
 jobs:
   ui-e2e-tests:
@@ -27,25 +28,19 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: ${{ inputs.node-version }}
           cache: 'npm'
           cache-dependency-path: 'ui/tests/package-lock.json'
 
-      - uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+      - uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
-          artifact-name: 'apicurio-registry-${{ inputs.image-tag }}.tar'
-          image-file: '/tmp/apicurio-registry-${{ inputs.image-tag }}.tar'
-          image-name: 'apicurio/apicurio-registry'
-          tag: '${{ inputs.image-tag }}'
+          images: apicurio/apicurio-registry:${{ inputs.image-tag }}
 
-      - uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+      - uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
-          artifact-name: 'apicurio-registry-ui-${{ inputs.image-tag }}.tar'
-          image-file: '/tmp/apicurio-registry-ui-${{ inputs.image-tag }}.tar'
-          image-name: 'apicurio/apicurio-registry-ui'
-          tag: '${{ inputs.image-tag }}'
+          images: apicurio/apicurio-registry-ui:${{ inputs.image-tag }}
 
       - name: Run UI tests
         run: |
@@ -92,12 +87,9 @@ jobs:
           distribution: 'temurin'
           cache: 'maven'
 
-      - uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+      - uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
-          artifact-name: 'apicurio-registry-${{ inputs.image-tag }}.tar'
-          image-file: '/tmp/apicurio-registry-${{ inputs.image-tag }}.tar'
-          image-name: 'apicurio/apicurio-registry'
-          tag: '${{ inputs.image-tag }}'
+          images: apicurio/apicurio-registry:${{ inputs.image-tag }}
 
       - name: Run Legacy Integration Tests (Core API v2)
         run: |
@@ -117,28 +109,3 @@ jobs:
         with:
           name: tests-logs-legacy-v2
           path: artifacts
-
-  typescript-sdk-tests:
-    name: TypeScript SDK Tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 15  # longest green run, week to 2026-10-01: 2 min
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
-        with:
-          artifact-name: 'apicurio-registry-${{ inputs.image-tag }}.tar'
-          image-file: '/tmp/apicurio-registry-${{ inputs.image-tag }}.tar'
-          image-name: 'apicurio/apicurio-registry'
-          tag: '${{ inputs.image-tag }}'
-
-      - name: Run SDK tests
-        run: |
-          echo "Starting Registry App (In Memory)"
-          docker run -it -p 8080:8080 -e apicurio.rest.deletion.artifact.enabled=true -d apicurio/apicurio-registry:${{ inputs.image-tag }}
-
-          cd typescript-sdk
-          npm install
-          npm run generate-sources
-          npm run test

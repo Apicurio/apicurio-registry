@@ -14,11 +14,10 @@
 #
 #   4. Start Registry in dev mode:
 #      pushd ../../..
-#      mvn clean install -Dlocal -pl app -am -DskipTests
-#      cd app
+#      mvn clean install -Dlocal -pl quarkus-app -am -DskipTests
+#      cd quarkus-app
 #      mvn quarkus:dev \
 #        -Dapicurio.storage.kind=gitops \
-#        -Dapicurio.features.experimental.enabled=true \
 #        -Dapicurio.polling-storage.id=prod \
 #        -Dapicurio.gitops.workspace=$(pwd)/../distro/gitops/compose/pull-https/repos \
 #        -Dapicurio.log.level=debug

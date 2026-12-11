@@ -31,18 +31,15 @@
   <dependencyManagement>
     <dependencies>
 
+      <!--
+        The Quarkus Platform member BOM pins the Quarkus Operator SDK and the Java Operator SDK versions
+        tested with this Quarkus release. The standalone io.quarkiverse.operatorsdk BOM imports its own
+        Quarkus BOM, which overrode the root one and left the operator on an older Quarkus.
+      -->
       <dependency>
-        <groupId>io.quarkiverse.operatorsdk</groupId>
+        <groupId>io.quarkus.platform</groupId>
         <artifactId>quarkus-operator-sdk-bom</artifactId>
-        <version>${quarkus-operator-sdk.version}</version>
-        <type>pom</type>
-        <scope>import</scope>
-      </dependency>
-
-      <dependency>
-        <groupId>io.javaoperatorsdk</groupId>
-        <artifactId>operator-framework-bom</artifactId>
-        <version>${java-operator-sdk.version}</version>
+        <version>${quarkus.version}</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>

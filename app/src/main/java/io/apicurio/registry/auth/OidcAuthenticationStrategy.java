@@ -48,8 +48,10 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.BiConsumer;
 
 /**
@@ -67,7 +69,8 @@ public class OidcAuthenticationStrategy implements AuthenticationStrategy {
     // denying service to valid credentials. The manual per-key TTL isolates
     // failures: only the offending credentials hash is blocked, and only for
     // FAILURE_CACHE_TTL seconds.
-    static final Duration FAILURE_CACHE_TTL = Duration.ofSeconds(60);
+    static final Duration FAILURE_CACHE_TTL = Duration.ofSeconds(
+            AuthConfig.DEFAULT_FAILURE_CACHE_TTL_SECONDS);
 
     private final OidcAuthenticationMechanism oidcAuthenticationMechanism;
     private final AuthConfig authConfig;
@@ -333,9 +336,9 @@ public class OidcAuthenticationStrategy implements AuthenticationStrategy {
                 // With no joiner nothing is cached, and the next request starts a fresh
                 // fetch.
                 //
-                // Note this covers a creator that DIES. A creator wedged inside
-                // getAccessToken never leaves the try block at all, so the join is still
-                // unbounded on that path; bounding it needs a @Timeout on the fetch.
+                // Note this covers a creator that dies on an Error, while @Timeout on
+                // getAccessToken bounds a hung creator. Joiners also wait with a bounded
+                // timeout below so a stalled creator can never park callers indefinitely.
                 if (!future.isDone()) {
                     cachedAccessTokens.remove(credentialsHash, future);
                     future.completeExceptionally(new OidcAuthException(
@@ -344,11 +347,16 @@ public class OidcAuthenticationStrategy implements AuthenticationStrategy {
             }
         }
 
-        // Join outside the lock (no-op if we are the creator and it succeeded)
+        // Join outside the lock with a bounded timeout (no-op if we are the creator and it succeeded)
         try {
-            return future.join().getValue();
-        } catch (CompletionException ce) {
-            Throwable cause = ce.getCause();
+            return future.get(joinerTimeoutMillis(), TimeUnit.MILLISECONDS).getValue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new OidcAuthException("Interrupted while waiting for access token", e);
+        } catch (TimeoutException e) {
+            throw new OidcTokenWaitTimeoutException("Timed out waiting for access token", e);
+        } catch (ExecutionException ee) {
+            Throwable cause = ee.getCause();
             if (cause instanceof RuntimeException re) {
                 throw re;
             }
@@ -357,18 +365,44 @@ public class OidcAuthenticationStrategy implements AuthenticationStrategy {
     }
 
     /**
-     * Failures worth holding for FAILURE_CACHE_TTL: auth rejections and server errors. They
-     * are cached to avoid hammering the OIDC server while still allowing quick recovery.
+     * Exception thrown when a joiner stops waiting for an in-flight token fetch. Unlike a fetch
+     * failure observed by the creator, a joiner timeout must not be cached because the creator may
+     * still succeed and populate the token cache.
+     */
+    static class OidcTokenWaitTimeoutException extends OidcAuthException {
+        OidcTokenWaitTimeoutException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    /**
+     * Failures worth holding for the configured failure-cache TTL: auth rejections and server
+     * errors observed by the fetching thread. Joiner wait timeouts are excluded because they do not
+     * indicate a failure of the OIDC fetch itself.
      */
     private static boolean isCacheable(RuntimeException ex) {
+        if (ex instanceof OidcTokenWaitTimeoutException) {
+            return false;
+        }
         return ex instanceof UnauthorizedException
                 || ex instanceof ForbiddenException
-                || ex instanceof OidcAuthException;
+                || ex instanceof OidcAuthException
+                || ex instanceof org.eclipse.microprofile.faulttolerance.exceptions.TimeoutException;
     }
 
     private void cacheFailure(String credentialsHash, RuntimeException ex) {
+        long ttlSeconds = authConfig != null
+                ? authConfig.getFailureCacheTtlSeconds()
+                : FAILURE_CACHE_TTL.toSeconds();
         cachedAuthFailures.put(credentialsHash,
-                new WrappedValue<>(FAILURE_CACHE_TTL, Instant.now(), ex));
+                new WrappedValue<>(Duration.ofSeconds(ttlSeconds), Instant.now(), ex));
+    }
+
+    private long joinerTimeoutMillis() {
+        long fetchBudgetMs = authConfig != null
+                ? authConfig.getTokenFetchTimeoutMillis()
+                : AuthConfig.DEFAULT_TOKEN_FETCH_TIMEOUT_SECONDS * 1_000L;
+        return fetchBudgetMs + 1_000L;
     }
 
     private CompletableFuture<WrappedValue<String>> reuseOrReplace(

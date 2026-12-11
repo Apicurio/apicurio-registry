@@ -26,6 +26,9 @@ public class AuthConfig {
     private static final String DEFAULT_EMAIL_HEADER = "X-Forwarded-Email";
     private static final String DEFAULT_GROUPS_HEADER = "X-Forwarded-Groups";
 
+    static final int DEFAULT_FAILURE_CACHE_TTL_SECONDS = 60;
+    static final int DEFAULT_TOKEN_FETCH_TIMEOUT_SECONDS = 30;
+
     @Inject
     Logger log;
 
@@ -59,6 +62,34 @@ public class AuthConfig {
     @ConfigProperty(name = "apicurio.authn.basic-client-credentials.cache-expiration-offset", defaultValue = "10")
     @Info(category = CATEGORY_AUTH, description = "Client credentials token expiration offset from JWT expiration, in seconds.", availableSince = "2.5.9.Final")
     Integer accessTokenExpirationOffset;
+
+    @ConfigProperty(name = "apicurio.authn.basic-client-credentials.failure-cache-ttl.seconds", defaultValue = "60")
+    @Info(category = CATEGORY_AUTH, description = "Time-to-live in seconds for cached OIDC client-credentials authentication failures.", availableSince = "3.5.0")
+    Integer failureCacheTtlSeconds = DEFAULT_FAILURE_CACHE_TTL_SECONDS;
+
+    @ConfigProperty(name = "apicurio.authn.basic-client-credentials.token-fetch-timeout.seconds", defaultValue = "30")
+    @Info(category = CATEGORY_AUTH, description = "Total timeout budget in seconds for an OIDC client-credentials token fetch, including retries. Each HTTP attempt is bounded so retries complete within this budget.", availableSince = "3.5.0")
+    Integer tokenFetchTimeoutSeconds = DEFAULT_TOKEN_FETCH_TIMEOUT_SECONDS;
+
+    long getFailureCacheTtlSeconds() {
+        return failureCacheTtlSeconds != null && failureCacheTtlSeconds > 0
+                ? failureCacheTtlSeconds
+                : DEFAULT_FAILURE_CACHE_TTL_SECONDS;
+    }
+
+    long getTokenFetchTimeoutMillis() {
+        int seconds = tokenFetchTimeoutSeconds != null && tokenFetchTimeoutSeconds > 0
+                ? tokenFetchTimeoutSeconds
+                : DEFAULT_TOKEN_FETCH_TIMEOUT_SECONDS;
+        return seconds * 1_000L;
+    }
+
+    long getTokenFetchAttemptTimeoutMillis(int maxRetries, long retryDelayMillis) {
+        long totalMillis = getTokenFetchTimeoutMillis();
+        long retryBudgetMillis = maxRetries * retryDelayMillis;
+        long availableForAttempts = Math.max(1_000L, totalMillis - retryBudgetMillis);
+        return Math.max(1_000L, availableForAttempts / (maxRetries + 1));
+    }
 
     @ConfigProperty(name = "apicurio.authn.basic.scope")
     @Info(category = CATEGORY_AUTH, description = "Client credentials scope.", availableSince = "2.5.0.Final")

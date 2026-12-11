@@ -338,6 +338,9 @@
       </resource>
     </resources>
     <testResources>
+      <testResource>
+        <directory>src/test/resources</directory>
+      </testResource>
       <!-- Quarkus reads META-INF/web.xml only from the root application archive; in this module's
            tests that is the agents module, so its tests need the same filters and servlet as the server. -->
       <testResource>

@@ -7,6 +7,12 @@ COPY --from=micro / /mnt/rootfs
 RUN dnf install -y --installroot /mnt/rootfs --releasever 10 \
         --setopt install_weak_deps=false --setopt tsflags=nodocs --nodocs \
         git-core openssh-clients openssh-server jq grep sed findutils \
+    && rpm -r /mnt/rootfs -qa --qf '%{NAME}\n' \
+        systemd systemd-pam dbus dbus-broker dbus-common expat \
+        util-linux util-linux-core libblkid libfdisk libmount libsmartcols libuuid \
+        authselect authselect-libs popt shadow-utils libpwquality \
+        cracklib cracklib-dicts libutempter bzip2-libs less libsemanage \
+        | xargs -r rpm -r /mnt/rootfs --erase --nodeps \
     && dnf clean all --installroot /mnt/rootfs \
     && rm -rf /mnt/rootfs/var/cache/* /mnt/rootfs/var/log/dnf* /mnt/rootfs/var/log/yum*
 

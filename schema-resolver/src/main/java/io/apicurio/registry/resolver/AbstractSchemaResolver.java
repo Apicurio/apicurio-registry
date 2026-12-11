@@ -93,7 +93,10 @@ public abstract class AbstractSchemaResolver<S, T> implements SchemaResolver<S, 
         schemaCache.configureBackgroundRefreshExecutorThreads(config.getBackgroundRefreshExecutorThreads());
         schemaCache.configureBackgroundRefreshTimeout(config.getBackgroundRefreshTimeout());
 
-        schemaCache.configureGlobalIdKeyExtractor(SchemaLookupResult::getGlobalId);
+        schemaCache.configureGlobalIdKeyExtractor(schema -> {
+            long globalId = schema.getGlobalId();
+            return globalId == 0 ? null : globalId;
+        });
         schemaCache.configureContentKeyExtractor(schema -> {
             var rawSchema = schema.getParsedSchema().getRawSchema();
             // Results read by content hash alone carry no global ID or content ID; a serializer reusing them
@@ -106,7 +109,10 @@ public abstract class AbstractSchemaResolver<S, T> implements SchemaResolver<S, 
             }
             return null;
         });
-        schemaCache.configureContentIdKeyExtractor(SchemaLookupResult::getContentId);
+        schemaCache.configureContentIdKeyExtractor(schema -> {
+            long contentId = schema.getContentId();
+            return contentId == 0 ? null : contentId;
+        });
         schemaCache.configureContentHashKeyExtractor(SchemaLookupResult::getContentHash);
         schemaCache.configureArtifactCoordinatesKeyExtractor(SchemaLookupResult::toArtifactCoordinates);
         schemaCache.checkInitialized();

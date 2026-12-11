@@ -2,6 +2,7 @@ apiVersion: registry.apicur.io/v1
 kind: ApicurioRegistry3
 metadata:
   name: example-kubernetesops-basic
+  namespace: apicurio
 spec:
   app:
     storage:

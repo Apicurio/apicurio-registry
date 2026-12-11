@@ -111,6 +111,12 @@ public class SQLServerSqlStatements extends CommonSqlStatements {
     }
 
     @Override
+    public String selectContractAuditLog() {
+        return "SELECT * FROM contract_audit_log WHERE groupId = ? AND artifactId = ? "
+                + "ORDER BY createdOn DESC, auditId DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY";
+    }
+
+    @Override
     public String deleteAllOrphanedContent() {
         return "DELETE FROM content WHERE NOT EXISTS (SELECT 1 FROM versions v WHERE v.contentId = content.contentId)";
     }

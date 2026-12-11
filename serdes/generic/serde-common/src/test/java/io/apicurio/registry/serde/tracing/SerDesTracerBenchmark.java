@@ -58,7 +58,7 @@ class SerDesTracerBenchmark {
     @Test
     void benchmarkNoOpTracer() {
         GlobalOpenTelemetry.resetForTest();
-        SerDesTracer tracer = new SerDesTracer();
+        SerDesTracer tracer = SerDesTracer.create();
 
         for (int i = 0; i < WARMUP; i++) {
             tracer.traceSerialize("warmup", span -> simulateWork());
@@ -86,7 +86,7 @@ class SerDesTracerBenchmark {
                 .setTracerProvider(provider)
                 .buildAndRegisterGlobal();
 
-        SerDesTracer tracer = new SerDesTracer();
+        SerDesTracer tracer = SerDesTracer.create();
 
         for (int i = 0; i < WARMUP; i++) {
             tracer.traceSerialize("warmup", span -> simulateWork());

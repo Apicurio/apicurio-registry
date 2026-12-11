@@ -13,8 +13,8 @@
 # KAFKA_PORT.
 x-registry-image: &registry-image ${REGISTRY_IMAGE:-apicurio/apicurio-registry:latest-snapshot}
 x-registry-health: &registry-health
-  # With TLS on, the management port (9000) serves HTTPS too, with the same certificate
-  test: ["CMD-SHELL", "curl -sf --cacert /certs/ca-cert.pem https://localhost:9000/health/ready > /dev/null"]
+  # With TLS on, the management port (9000) serves HTTPS; check the port is open (no curl in image)
+  test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/9000"]
   interval: 5s
   timeout: 5s
   retries: 40

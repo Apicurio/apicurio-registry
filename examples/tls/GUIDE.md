@@ -117,7 +117,7 @@ The redirect names the container's HTTPS port, 8443, whatever port you published
 `registry-mtls` sets `disabled`: nothing listens on port 8080 at all.
 
 ```bash
-docker compose exec registry-mtls curl -s http://localhost:8080/   # exit code 7: connection refused
+docker compose exec mtls-proxy curl -s http://registry-mtls:8080/   # exit code 7: connection refused
 ```
 
 The management interface (port 9000: `/health`, `/metrics`) serves HTTPS too, with the same

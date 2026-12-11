@@ -1,0 +1,54 @@
+include::{mod-loc}shared/all-attributes.adoc[]
+
+[id="upgrading-to-3-5_{context}"]
+= Upgrading to {registry} 3.5
+
+:_mod-docs-content-type: ASSEMBLY
+
+[role="_abstract"]
+{registry} 3.5 upgrades in place from 3.4.x and earlier 3.x versions. Most deployments need no changes, but some changes in this version can affect your clients.
+Review this page before you upgrade, together with the release notes.
+
+For the general upgrade procedure, backups, and rollbacks, see the versioning and support policy in Additional resources.
+If you upgrade from a version earlier than 3.4, also review the upgrade page for 3.4, because some of the changes in 3.4 can stop {registry} from starting or change the results that clients see.
+
+[role="_additional-resources"]
+.Additional resources
+* xref:getting-started/assembly-versioning-support-policy.adoc[]
+* xref:getting-started/assembly-upgrading-to-3-4.adoc[]
+
+
+// ref-upgrading-to-3-5-clients
+[id="upgrading-to-3-5-clients_{context}"]
+== Changes for client applications in {registry} 3.5
+
+:_mod-docs-content-type: REFERENCE
+
+[role="_abstract"]
+The following changes in {registry} 3.5 affect applications that use the {registry} client libraries.
+
+Tracing classes in `apicurio-registry-serde-common`::
++
+--
+So that the serializer and deserializer tracing can run without `opentelemetry-api` on the classpath, the public classes in `io.apicurio.registry.serde.tracing` no longer use OpenTelemetry types.
+None of these classes is a serializer or deserializer extension point that applications configure by name.
+Applications that only configure the serializers and deserializers do not need code changes, and the spans and attribute names that they emit do not change.
+Keep `opentelemetry-api` on the classpath in the following cases:
+
+* You set `apicurio.registry.otel.enabled=true`. Without the library, the serializers and deserializers fail to start.
+* The serializers register schemas, or look schemas up by content through the v2 API. The {registry} Java client still needs the library for requests that send a JSON model body. Content lookups through the v3 API do not need it.
+* You want the serializer and deserializer spans. Without the library, the serializers and deserializers emit no spans.
+
+Code that calls these classes directly needs the following changes:
+
+* `SerDesTracer` is now an interface. Create an instance with `SerDesTracer.create()` instead of `new SerDesTracer()`.
+* A class that extended `SerDesTracer` must implement `traceSerialize`, `traceDeserialize`, and `traceSchemaResolve`. To keep the built-in behavior for some of them, delegate to an instance from `SerDesTracer.create()` instead of calling `super`.
+* `setSchemaAttributes` is now a static interface method, which implementing classes do not inherit. Qualify every call as `SerDesTracer.setSchemaAttributes(...)`.
+* `SerDesOperation.execute` and `SerDesTracer.setSchemaAttributes` take a `SerDesSpan` instead of an OpenTelemetry `Span`. `SerDesSpan` has only `isRecording()` and `setAttribute` methods for `long`, `String`, and `boolean` values. To add events, call `Span.current()` inside the operation, and only when `isRecording()` on the `SerDesSpan` returns `true`. In that case `Span.current()` returns the span of the traced operation. Do not set a status, because the tracer sets the status after the operation returns or throws.
+* The constants in `SerDesAttributes` are attribute names as plain strings instead of `AttributeKey` objects. Where an API needs an `AttributeKey`, wrap the name with `AttributeKey.longKey` for `DATA_SIZE`, `AttributeKey.booleanKey` for `CACHE_HIT`, and `AttributeKey.stringKey` for the others.
+
+Recompile this code against 3.5.
+Binaries compiled against earlier versions fail at run time with a `LinkageError`: usually `IncompatibleClassChangeError` for calls to `SerDesTracer` and for its subclasses, `InstantiationError` for `new SerDesTracer()`, `NoSuchFieldError` for the `SerDesAttributes` constants, and `NoClassDefFoundError` when `opentelemetry-api` is not on the classpath.
+Code that uses `SerDesTracer` or `SerDesSpan` after this change does not run on 3.4.x, so if you roll the client libraries back to 3.4.x, roll back that code too.
+For details, see link:https://github.com/Apicurio/apicurio-registry/pull/11614[#11614].
+--

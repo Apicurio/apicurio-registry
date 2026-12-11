@@ -351,6 +351,7 @@ If the target version has an upgrade page, review it too, and follow any steps t
 
 [role="_additional-resources"]
 .Additional resources
+* xref:getting-started/assembly-upgrading-to-3-5.adoc[]
 * xref:getting-started/assembly-upgrading-to-3-4.adoc[]
 
 

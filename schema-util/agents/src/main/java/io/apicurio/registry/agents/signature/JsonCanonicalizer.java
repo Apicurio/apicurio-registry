@@ -207,6 +207,9 @@ public final class JsonCanonicalizer {
         return out.toString();
     }
 
+    // RFC 8785 §3.2.2.3 requires distance comparisons against the exact IEEE-754 binary value, not
+    // Double.toString(value) (BigDecimal.valueOf), which is already rounded.
+    @SuppressWarnings("java:S2111")
     private static BigDecimal shortestDecimal(double value) {
         BigDecimal exact = new BigDecimal(value);
         for (int precision = 1; precision <= 17; precision++) {

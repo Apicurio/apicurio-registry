@@ -61,21 +61,20 @@
         </configuration>
       </plugin>
 
+      <!--
+        Not bound to the default lifecycle: aggregate-download-licenses is an @Aggregator mojo, which in
+        a parallel reactor (-T 1C) re-resolves dependencies across every module mid-build and drops
+        reactor test-jar artifacts from concurrently compiling modules (MNG-5960, #9362). Invoked
+        explicitly from operator/Makefile's dist target instead.
+      -->
       <plugin>
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>license-maven-plugin</artifactId>
-        <executions>
-          <execution>
-            <id>aggregate-download-licenses</id>
-            <goals>
-              <goal>aggregate-download-licenses</goal>
-            </goals>
-            <configuration>
-              <excludedScopes>system,test,provided</excludedScopes>
-              <sortByGroupIdAndArtifactId>true</sortByGroupIdAndArtifactId>
-            </configuration>
-          </execution>
-        </executions>
+        <inherited>false</inherited>
+        <configuration>
+          <excludedScopes>system,test,provided</excludedScopes>
+          <sortByGroupIdAndArtifactId>true</sortByGroupIdAndArtifactId>
+        </configuration>
       </plugin>
 
     </plugins>

@@ -181,22 +181,69 @@ jobs:
       - name: Maven Install
         run: |
           cd registry
-          mvn $MVN_SETTINGS install -pl app -am -Pprod -DskipTests -Dmaven.javadoc.skip=true --no-transfer-progress
+          mvn $MVN_SETTINGS install -pl app,cli,mcp,operator/controller -am -Pprod -Dfull -DskipTests \
+            -DcliSkipNative -Dmaven.javadoc.skip=true --no-transfer-progress
 
+      # One tree per shipped component, each generated from its own module POM so it
+      # reflects that module's own dependency resolution. The operator targets
+      # `operator/controller` (what the operator image runs) rather than the aggregator
+      # POM: the controller's runtime tree already includes `operator/model`
+      # transitively, and a single `dependency:tree -DoutputFile=...` over an aggregator
+      # has each module overwrite the previous one. `olm-tests` is test-only, so it is
+      # deliberately excluded.
       - name: Generate Maven SBOMs
         run: |
           mkdir -p $SBOM_OUTPUT_DIR
           cd registry
-          mvn $MVN_SETTINGS -f app/pom.xml dependency:tree -DoutputType=dot -Dscope=runtime -DoutputFile=$SBOM_OUTPUT_DIR/apicurio-registry-app-${{ needs.prepare.outputs.release-version }}.runtime.sbom.dot
+          VERSION="${{ needs.prepare.outputs.release-version }}"
+
+          generate_sbom() {
+            POM="$1"
+            OUT="$SBOM_OUTPUT_DIR/apicurio-registry-$2-$VERSION.runtime.sbom.dot"
+            mvn $MVN_SETTINGS -f "$POM" dependency:tree -DoutputType=dot -Dscope=runtime \
+              -DoutputFile="$OUT" --no-transfer-progress
+            # dependency:tree can exit 0 having written nothing useful, so confirm the
+            # output is a real graph before it reaches the publishing step.
+            if [ ! -s "$OUT" ] || ! grep -q '^digraph' "$OUT"; then
+              echo "ERROR: $OUT is missing, empty, or not a Graphviz digraph."
+              exit 1
+            fi
+            echo "Generated $(basename "$OUT") ($(wc -c < "$OUT") bytes)"
+          }
+
+          generate_sbom app/pom.xml                   app
+          generate_sbom cli/pom.xml                   cli
+          generate_sbom mcp/pom.xml                   mcp-server
+          generate_sbom operator/controller/pom.xml   operator
 
       - name: Generate npm SBOMs
         run: |
           cd registry/ui
           npm install
+
+          # The clone is pristine, so any lockfile modified by the install above was
+          # resolved outside its committed pins, meaning the SBOM below describes a
+          # tree that may differ from the one the released images were built from.
+          # Surfaced as a warning rather than a failure so it cannot block a release.
+          DRIFT=$(git -C "${{ github.workspace }}/registry" status --porcelain | grep 'package-lock\.json' || true)
+          if [ -n "$DRIFT" ]; then
+            echo "::warning::npm install modified package-lock.json files; the generated npm SBOMs may not match the committed dependency pins."
+            echo "$DRIFT"
+          fi
+
+          VERSION="${{ needs.prepare.outputs.release-version }}"
           for dir in ui-app ui-docs ui-editors; do
-            cd $dir
-            npm list -prod -depth 10 --json > $SBOM_OUTPUT_DIR/apicurio-registry-$dir-${{ needs.prepare.outputs.release-version }}.sbom.npm
-            cd ..
+            OUT="$SBOM_OUTPUT_DIR/apicurio-registry-$dir-$VERSION.sbom.npm"
+            # `npm ls` exits non-zero on any tree problem (ELSPROBLEMS - e.g. an unmet
+            # peer dep) while still writing a complete tree to stdout, so the exit code
+            # is deliberately ignored and the output is validated instead. `--all`
+            # replaces the arbitrary `-depth 10` cap, which silently truncated anything
+            # deeper; `--omit=dev` replaces the deprecated `-prod`.
+            ( cd "$dir" && npm ls --omit=dev --all --json ) > "$OUT" || true
+            if ! jq -e . "$OUT" > /dev/null 2>&1; then
+              echo "ERROR: $OUT is missing or is not valid JSON."
+              exit 1
+            fi
           done
 
       - name: Commit SBOMs to Repo

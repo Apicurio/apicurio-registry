@@ -1,0 +1,23 @@
+page,short_name
+getting-started/assembly-deploying-registry-operator.adoc,Operator deployment
+getting-started/assembly-implementing-multitenancy.adoc,multitenancy
+getting-started/assembly-operator-config-reference.adoc,Operator configuration
+getting-started/assembly-llm-artifact-types-implementation.adoc,LLM artifact types
+getting-started/assembly-mcp-tool-features.adoc,MCP tool definitions
+getting-started/assembly-agent-discovery-patterns.adoc,agent discovery and orchestration
+getting-started/assembly-agent-inventory-sync.adoc,inventory sync
+getting-started/assembly-data-contracts.adoc,data contracts
+getting-started/assembly-usage-telemetry.adoc,usage telemetry
+getting-started/assembly-configuring-gitops-storage.adoc,GitOps storage
+getting-started/assembly-configuring-kubernetesops-storage.adoc,KubernetesOps storage
+getting-started/assembly-registry-events.adoc,change events
+getting-started/assembly-versioning-support-policy.adoc,versioning and support policy
+getting-started/assembly-confluent-schema-registry-compatibility.adoc,Confluent compatibility API
+getting-started/assembly-migrating-registry-v2-v3.adoc,migration to 3.x
+getting-started/assembly-configuring-the-registry.adoc,deployment configuration
+getting-started/assembly-managing-registry-artifacts-ui.adoc,web console
+getting-started/assembly-registry-sizing-guide.adoc,sizing
+getting-started/assembly-using-iceberg-catalog.adoc,Iceberg REST Catalog
+getting-started/assembly-using-flink-catalog.adoc,Flink Catalog
+getting-started/assembly-ai-catalog-ard.adoc,AI Catalog and ARD
+getting-started/assembly-configuring-resource-authorization.adoc,per-resource authorization

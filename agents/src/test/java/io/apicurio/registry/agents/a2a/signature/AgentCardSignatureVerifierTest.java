@@ -104,6 +104,18 @@ class AgentCardSignatureVerifierTest {
     }
 
     @Test
+    void trailingContentAfterASignedCardDoesNotVerify() {
+        PublicJsonWebKey key = TestCardSigner.generateKey("ES256", "key-1");
+        String signed = TestCardSigner.sign(CARD, key, "ES256");
+
+        Result result = AgentCardSignatureVerifier.verify(signed + " {\"name\":\"Other Agent\"}",
+                lookup(publicOnly(key)), DEFAULT_ALGS);
+
+        assertFalse(result.canonicalizable());
+        assertFalse(result.anyVerified());
+    }
+
+    @Test
     void reorderedPropertiesAndWhitespaceStillVerify() {
         PublicJsonWebKey key = TestCardSigner.generateKey("ES256", "key-1");
         String signed = TestCardSigner.sign(CARD, key, "ES256");

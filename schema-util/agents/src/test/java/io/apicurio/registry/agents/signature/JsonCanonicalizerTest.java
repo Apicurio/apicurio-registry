@@ -128,6 +128,22 @@ class JsonCanonicalizerTest {
     }
 
     @Test
+    void refusesTrailingContentAfterTheRootValue() {
+        assertThrows(JsonCanonicalizer.CanonicalizationException.class,
+                () -> JsonCanonicalizer.parseStrict("{\"name\":\"a\"} {\"name\":\"b\"}"));
+        assertThrows(JsonCanonicalizer.CanonicalizationException.class,
+                () -> JsonCanonicalizer.parseStrict("{\"name\":\"a\"}]"));
+        assertThrows(JsonCanonicalizer.CanonicalizationException.class,
+                () -> JsonCanonicalizer.parseStrict("{\"name\":\"a\"} 1"));
+    }
+
+    @Test
+    void acceptsTrailingWhitespace() {
+        assertEquals("{\"name\":\"a\"}",
+                JsonCanonicalizer.canonicalizeToString(JsonCanonicalizer.parseStrict("{\"name\":\"a\"} \n\t")));
+    }
+
+    @Test
     void refusesExcessiveNesting() {
         String deep = "[".repeat(JsonCanonicalizer.MAX_DEPTH + 1) + "]".repeat(JsonCanonicalizer.MAX_DEPTH + 1);
         JsonNode node = JsonCanonicalizer.parseStrict(deep);

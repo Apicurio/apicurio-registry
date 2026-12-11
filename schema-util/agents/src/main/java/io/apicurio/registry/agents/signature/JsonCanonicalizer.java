@@ -1,6 +1,7 @@
 package io.apicurio.registry.agents.signature;
 
 import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
@@ -31,13 +32,15 @@ public final class JsonCanonicalizer {
 
     private static final ObjectMapper STRICT_MAPPER = JsonMapper.builder()
             .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .build();
 
     private JsonCanonicalizer() {
     }
 
     /**
-     * Parses JSON text, refusing duplicate property names, which different parsers resolve differently.
+     * Parses JSON text, refusing duplicate property names, which different parsers resolve differently,
+     * and anything but whitespace after the root value, which a reader of only the first value ignores.
      */
     public static JsonNode parseStrict(String json) {
         try {

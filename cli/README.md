@@ -28,11 +28,13 @@ To install the Apicurio Registry CLI:
 
 1. Download the ZIP for your platform from [GitHub Releases](https://github.com/Apicurio/apicurio-registry/releases) or [Maven Central](https://repo1.maven.org/maven2/io/apicurio/apicurio-registry-cli).
 2. Unzip the downloaded file to a location of your choice.
-3. You can run the CLI directly using `./acr` (`acr.cmd` on Windows), or install it for the local user first (recommended):
+3. From the extracted distribution directory, you can run the CLI directly using
+   `./acr` on Linux or macOS, or `.\acr.cmd` on Windows (Command Prompt or
+   PowerShell). To install it for the local user (recommended):
 
    1. Run `./acr install` to install the CLI files to the default locations (`$HOME/bin` and `$HOME/.apicurio/apicurio-registry-cli`), update the `~/.bashrc` file (Linux) or `~/.zshrc` file (macOS), and configure shell completions.
 
-   On Windows, run `acr.cmd install` instead. It installs to `%USERPROFILE%\bin` and
+   On Windows, run `.\acr.cmd install` instead. It installs to `%USERPROFILE%\bin` and
    `%USERPROFILE%\.apicurio\apicurio-registry-cli`. Since Windows has no shell configuration file
    to source, the installer instead persists the `ACR_HOME` user environment variable and prepends
    the `bin` directory to your user `Path`. **Open a new terminal** for those changes to take

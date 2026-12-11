@@ -9,10 +9,21 @@ import org.slf4j.Logger;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.ArrayDeque;
+import java.util.Collections;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 
 public abstract class AbstractHandleFactory implements HandleFactory {
+
+    static final int MAX_DEADLOCK_RETRIES = 4;
+    private static final long DEADLOCK_RETRY_BASE_DELAY_MS = 10L;
+    private static final long DEADLOCK_RETRY_MAX_DELAY_MS = 100L;
+    private static final int MYSQL_DEADLOCK_ERROR_CODE = 1213;
 
     private static final ThreadLocal<Map<String, LocalState>> local = ThreadLocal.withInitial(HashMap::new);
 
@@ -36,6 +47,36 @@ public abstract class AbstractHandleFactory implements HandleFactory {
     @Override
     public <R, X extends Exception> R withHandle(HandleCallback<R, X> callback) throws X {
         LocalState state = state();
+        if (state.handle != null) {
+            // Nested call: join the existing transaction. Never retry here because a database deadlock
+            // rolls back the whole transaction and must unwind to the outermost withHandle call.
+            return executeWithHandle(state, callback);
+        }
+
+        int attempt = 0;
+        while (true) {
+            try {
+                return executeWithHandle(state, callback);
+            } catch (Exception e) {
+                if (attempt >= MAX_DEADLOCK_RETRIES || !isDeadlock(e)) {
+                    @SuppressWarnings("unchecked")
+                    X failure = (X) e;
+                    throw failure;
+                }
+                attempt++;
+                log.debug("Database deadlock detected (attempt {}/{}), retrying transaction.", attempt,
+                        MAX_DEADLOCK_RETRIES, e);
+                if (!pauseBeforeDeadlockRetry(attempt)) {
+                    @SuppressWarnings("unchecked")
+                    X failure = (X) e;
+                    throw failure;
+                }
+            }
+        }
+    }
+
+    private <R, X extends Exception> R executeWithHandle(LocalState state, HandleCallback<R, X> callback)
+            throws X {
         R result = null;
         Throwable callbackFailure = null;
         RuntimeException transactionFailure;
@@ -88,6 +129,61 @@ public abstract class AbstractHandleFactory implements HandleFactory {
             throw failure;
         }
         return result;
+    }
+
+    /**
+     * Returns true if any {@link SQLException} in the cause or JDBC {@code nextException} chain represents
+     * a database deadlock or serialization rollback that can safely be retried on a fresh transaction.
+     * <p>
+     * Matches SQLState {@code 40001} (MySQL error 1213, SQL Server error 1205, H2 40001, PostgreSQL
+     * serialization failure), PostgreSQL {@code 40P01} ({@code deadlock_detected}), and MySQL vendor code
+     * {@code 1213}. Excludes MySQL lock wait timeouts (error 1205, SQLState {@code 41000}).
+     */
+    static boolean isDeadlock(Throwable error) {
+        Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        Deque<Throwable> queue = new ArrayDeque<>();
+        if (error != null) {
+            queue.add(error);
+        }
+        while (!queue.isEmpty()) {
+            Throwable current = queue.poll();
+            if (current == null || !visited.add(current)) {
+                continue;
+            }
+            if (current instanceof SQLException sqlEx) {
+                String sqlState = sqlEx.getSQLState();
+                if ("40001".equals(sqlState) || "40P01".equals(sqlState)
+                        || sqlEx.getErrorCode() == MYSQL_DEADLOCK_ERROR_CODE) {
+                    return true;
+                }
+                if (sqlEx.getNextException() != null) {
+                    queue.add(sqlEx.getNextException());
+                }
+            }
+            if (current.getCause() != null) {
+                queue.add(current.getCause());
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Pauses briefly with bounded exponential backoff and jitter before retrying a deadlocked transaction.
+     * Package-private so unit tests can override it to avoid sleeping.
+     *
+     * @return {@code true} if the pause completed, {@code false} if the thread was interrupted
+     */
+    boolean pauseBeforeDeadlockRetry(int attempt) {
+        long backoff = Math.min(DEADLOCK_RETRY_BASE_DELAY_MS << Math.min(attempt - 1, 10),
+                DEADLOCK_RETRY_MAX_DELAY_MS);
+        long delayMs = backoff + ThreadLocalRandom.current().nextLong(backoff + 1);
+        try {
+            Thread.sleep(delayMs);
+            return true;
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     private Connection openConnection() throws SQLException {

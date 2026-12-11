@@ -54,7 +54,9 @@ public class AgentCardSignatureWriteHook implements ArtifactVersionWriteHook, Ar
             return;
         }
         AgentCardSignatureVerifier.Result result = signatureService.verify(content.getContent().content());
-        if (!result.signed()) {
+        // A card that does not parse strictly (duplicate members, trailing content) cannot be shown to be
+        // unsigned: other parsers may see a 'signatures' member this one does not.
+        if (!result.signed() && result.canonicalizable()) {
             if (mode == AgentCardSignatureConfig.Mode.REQUIRE) {
                 throw rejection(mode, Set.of(new RuleViolation(
                         "The Agent Card is not signed: no verifiable signature", "/signatures")));

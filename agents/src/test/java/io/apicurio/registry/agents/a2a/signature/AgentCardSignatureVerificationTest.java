@@ -133,6 +133,26 @@ public class AgentCardSignatureVerificationTest extends AbstractResourceTestBase
         artifactStatus(group, "tampered").then().statusCode(404);
     }
 
+    /**
+     * A card that only a lenient parser reads (a duplicate {@code signatures} member, or content after the
+     * root value) cannot be shown to be unsigned, so it is not accepted as an unsigned card.
+     */
+    @Test
+    void ambiguousCardIsNotAcceptedAsUnsigned() {
+        String group = TestUtils.generateGroupId();
+        String signed = TestCardSigner.sign(card(skill()), trusted, "ES256");
+        String signaturesThenEmpty = signed.substring(0, signed.length() - 1) + ",\"signatures\":[]}";
+        String signaturesThenNull = signed.substring(0, signed.length() - 1) + ",\"signatures\":null}";
+        String trailing = card(skill()) + " " + signed;
+
+        for (String ambiguous : List.of(signaturesThenEmpty, signaturesThenNull, trailing)) {
+            createCard(group, "ambiguous", ambiguous, false).then().statusCode(400)
+                    .body("causes.description", contains(
+                            "The Agent Card cannot be canonicalized (RFC 8785): no verifiable signature"));
+        }
+        artifactStatus(group, "ambiguous").then().statusCode(404);
+    }
+
     @Test
     void newVersionWithAnUnknownKeyIsRejected() {
         String group = TestUtils.generateGroupId();

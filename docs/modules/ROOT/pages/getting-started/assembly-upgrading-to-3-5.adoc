@@ -1,0 +1,42 @@
+include::{mod-loc}shared/all-attributes.adoc[]
+
+[id="upgrading-to-3-5_{context}"]
+= Upgrading to {registry} 3.5
+
+:_mod-docs-content-type: ASSEMBLY
+
+[role="_abstract"]
+{registry} 3.5 upgrades in place from 3.4.x and earlier 3.x versions. Most deployments need no changes, but some changes in this version can affect your clients.
+Review this page before you upgrade, together with the release notes.
+
+For the general upgrade procedure, backups, and rollbacks, see the versioning and support policy in Additional resources.
+
+[role="_additional-resources"]
+.Additional resources
+* xref:getting-started/assembly-versioning-support-policy.adoc[]
+
+
+// ref-upgrading-to-3-5-clients
+[id="upgrading-to-3-5-clients_{context}"]
+== Changes for client applications in {registry} 3.5
+
+:_mod-docs-content-type: REFERENCE
+
+[role="_abstract"]
+{registry} 3.5 changes the following existing behavior that client applications can observe.
+
+Listing schemas with a subject prefix in the Confluent-compatible API::
+`GET /apis/ccompat/v7/schemas` and `GET /apis/ccompat/v8/schemas` now return the `id`, `subject`, and `version` of each schema, and the `subjectPrefix` query parameter now matches the subject that the response returns.
+In 3.2 to 3.4, the response held only the schema content, and `subjectPrefix` matched the artifact ID.
++
+This only affects deployments with `apicurio.ccompat.group-concat.enabled=true`, where the subject is the group ID and the artifact ID joined by the separator in `apicurio.ccompat.group-concat.separator` (default `:`).
+For an artifact `events` in group `orders`, the subject is `orders:events`.
+A request with `subjectPrefix=events` used to return this artifact's schemas, and now returns none of them.
++
+Clients that filter by a bare artifact ID must add the group and separator to the prefix, for example `subjectPrefix=orders:events`.
+Without group concatenation, the subject is the artifact ID, and nothing changes.
+For details, see https://github.com/Apicurio/apicurio-registry/issues/9723[#9723].
+
+[role="_additional-resources"]
+.Additional resources
+* xref:getting-started/assembly-confluent-schema-registry-compatibility.adoc[]

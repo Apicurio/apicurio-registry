@@ -143,8 +143,10 @@ public class SchemasResourceImpl extends AbstractResource implements SchemasReso
         Set<Long> seenContentIds = new HashSet<>();
 
         for (SearchedVersionDto version : searchResults.getVersions()) {
+            String subject = toSubject(version);
+
             // Filter by subject prefix if provided
-            if (subjectPrefix != null && !version.getArtifactId().startsWith(subjectPrefix)) {
+            if (subjectPrefix != null && !subject.startsWith(subjectPrefix)) {
                 continue;
             }
 
@@ -159,15 +161,19 @@ public class SchemasResourceImpl extends AbstractResource implements SchemasReso
 
             try {
                 ContentWrapperDto contentWrapper = storage.getContentById(contentId);
-                Schema schema = converter.convert(contentWrapper.getContent(),
-                        version.getArtifactType(), contentWrapper.getReferences());
-                schemas.add(schema);
+                schemas.add(converter.convert(subject, version, contentWrapper));
             } catch (Exception e) {
                 // Skip schemas that can't be loaded
             }
         }
 
         return schemas;
+    }
+
+    private String toSubject(SearchedVersionDto version) {
+        return cconfig.groupConcatEnabled
+                ? toSubjectWithGroupConcat(version.getGroupId(), version.getArtifactId())
+                : version.getArtifactId();
     }
 
     @Override

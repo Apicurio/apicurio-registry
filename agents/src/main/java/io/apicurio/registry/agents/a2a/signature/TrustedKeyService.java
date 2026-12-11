@@ -12,6 +12,8 @@ import org.slf4j.LoggerFactory;
 
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -32,8 +34,13 @@ import java.util.concurrent.atomic.AtomicLong;
  * contributes no keys until it is fetched successfully: verification fails closed.
  * </p>
  * <p>
- * {@link #epoch()} changes whenever the content of any key set changes, so results computed from the keys
- * can be cached against it.
+ * At most {@link #MAX_JKU_SOURCES} {@code jku} key sets are kept. When a new one is needed, a key set that
+ * failed to load is dropped first, otherwise the least recently used one, so neither failed nor inactive
+ * {@code jku}s can keep a new one from being fetched.
+ * </p>
+ * <p>
+ * {@link #epoch()} changes whenever the keys of any key set change, including when a key set that
+ * contributed keys is dropped, so results computed from the keys can be cached against it.
  * </p>
  */
 @ApplicationScoped
@@ -51,7 +58,8 @@ public class TrustedKeyService {
     JwksFetcher fetcher;
 
     private final Map<String, KeySource> configuredSources = new ConcurrentHashMap<>();
-    private final Map<String, KeySource> jkuSources = new ConcurrentHashMap<>();
+    /** In access order, least recently used first. Guarded by itself. */
+    private final LinkedHashMap<String, KeySource> jkuSources = new LinkedHashMap<>(16, 0.75f, true);
     private final AtomicLong epoch = new AtomicLong();
 
     /**
@@ -68,15 +76,41 @@ public class TrustedKeyService {
     }
 
     /**
-     * Refreshes the key sets whose time-to-live has passed, then returns the epoch: a value that changes
-     * whenever the content of a key set changes.
+     * Refreshes the configured key sets whose time-to-live has passed, and those of the given {@code jku}s
+     * that are kept. Other {@code jku} key sets are left alone, so that the outage of an unrelated
+     * publisher's key set does not slow down the verification of every card.
+     *
+     * @param jkus the {@code jku}s the signatures being verified named
      */
-    public long epoch() {
+    public void refreshExpired(Collection<String> jkus) {
         for (String url : config.getJwksUrls()) {
             configuredSource(url).current(false);
         }
-        jkuSources.values().forEach(source -> source.current(false));
+        for (String jku : jkus) {
+            KeySource source;
+            synchronized (jkuSources) {
+                source = jkuSources.get(jku);
+            }
+            if (source != null) {
+                source.current(false);
+            }
+        }
+    }
+
+    /**
+     * @return a value that changes whenever the keys of a key set change
+     */
+    public long epoch() {
         return epoch.get();
+    }
+
+    /**
+     * @return the number of {@code jku} key sets kept
+     */
+    int jkuSourceCount() {
+        synchronized (jkuSources) {
+            return jkuSources.size();
+        }
     }
 
     private List<JsonWebKey> matching(List<KeySource> sources, String kid, boolean refreshOnMiss) {
@@ -97,17 +131,45 @@ public class TrustedKeyService {
             sources.add(configuredSource(url));
         }
         if (jku != null && isAllowedJku(jku)) {
-            KeySource source = jkuSources.get(jku);
-            if (source == null && jkuSources.size() < MAX_JKU_SOURCES) {
-                source = jkuSources.computeIfAbsent(jku, KeySource::new);
-            }
-            if (source != null) {
-                sources.add(source);
-            } else {
-                log.warn("Not following an allow-listed 'jku': {} key sets are already cached.", MAX_JKU_SOURCES);
-            }
+            sources.add(jkuSource(jku));
         }
         return sources;
+    }
+
+    private KeySource jkuSource(String jku) {
+        synchronized (jkuSources) {
+            KeySource source = jkuSources.get(jku);
+            if (source == null) {
+                if (jkuSources.size() >= MAX_JKU_SOURCES) {
+                    evictOne();
+                }
+                source = new KeySource(jku);
+                jkuSources.put(jku, source);
+            }
+            return source;
+        }
+    }
+
+    /**
+     * Drops the least recently used {@code jku} key set that failed to load, or else the least recently
+     * used one. Dropping one that had keys changes the epoch: results computed with its keys would
+     * otherwise never be checked against it again.
+     */
+    private void evictOne() {
+        KeySource victim = null;
+        for (KeySource source : jkuSources.values()) {
+            if (source.isFailed()) {
+                victim = source;
+                break;
+            }
+        }
+        if (victim == null) {
+            victim = jkuSources.values().iterator().next();
+        }
+        jkuSources.remove(victim.url);
+        if (!victim.isFailed()) {
+            epoch.incrementAndGet();
+        }
     }
 
     private KeySource configuredSource(String url) {
@@ -161,6 +223,11 @@ public class TrustedKeyService {
 
         private KeySource(String url) {
             this.url = url;
+        }
+
+        /** Whether the last fetch failed, so the key set contributes no keys. */
+        boolean isFailed() {
+            return fetched && fingerprint == null;
         }
 
         List<JsonWebKey> current(boolean refreshOnMiss) {

@@ -6,8 +6,10 @@ import jakarta.inject.Inject;
 import org.apache.commons.codec.digest.DigestUtils;
 
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Verifies Agent Card signatures against the trusted keys of {@link TrustedKeyService}.
@@ -15,7 +17,8 @@ import java.util.Map;
  * Nothing is stored: which keys signed a card is computed when it is read, from its content and the
  * current keys, so labels and metadata cannot create or remove a verified signer, and a key removed
  * from the trusted key sets stops counting once the key set is fetched again. Results for discovery are
- * cached by content digest and key epoch, in a bounded cache.
+ * cached by content digest, in a bounded cache, and
+ * computed again when the epoch of the trusted keys has changed.
  * </p>
  * <p>
  * When no key source is configured, nothing is verified and nothing is fetched.
@@ -30,7 +33,7 @@ public class AgentCardSignatureService {
     @Inject
     TrustedKeyService trustedKeys;
 
-    private Map<String, List<String>> verifiedSignersCache;
+    private Map<String, CachedSigners> verifiedSignersCache;
 
     @PostConstruct
     void init() {
@@ -39,7 +42,7 @@ public class AgentCardSignatureService {
             private static final long serialVersionUID = 1L;
 
             @Override
-            protected boolean removeEldestEntry(Map.Entry<String, List<String>> eldest) {
+            protected boolean removeEldestEntry(Map.Entry<String, CachedSigners> eldest) {
                 return size() > maxSize;
             }
         };
@@ -70,22 +73,38 @@ public class AgentCardSignatureService {
             return null;
         }
         String digest = DigestUtils.sha256Hex(cardJson);
-        String cacheKey = digest + ":" + trustedKeys.epoch();
+        CachedSigners cached;
         synchronized (verifiedSignersCache) {
-            List<String> cached = verifiedSignersCache.get(cacheKey);
-            if (cached != null) {
-                return cached;
-            }
+            cached = verifiedSignersCache.get(digest);
         }
-        List<String> verified = verify(cardJson).verifiedKids();
+        // Only the key sets this card's signatures name are refreshed, not every jku ever seen.
+        trustedKeys.refreshExpired(cached == null ? Set.of() : cached.jkus());
+        long epoch = trustedKeys.epoch();
+        if (cached != null && cached.epoch() == epoch) {
+            return cached.signers();
+        }
+        Set<String> jkus = new LinkedHashSet<>();
+        List<String> verified = AgentCardSignatureVerifier.verify(cardJson, (kid, jku) -> {
+            if (jku != null) {
+                jkus.add(jku);
+            }
+            return trustedKeys.keys(kid, jku);
+        }, config.getAllowedAlgorithms()).verifiedKids();
         // Cache only against the epoch the result was computed with: a key set refreshed meanwhile
-        // (for an unknown kid) must not have its result stored under the older epoch.
-        String computedKey = digest + ":" + trustedKeys.epoch();
-        if (computedKey.equals(cacheKey)) {
+        // (for an unknown kid, or a jku seen for the first time) must not have its result stored under
+        // the older epoch.
+        if (trustedKeys.epoch() == epoch) {
             synchronized (verifiedSignersCache) {
-                verifiedSignersCache.put(cacheKey, verified);
+                verifiedSignersCache.put(digest, new CachedSigners(epoch, Set.copyOf(jkus), verified));
             }
         }
         return verified;
+    }
+
+    /**
+     * The verified signers of a card, the epoch they were computed at, and the {@code jku}s its signatures
+     * named, which are the only {@code jku} key sets whose expiry can change the result.
+     */
+    private record CachedSigners(long epoch, Set<String> jkus, List<String> signers) {
     }
 }

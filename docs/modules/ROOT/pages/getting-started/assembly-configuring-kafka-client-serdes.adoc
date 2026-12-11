@@ -284,9 +284,8 @@ OpenTelemetry SDK is configured, the behavior is a no-op and the SerDes add no t
 
 NOTE: The SerDes use the {registry} Java SDK for their registry calls. That client is built on
 Kiota, whose request builder calls `opentelemetry-api` unconditionally when it serializes a JSON
-model body. The SerDes themselves need the library only for tracing, but schema registration, and
-content lookups through the v2 API, still need it. Content lookups through the v3 API send a stream
-body and do not.
+model body. The SerDes themselves need the library only for tracing, but schema registration and v2
+content lookups still need it. Content lookups through the v3 API send a stream body and do not.
 
 **Configuration for registry lookup options**
 

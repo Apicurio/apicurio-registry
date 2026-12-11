@@ -103,11 +103,13 @@ public class McpImportTest extends AbstractResourceTestBase {
 
     @BeforeEach
     void freshServer() throws Exception {
+        mcp.mode = McpTestServer.Mode.LEGACY_ONLY;
         mcp.redirectTo = null;
         mcp.delayMillis = 0;
         mcp.paddingBytes = 0;
         mcp.release = null;
         mcp.receivedHeaders.clear();
+        mcp.receivedMethods.clear();
         group = TestUtils.generateGroupId();
         createArtifact(group, SERVER, ArtifactType.MCP_SERVER,
                 "{\"name\":\"io.github.test/srv\",\"description\":\"A server\",\"version\":\"1.0.0\"}",
@@ -569,7 +571,36 @@ public class McpImportTest extends AbstractResourceTestBase {
         // Printable, but not valid in an HTTP field name.
         importTools(Map.of("headers", Map.of("X(Test)", "a"))).statusCode(400);
         importTools(Map.of("headers", Map.of("X=Test", "a"))).statusCode(400);
+        // Reserved by the MCP 2026-07-28 Streamable HTTP transport.
+        importTools(Map.of("headers", Map.of("Mcp-Method", "tools/call"))).statusCode(400)
+                .body("title", containsString("'Mcp-Method'"));
+        importTools(Map.of("headers", Map.of("Mcp-Param-Region", "eu-west-1"))).statusCode(400)
+                .body("title", containsString("'Mcp-Param-Region'"));
         assertEquals(before, mcp.requests.get());
+    }
+
+    @Test
+    void importFromModernOnlyServerCreatesToolsWithoutInitialize() throws Exception {
+        try (McpTestServer modern = new McpTestServer()) {
+            modern.mode = McpTestServer.Mode.MODERN_ONLY;
+            modern.pages.put("", List.of(McpTestServer.tool("search", "string")));
+            modern.nextCursors.put("", "p2");
+            modern.pages.put("p2", List.of(McpTestServer.tool("fetch", "string")));
+
+            importTools(Map.of("url", modern.url(),
+                    "headers", Map.of("Authorization", "Bearer modern-token")))
+                    .statusCode(200)
+                    .body("status", equalTo("NEW_VERSION"))
+                    .body("version", equalTo("2"))
+                    .body("tools", hasSize(2));
+
+            assertEquals(MAPPER.readTree(McpTestServer.tool("search", "string").encode()), content("srv.search", "1"));
+            assertEquals(MAPPER.readTree(McpTestServer.tool("fetch", "string").encode()), content("srv.fetch", "1"));
+            assertEquals(List.of("fetch=srv.fetch@1", "search=srv.search@1"), references("2"));
+            assertEquals(List.of("tools/list", "tools/list"), modern.receivedMethods);
+            assertTrue(modern.receivedHeaders.stream()
+                    .allMatch(h -> "Bearer modern-token".equals(h.get("authorization"))));
+        }
     }
 
     @Test

@@ -119,7 +119,8 @@ public class McpToolImportService implements McpToolImportHandler {
     // Headers the transport sets itself, or that the HTTP client refuses to let callers set.
     private static final Set<String> RESERVED_HEADERS = Set.of("host", "content-length", "connection",
             "content-type", "accept", "expect", "upgrade", "transfer-encoding", "te", "trailer", "keep-alive",
-            "mcp-session-id", "mcp-protocol-version", "last-event-id");
+            "mcp-session-id", "mcp-protocol-version", "last-event-id", "mcp-method", "mcp-name");
+    private static final String RESERVED_MCP_PARAM_PREFIX = "mcp-param-";
 
     @Inject
     @Current
@@ -742,7 +743,13 @@ public class McpToolImportService implements McpToolImportHandler {
     }
 
     private static Map<String, String> validHeaders(Headers requested) {
-        return OutboundHeaders.validate(requested, RESERVED_HEADERS, "the MCP server");
+        Map<String, String> headers = OutboundHeaders.validate(requested, RESERVED_HEADERS, "the MCP server");
+        for (String name : headers.keySet()) {
+            if (name.toLowerCase(Locale.ROOT).startsWith(RESERVED_MCP_PARAM_PREFIX)) {
+                throw new BadRequestException("Header '" + name + "' cannot be sent to the MCP server.");
+            }
+        }
+        return headers;
     }
 
     private static boolean isValidTool(McpSchema.Tool tool, String artifactId) {

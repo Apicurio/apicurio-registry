@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
@@ -48,6 +49,19 @@ public class McpImportTlsTest {
 
         assertEquals("test-server", tools.serverInfo().name());
         assertEquals(List.of("secure"), tools.tools().stream().map(t -> t.name()).toList());
+    }
+
+    @Test
+    void namedTlsConfigurationIsTrustedForModernServer() {
+        server.mode = McpTestServer.Mode.MODERN_ONLY;
+        URI uri = URI.create(server.url());
+        toolsClient.forgetEra(McpToolsClient.originKey(uri));
+
+        ServerTools tools = toolsClient.listTools(uri, Map.of());
+
+        assertEquals("test-server", tools.serverInfo().name());
+        assertEquals(List.of("secure"), tools.tools().stream().map(t -> t.name()).toList());
+        assertFalse(server.receivedMethods.contains("initialize"));
     }
 
     @Test

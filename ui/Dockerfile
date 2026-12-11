@@ -1,9 +1,9 @@
 # Build a minimal root file system on top of ubi-micro, which ships no package manager. Only
 # nginx and node.js (used by the start-up configuration scripts) are installed, instead of the
 # full ubi10/nginx-126 image.
-FROM registry.access.redhat.com/ubi10/ubi-micro@sha256:2ad0f98cb13160c4773c945ef93f88b25831c7f27cd3780d72a7e78b210ea72b AS micro
+FROM registry.access.redhat.com/ubi10/ubi-micro@sha256:ac15ee06158c6e68d17dafba8725ffd865d06fa7f809e3ff62d87342d16709c5 AS micro
 
-FROM registry.access.redhat.com/ubi10/ubi@sha256:87ceab8634a53a36c75a8ba7282f09f11c46ab3e8906db6c6d2b3cd2a7dc4f4e AS builder
+FROM registry.access.redhat.com/ubi10/ubi@sha256:ded6adfa7b51d83bb97f5584dca763f72f4a9c3aa2fb3a210f17c3195159ad07 AS builder
 COPY --from=micro / /mnt/rootfs
 RUN dnf install -y --installroot /mnt/rootfs --releasever 10 \
         --setopt install_weak_deps=false --setopt tsflags=nodocs --nodocs \

@@ -31,6 +31,19 @@
   <dependencyManagement>
     <dependencies>
 
+      <!--
+        Import quarkus-bom before quarkus-operator-sdk-bom so Quarkus dependencies in the
+        operator stay aligned with ${quarkus.version} (matching quarkus-maven-plugin and
+        root pom's quarkus-test-common) instead of being downgraded by quarkus-operator-sdk-bom.
+      -->
+      <dependency>
+        <groupId>io.quarkus.platform</groupId>
+        <artifactId>quarkus-bom</artifactId>
+        <version>${quarkus.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+
       <dependency>
         <groupId>io.quarkiverse.operatorsdk</groupId>
         <artifactId>quarkus-operator-sdk-bom</artifactId>

@@ -408,3 +408,40 @@ $ curl -X POST -H "Content-type: application/json" --data '{"artifactId":"share-
 * link:{attachmentsdir}/registry-rest-api.htm[Apicurio Registry REST API documentation]
 * link:https://github.com/Apicurio/apicurio-registry/tree/main/examples[]
 * https://kafka.apache.org/documentation/[Apache Kafka documentation]
+
+[id="extending-minimal-container-images_{context}"]
+== Extending the minimal container images
+
+Published {registry} container images are built on Red Hat UBI 10 Micro (`ubi10/ubi-micro`) to keep the installed package set and CVE surface minimal.
+As a result, package managers (`dnf`, `microdnf`, `rpm`) and utilities such as `curl` are not installed in the final image.
+
+* **Container health checks:** Use Kubernetes HTTP probes or a `bash` `/dev/tcp` probe in Docker Compose instead of `curl`:
++
+[source,yaml]
+----
+healthcheck:
+  test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/9000 && printf 'GET /health/ready HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200 '"]
+  interval: 5s
+  timeout: 5s
+  retries: 30
+----
+
+* **Installing additional OS packages or CA certificates:** Use a multi-stage build with a `ubi10/ubi` builder stage and copy the generated files into the {registry} image.
+For example, to add extra RPM packages:
++
+[source,dockerfile,subs="attributes+"]
+----
+FROM registry.access.redhat.com/ubi10/ubi AS builder
+RUN mkdir -p /mnt/rootfs \
+    && dnf install -y --installroot /mnt/rootfs --releasever 10 \
+        --setopt install_weak_deps=false --setopt tsflags=nodocs --nodocs \
+        <package-name> \
+    && dnf clean all --installroot /mnt/rootfs \
+    && rm -rf /mnt/rootfs/var/cache/* /mnt/rootfs/var/log/dnf* /mnt/rootfs/var/log/yum* \
+    && rpm --root /mnt/rootfs -e --nodeps setup
+
+FROM apicurio/apicurio-registry:{registry-docker-version}
+COPY --from=builder /mnt/rootfs /
+----
+
+WARNING: Installing additional RPMs increases the attack surface of the container image. Prefer copying only the specific files you need from the builder stage (for example `/etc/pki` after running `update-ca-trust`).

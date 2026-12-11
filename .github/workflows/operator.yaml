@@ -83,11 +83,14 @@ jobs:
           distribution: temurin
           cache: maven
 
-      # Build operand (app + docker) and operator OLM tests, so downstream tests reflect changes in the current PR.
+      # Build operand (app + docker) and operator OLM tests separately so operator's
+      # license-maven-plugin aggregator mojo cannot race with app's test-jar under parallel Maven (-T).
       # -Dfull: include all optional modules needed for the Docker image
       # -Daether.syncContext.named.factory=noop: prevent Maven 3.9+ resolver lock deadlocks under -T
       - name: Build
-        run: ./mvnw -s ${{ github.workspace }}/.github/ci-settings.xml -B clean package -Dfull -pl app,distro/docker,operator/olm-tests -am -Pprod -DskipTests -Dmaven.javadoc.skip -Daether.syncContext.named.factory=noop
+        run: |
+          ./mvnw -s ${{ github.workspace }}/.github/ci-settings.xml -B clean package -Dfull -pl app,distro/docker -am -Pprod -DskipTests -Dmaven.javadoc.skip -Daether.syncContext.named.factory=noop
+          ./mvnw -s ${{ github.workspace }}/.github/ci-settings.xml -B clean package -Dfull -T1 -pl operator/olm-tests -am -Pprod -DskipTests -Dmaven.javadoc.skip -Daether.syncContext.named.factory=noop
 
       - name: Build operand image
         run: |

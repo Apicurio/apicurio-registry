@@ -1,0 +1,4 @@
+$type: group-v1
+registryIds: [demo]
+groupId: orders
+description: Order events

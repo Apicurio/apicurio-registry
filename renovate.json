@@ -6,6 +6,7 @@
   ],
   "baseBranches": [
     "main",
+    "3.4.x",
     "3.3.x"
   ],
   "enabledManagers": [
@@ -28,7 +29,6 @@
     "docs-playbook/**",
     "examples/**",
     "utils/maven-plugin/src/test/resources/test-builds",
-    "support-chat/**",
     "console-plugin/**",
     ".github/workflows/verify-console-plugin.yaml"
   ],
@@ -475,8 +475,9 @@
     },
 
     {
-      "description": "On 3.3.x LTS branch, only allow patch updates",
+      "description": "On the 3.4.x and 3.3.x maintenance branches, only allow patch updates",
       "matchBaseBranches": [
+        "3.4.x",
         "3.3.x"
       ],
       "matchUpdateTypes": [
@@ -484,6 +485,23 @@
         "minor"
       ],
       "enabled": false
+    },
+    {
+      "description": "support-chat is not part of the shipped product and its langchain4j dependencies churn too fast to track, so its Maven and npm updates stay ignored. Replaces the former support-chat/** entry in ignorePaths, which also hid the base image",
+      "matchFileNames": [
+        "support-chat/**"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "...but the support-chat base image is published, so it must keep tracking JDK and OS errata. Without this, the pin drifted to JDK 21.0.11 and had to be fixed by hand in #11573 (CVE-2026-114938). Grouped with the other base images by the 'Dependencies: Docker Base Images' rule above",
+      "matchFileNames": [
+        "support-chat/src/main/docker/Dockerfile*"
+      ],
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "enabled": true
     }
   ]
 }

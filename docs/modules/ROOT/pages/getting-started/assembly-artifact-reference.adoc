@@ -55,7 +55,7 @@ You can store and manage a wide range of schema and API artifact types in {regis
 |MCP tool definitions (Model Context Protocol)
 |`2025-11-25`
 |`MODEL_SCHEMA`
-|AI/ML model input/output schema definitions
+|AI/ML model input/output schema definitions (*Deprecated since 3.5.0; scheduled for removal in 4.0*)
 |`v1`
 |`OPENAPI`
 |OpenAPI specification
@@ -69,6 +69,9 @@ You can store and manage a wide range of schema and API artifact types in {regis
 |`PROTOBUF`
 |Google protocol buffers schema
 |`proto2`, `proto3`
+|`SKILL`
+|Agent Skill (`SKILL.md`): YAML frontmatter and Markdown instructions
+|link:https://agentskills.io/specification[Agent Skills specification]
 |`THRIFT`
 |Apache Thrift interface definition language
 |*
@@ -255,6 +258,12 @@ ifdef::service-registry-downstream[]
 xref:a2a-artifact-references_{context}[].
 endif::[]
 
+|`SKILL`
+|No
+|No
+|No
+|References from a skill to its bundled files, and from agent cards to skills, are not supported yet.
+
 |`THRIFT`
 |Yes
 |No
@@ -262,6 +271,15 @@ endif::[]
 |References are `include "shared.thrift"` directives. {registry} ignores `cpp_include` directives. This type
 has no dereferencer, so `DEREFERENCE` and `REWRITE` return the content unchanged.
 |===
+
+When you create a version, you can set `autoReferences` to `true` so that {registry} matches the references
+in the content to existing artifacts instead of requiring explicit mappings. For the matching rules, see
+ifndef::service-registry-downstream[]
+xref:getting-started/assembly-managing-registry-artifacts-api.adoc#matching-references-using-rest-api_{context}[Matching references to existing artifacts].
+endif::[]
+ifdef::service-registry-downstream[]
+xref:matching-references-using-rest-api_{context}[].
+endif::[]
 
 // ref-registry-ai-ml-artifact-types
 [id="registry-ai-ml-artifact-types_{context}"]
@@ -293,7 +311,7 @@ Content types: `application/json`
 +
 Content types: `application/json`
 
-`MODEL_SCHEMA`:: Defines and validates AI/ML model input/output schemas and metadata. Use this artifact type to:
+`MODEL_SCHEMA`:: *Deprecated since 3.5.0 and scheduled for removal in 4.0.* Defines and validates AI/ML model input/output schemas and metadata using an Apicurio-specific JSON/YAML format. Existing artifacts remain readable, searchable, and valid through the 3.x line. For new contracts, use `JSON` Schema for LLM structured outputs or configure a custom artifact type instead.
 +
 * Document model input/output contracts using JSON Schema
 * Track model capabilities (chat, vision, function calling)
@@ -311,10 +329,148 @@ Content types: `application/json`, `application/x-yaml`
 +
 Content types: `application/x-yaml`, `application/json`, `text/x-prompt-template`
 
+`SKILL`:: Agent Skills, as defined by the link:https://agentskills.io/specification[Agent Skills specification]:
+a `SKILL.md` file whose YAML frontmatter names and describes the skill, followed by Markdown instructions.
+Use this artifact type to:
++
+* Store skills with version history
+* Validate the frontmatter against the specification
+* Stop a new version from silently removing, or adding, a pre-approved tool
+* Find skills by the tools they may use, their `metadata` keys, or their license
++
+Content types: `text/markdown`
++
+IMPORTANT: Skills are executable instructions for AI agents, and `allowed-tools` pre-approves the tools that an
+agent may run with them. {registry} checks the format of a skill and the compatibility of its versions, not its
+safety: it does not review what the instructions tell an agent to do. Review a skill before you let an agent use
+it, as you would review code.
+
 [role="_additional-resources"]
 .Additional resources
-* link:https://github.com/Apicurio/apicurio-registry/tree/main/examples/llm-artifact-types[LLM artifact types example]
+* link:https://github.com/Apicurio/apicurio-registry/tree/main/examples/agent-registry[agent registry example]
 * link:https://github.com/carlesarnal/apicurio-registry-support-chat[Apicurio Registry Support Chat]
+
+// ref-registry-skill-artifact-type
+[id="registry-skill-artifact-type_{context}"]
+== Agent Skill (`SKILL`) artifacts
+
+:_mod-docs-content-type: REFERENCE
+
+[role="_abstract"]
+A `SKILL` artifact is a single `SKILL.md` file. {registry} detects the type when the content type is
+`text/markdown` and the frontmatter declares both `name` and `description`, so other Markdown is not detected
+as a skill. Skill directories with scripts or other files are not supported yet.
+
+.Frontmatter
+The file must start with a line `---`. The frontmatter ends at the first later line `---`; everything after it
+is the body, so a `---` line in the body, such as a Markdown horizontal rule, does not end the frontmatter. A
+UTF-8 byte order mark and CRLF line endings are accepted.
+
+.Artifact ID
+The specification requires `name` to match the directory of the skill. In {registry}, the artifact ID plays that
+role:
+
+* When you create a `SKILL` artifact without an artifact ID, the artifact ID is the `name` of the skill.
+* When you create a `SKILL` artifact with an artifact ID that differs from `name`, the request fails with HTTP
+error `400`.
+* When you add a version whose `name` differs from the artifact ID, the request fails with HTTP error `400`.
+
+* When you update the content of a draft version, or publish a draft, whose `name` differs from the artifact ID,
+the request fails with HTTP error `400`.
+* When the name cannot be determined, because the frontmatter is missing or cannot be parsed, uses YAML anchors
+or aliases, or has no `name` string, the request fails with HTTP error `400`. {registry} does not generate an
+artifact ID for such content, even when you set the artifact type to `SKILL` explicitly.
+
+These checks apply in the v3 REST API whether or not rules are configured. They do not apply to the v2 REST API,
+to imports, or to artifacts loaded by GitOps or polling storage; artifacts written that way can have an artifact
+ID that differs from `name`. {registry} does not set the name and
+description of the artifact from the content; set them in the request if you need them.
+
+.Validity rule
+With `SYNTAX_ONLY`, the frontmatter must be present, be a YAML mapping, and use no YAML anchors (`&name`) or
+aliases (`*name`); each field that uses one is reported, or `/` for the whole frontmatter. With `FULL`, every field is checked
+too, and each problem is reported as its own violation, with the field as its context:
+
+[%header,cols="1,3"]
+|===
+|Field
+|Rule
+
+|`/name`
+|Required. 1-64 characters: lowercase letters `a`-`z`, digits and hyphens. It must not start or end with a
+hyphen, or contain two hyphens in a row.
+
+|`/description`
+|Required. A string of 1-1024 characters that is not blank.
+
+|`/license`
+|Optional. A string.
+
+|`/compatibility`
+|Optional. A string of 1-500 characters.
+
+|`/metadata`, `/metadata/<key>`
+|Optional. A map from string keys to string values. Quote values that YAML would read as numbers or booleans,
+for example `version: "1.0"`.
+
+|`/allowed-tools`
+|Optional. A string of tool names separated by spaces, for example `Bash(git:*) Read`. A YAML list is a
+violation.
+
+|`/<field>`
+|Any other field is a violation, as in the `skills-ref` reference validator. Put your own properties in
+`metadata`.
+|===
+
+The body is free-form Markdown and is not validated.
+
+.Compatibility rule
+{registry} treats `allowed-tools` as a set of permissions and compares tool names exactly, so `Bash(git:*)` and
+`Bash(git:status)` are different tools.
+
+[%header,cols="3,1,1,1"]
+|===
+|Change
+|`BACKWARD`
+|`FORWARD`
+|`FULL`
+
+|`name` changes
+|Incompatible
+|Incompatible
+|Incompatible
+
+|A tool is removed from `allowed-tools`
+|Incompatible
+|Compatible
+|Incompatible
+
+|A tool is added to `allowed-tools`
+|Compatible
+|Incompatible
+|Incompatible
+
+|The description, body, `license`, `compatibility` or `metadata` change
+|Compatible
+|Compatible
+|Compatible
+|===
+
+Use `BACKWARD` so that a new version keeps every tool that agents rely on. Use `FULL` to also require a review,
+outside the rule, before a skill gets a new tool. The `_TRANSITIVE` levels check every earlier version.
+
+.Canonical form
+To compare content, {registry} rewrites the frontmatter with LF line endings and the fields in this order:
+`name`, `description`, `license`, `compatibility`, `metadata` with its keys sorted, `allowed-tools` with one
+space between tools, then any other fields sorted. The body is kept exactly as it is.
+
+.Search
+For each skill, {registry} indexes each tool in `allowed-tools` (kind `tool`), each `metadata` key (kind
+`metadata-key`) and the `license` (kind `license`), as structured elements of type `skill`.
+
+[role="_additional-resources"]
+.Additional resources
+* link:https://github.com/Apicurio/apicurio-registry/tree/main/examples/agent-skills[Agent Skills example]
 
 
 
@@ -491,7 +647,7 @@ The setting takes effect when you restart the server.
 It changes the response representation without modifying stored artifact content.
 
 Per-request override::
-For v3 content retrieval by global ID or by group, artifact, and version, an explicit `references` query parameter overrides the configured default.
+For v3 content retrieval by global ID, content ID, or content hash, or by group, artifact, and version, an explicit `references` query parameter overrides the configured default.
 For example, this request preserves references even when the server default is `DEREFERENCE`:
 +
 [source,bash]
@@ -513,6 +669,22 @@ Without the property, each API retains its existing default behavior.
 
 
 // ref-registry-artifact-metadata
+[id="registry-reference-identity-lifecycle_{context}"]
+== How references affect content identity and deletion
+
+:_mod-docs-content-type: REFERENCE
+
+[role="_abstract"]
+References are stored with the content, not with the artifact version, and they are part of the content's identity:
+
+* A reference always points to an exact artifact version. It does not follow the latest version. To use a new version of a referenced artifact, create a new version of the referencing artifact.
+* Both the content hash and the canonical hash include the references. The same content with different references is stored as different content, with a different content ID.
+* A version in the `DISABLED` state can still be resolved as a reference.
+* In the core REST API, deleting an artifact or version that other versions reference is allowed. The references remain listed, but they can no longer be resolved, so dereferencing the referencing content fails. Check the inbound references (`refType=INBOUND`) before deleting. The Confluent-compatible API refuses to delete referenced subjects and versions.
+* Without an `INTEGRITY` rule, a reference can point to an artifact version that does not exist yet. Configure `INTEGRITY` with `FULL` or `REFS_EXIST` to reject such references.
+
+For a runnable demonstration, see the link:https://github.com/Apicurio/apicurio-registry/tree/main/examples/schema-references[schema-references example].
+
 [id="registry-artifact-metadata_{context}"]
 == {registry} artifact metadata
 

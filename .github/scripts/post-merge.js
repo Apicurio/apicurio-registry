@@ -31,7 +31,7 @@ const VERIFY_WORKFLOW_FILE = 'verify.yaml';
 
 // Branches whose push runs are confirmed and tracked, each with a tracking
 // issue of its own. Keep in step with the branches filter in post-merge.yml.
-const BRANCHES = ['main', '3.3.x'];
+const BRANCHES = ['main', '3.4.x', '3.3.x'];
 
 const LABEL = 'ci/broken';
 const LABEL_COLOR = 'b60205';
@@ -78,9 +78,13 @@ function createApi(github, owner, repo) {
       return data.conclusion;
     },
 
+    // per_page: 30, not 100 — GitHub's API returns a 502 listing jobs for a
+    // large run with per_page: 100 once it has accumulated enough jobs
+    // across attempts (see .github/scripts/pr-lifecycle.js, api.listRunJobs).
+    // github.paginate still fetches every job, just in smaller pages.
     listAttemptJobs: async (runId, attempt) => github.paginate(
       github.rest.actions.listJobsForWorkflowRunAttempt,
-      { owner, repo, run_id: runId, attempt_number: attempt, per_page: 100 },
+      { owner, repo, run_id: runId, attempt_number: attempt, per_page: 30 },
     ),
 
     // compare/{base}...{head}: 'ahead' means head is newer than base. Null

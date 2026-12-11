@@ -4,7 +4,7 @@
   <parent>
     <groupId>io.apicurio</groupId>
     <artifactId>apicurio-registry</artifactId>
-    <version>3.4.0-SNAPSHOT</version>
+    <version>3.5.0-SNAPSHOT</version>
     <relativePath>../../pom.xml</relativePath>
   </parent>
 
@@ -42,6 +42,13 @@
       <artifactId>apicurio-registry-common</artifactId>
     </dependency>
 
+    <!-- SkillDocument reads SnakeYAML parser events directly; pinned like schema-util-common and app -->
+    <dependency>
+      <groupId>org.yaml</groupId>
+      <artifactId>snakeyaml</artifactId>
+      <version>${snakeyaml.version}</version>
+    </dependency>
+
     <dependency>
       <groupId>org.slf4j</groupId>
       <artifactId>slf4j-api</artifactId>
@@ -76,7 +83,7 @@
     <dependency>
       <groupId>org.a2aproject.sdk</groupId>
       <artifactId>a2a-java-sdk-spec</artifactId>
-      <version>1.5.0.Final</version>
+      <version>1.5.1.Final</version>
       <scope>test</scope>
     </dependency>
   </dependencies>

@@ -32,7 +32,7 @@ name: Verify
 
 on:
   push:
-    branches: [main, '3.3.x']
+    branches: [main, '3.4.x', '3.3.x']
   # No labeled/unlabeled: a label change never alters the SHA, and a run it
   # started cancelled the in-flight suite (the push run for that SHA) and then
   # skipped everything, leaving a failed Verification Gate as the most recent
@@ -42,7 +42,7 @@ on:
   # changes it (see handleLabelChange in pr-lifecycle.js).
   pull_request:
     types: [opened, reopened, synchronize]
-    branches: [main, '3.3.x']
+    branches: [main, '3.4.x', '3.3.x']
   # No pull_request_review: a review started a second run on a commit that
   # already had one. For a trusted author that repeated a full suite that had
   # already run, and every commit showed a (pull_request) and a
@@ -68,6 +68,10 @@ concurrency:
 
 permissions:
   contents: read
+  # Reusable workflows below (verify-extras.yaml, verify-examples.yaml) request this
+  # for load-docker-image's artifact lookup; a reusable workflow can't request more
+  # than the calling (this) workflow grants.
+  actions: read
 
 jobs:
   decide:
@@ -104,6 +108,13 @@ jobs:
       - name: Test scalpel summary script
         run: bash .github/scripts/scalpel-summary.test.sh
 
+      # Same reasoning for the example discovery & sharding suites: a regression can drop an
+      # example from verify-examples.yaml's matrix while Verify stays green.
+      - name: Test example discovery and sharding scripts
+        run: |
+          bash .github/scripts/discover-examples.test.sh
+          bash .github/scripts/shard-examples.test.sh
+
       # Discovers the test_*.py files sitting directly in .github/scripts rather
       # than naming one of them. A test that CI does not run stops nothing:
       # test_parse_flaky_tests.py sat in the tree unreferenced under the old
@@ -112,6 +123,11 @@ jobs:
       # which need dependencies this job does not install.
       - name: Test CI helper scripts
         run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
+
+      # Runs on every PR, not only ones touching a Dockerfile: console-plugin uses floating
+      # tags, so its JDK can change without a diff. Pulls three images (~1 min).
+      - name: Check base image JDKs are fixed for CVE-2026-114938
+        run: python3 .github/scripts/check_base_image_jdk.py --engine docker
 
       - name: Test operator catalog automation
         run: |
@@ -153,7 +169,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           java-version: '25'
           distribution: 'temurin'
@@ -203,13 +219,29 @@ jobs:
         run: |
           docker run --rm apicurio/apicurio-registry:${{ github.sha }}-mutable /deployments/build.sh --prune
 
-      - name: Save Docker Image
-        uses: apicurio/apicurio-github-actions/save-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+      # The custom-artifact-types example derives its image from the mutable one (verify-examples.yaml)
+      - name: Save Mutable Docker Image
+        uses: apicurio/apicurio-github-actions/save-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
-          image-name: apicurio/apicurio-registry
-          tag: '${{ github.sha }}'
-          output-path: '/tmp/apicurio-registry-${{ github.sha }}.tar'
-          artifact-name: 'apicurio-registry-${{ github.sha }}.tar'
+          images: apicurio/apicurio-registry:${{ github.sha }}-mutable
+
+      - name: Save Docker Image
+        uses: apicurio/apicurio-github-actions/save-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
+        with:
+          images: apicurio/apicurio-registry:${{ github.sha }}
+
+      # The examples run the MCP server too (verify-examples.yaml); build it from this commit,
+      # like the release does (release-images.yaml), rather than test a published snapshot.
+      - name: Build MCP Server Docker Image
+        run: |
+          docker build -f ./mcp/target/docker/Dockerfile.jvm \
+            -t apicurio/apicurio-registry-mcp-server:${{ github.sha }} \
+            ./mcp/target/docker
+
+      - name: Save MCP Server Docker Image
+        uses: apicurio/apicurio-github-actions/save-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
+        with:
+          images: apicurio/apicurio-registry-mcp-server:${{ github.sha }}
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -217,6 +249,8 @@ jobs:
           name: build-artifacts-${{ github.sha }}
           path: |
             app/target/
+            agents/target/
+            quarkus-app/target/
             cli/target/
             common/target/
             contracts-rules/target/
@@ -244,9 +278,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: '24.22.2'
+          node-version: '24.24.0'
           cache: 'npm'
           cache-dependency-path: 'ui/**/package-lock.json'
 
@@ -290,12 +324,9 @@ jobs:
           docker build -t apicurio/apicurio-registry-ui:${{ github.sha }} .
 
       - name: Save UI Docker Image
-        uses: apicurio/apicurio-github-actions/save-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        uses: apicurio/apicurio-github-actions/save-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
-          image-name: apicurio/apicurio-registry-ui
-          tag: '${{ github.sha }}'
-          output-path: '/tmp/apicurio-registry-ui-${{ github.sha }}.tar'
-          artifact-name: 'apicurio-registry-ui-${{ github.sha }}.tar'
+          images: apicurio/apicurio-registry-ui:${{ github.sha }}
 
   unit-tests:
     name: Unit Tests
@@ -329,7 +360,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up JDK 21
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           java-version: '25'
           distribution: 'temurin'
@@ -434,9 +465,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: '1.27.3'
+          go-version: '1.27.5'
 
       - name: Regenerate Go SDK
         run: |
@@ -481,6 +512,14 @@ jobs:
     with:
       image-tag: ${{ github.sha }}
 
+  examples:
+    name: Examples
+    needs: [decide, build-java, build-ui]
+    if: needs.decide.outputs.run-examples == 'true'
+    uses: ./.github/workflows/verify-examples.yaml
+    with:
+      image-tag: ${{ github.sha }}
+
   operator:
     name: Operator Tests
     needs: [decide]
@@ -521,7 +560,7 @@ jobs:
           || needs.decide.outputs.lifecycle-ready == 'true')
     needs: [decide, lint-and-validate, build-java, build-ui, unit-tests,
             cli-verify, ard-conformance, agent-quickstart, go-sdk-freshness, sdk, console-plugin,
-            integration-tests, extras, operator, docs]
+            integration-tests, extras, examples, operator, docs]
     runs-on: ubuntu-latest
     timeout-minutes: 10  # longest green run, week to 2026-10-01: 0 min
     steps:

@@ -6,7 +6,7 @@
     <parent>
         <groupId>io.apicurio</groupId>
         <artifactId>apicurio-registry</artifactId>
-        <version>3.4.0-SNAPSHOT</version>
+        <version>3.5.0-SNAPSHOT</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
@@ -19,7 +19,7 @@
         <!-- Native build is enabled by default. Use -DcliSkipNative to skip. -->
         <quarkus.native.enabled>true</quarkus.native.enabled>
         <quarkus.native.builder-image>
-            quay.io/quarkus/ubi-quarkus-mandrel-builder-image:jdk-23
+            quay.io/quarkus/ubi-quarkus-mandrel-builder-image:jdk-25
         </quarkus.native.builder-image>
         <jna.version>5.19.1</jna.version>
         <jansi.version>2.4.3</jansi.version>

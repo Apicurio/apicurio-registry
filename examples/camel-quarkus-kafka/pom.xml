@@ -7,7 +7,7 @@
     <parent>
         <groupId>io.apicurio</groupId>
         <artifactId>apicurio-registry-examples</artifactId>
-        <version>3.4.0-SNAPSHOT</version>
+        <version>3.5.0-SNAPSHOT</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
@@ -18,8 +18,10 @@
 
     <properties>
         <projectRoot>${project.basedir}/../..</projectRoot>
-        <quarkus.version>3.33.1</quarkus.version>
-        <camel-quarkus.version>3.33.1</camel-quarkus.version>
+        <quarkus.version>3.40.2</quarkus.version>
+        <camel-quarkus.version>3.40.1</camel-quarkus.version>
+        <!-- Quarkus 3.40 Avro support needs org.apache.avro.util.ClassSecurityValidator, added in 1.12.2 -->
+        <version.avro>1.12.2</version.avro>
         <compiler-plugin.version>3.13.0</compiler-plugin.version>
         <maven.compiler.release>17</maven.compiler.release>
         <skipITs>true</skipITs>
@@ -65,11 +67,26 @@
             <groupId>org.apache.camel.quarkus</groupId>
             <artifactId>camel-quarkus-bean</artifactId>
         </dependency>
+        <!-- HTTP endpoints that demo.sh uses to send a greeting and read what the consumers received -->
+        <dependency>
+            <groupId>org.apache.camel.quarkus</groupId>
+            <artifactId>camel-quarkus-platform-http</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.camel.quarkus</groupId>
+            <artifactId>camel-quarkus-jackson</artifactId>
+        </dependency>
 
         <!-- Apicurio Registry Avro SerDe (Quarkus extension) -->
         <dependency>
             <groupId>io.quarkus</groupId>
             <artifactId>quarkus-apicurio-registry-avro</artifactId>
+        </dependency>
+        <!-- The serde from this checkout, instead of the release the Quarkus BOM pins -->
+        <dependency>
+            <groupId>io.apicurio</groupId>
+            <artifactId>apicurio-registry-avro-serde-kafka</artifactId>
+            <version>${project.version}</version>
         </dependency>
 
         <!-- Kafka clients (explicit version to align with Quarkus 3.33) -->

@@ -2,6 +2,7 @@ package io.apicurio.registry.agents.types;
 
 import io.apicurio.registry.agents.content.AgentCardContentAccepter;
 import io.apicurio.registry.agents.content.PromptTemplateContentAccepter;
+import io.apicurio.registry.agents.content.SkillContentAccepter;
 import io.apicurio.registry.agents.rules.validity.McpToolContentValidator;
 import io.apicurio.registry.agents.rules.validity.McpServerContentValidator;
 import io.apicurio.registry.agents.rules.compatibility.McpServerCompatibilityChecker;
@@ -49,13 +50,14 @@ class AgentArtifactTypeProviderContributorTest {
             ArtifactType.MODEL_SCHEMA,
             ArtifactType.PROMPT_TEMPLATE,
             ArtifactType.ODCS_CONTRACT,
-            ArtifactType.THRIFT
+            ArtifactType.THRIFT,
+            ArtifactType.SKILL
     );
 
     @Test
-    void testContributorDeclaresExactlyTheFiveAgentTypes() {
+    void testContributorDeclaresExactlyTheSixAgentTypes() {
         assertEquals(List.of(ArtifactType.AGENT_CARD, ArtifactType.MCP_TOOL, ArtifactType.MCP_SERVER, ArtifactType.MODEL_SCHEMA,
-                ArtifactType.PROMPT_TEMPLATE),
+                ArtifactType.PROMPT_TEMPLATE, ArtifactType.SKILL),
                 List.copyOf(new AgentArtifactTypeProviderContributor().getProviderConfigs().keySet()));
     }
 
@@ -87,6 +89,19 @@ class AgentArtifactTypeProviderContributorTest {
         assertInstanceOf(YamlContentCanonicalizer.class, prompt.getContentCanonicalizer());
         assertEquals(Set.of(ContentTypes.APPLICATION_JSON, ContentTypes.APPLICATION_YAML,
                 ContentTypes.TEXT_PROMPT_TEMPLATE), prompt.getContentTypes());
+    }
+
+    @Test
+    void testSkillProvider() {
+        DefaultArtifactTypeUtilProviderImpl factory = new DefaultArtifactTypeUtilProviderImpl(true);
+        ArtifactTypeUtilProvider skill = factory.getArtifactTypeProvider(ArtifactType.SKILL);
+        assertInstanceOf(SkillContentAccepter.class, skill.getContentAccepter());
+        assertEquals(Set.of(ContentTypes.TEXT_MARKDOWN), skill.getContentTypes());
+        assertEquals(Set.of(), skill.getFileExtensions());
+        assertTrue(skill.isArtifactIdBoundToContentName());
+        // The binding is opt-in: no other type has it.
+        factory.getAllArtifactTypeProviders().stream().filter(p -> !p.getArtifactType().equals(ArtifactType.SKILL))
+                .forEach(p -> assertFalse(p.isArtifactIdBoundToContentName(), p.getArtifactType()));
     }
 
     @Test

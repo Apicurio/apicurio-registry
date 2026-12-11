@@ -159,6 +159,25 @@ Integration tests are opt-in and are documented in the
 CI runs the full storage matrix as the pre-merge gate, so running every variant
 locally is not required.
 
+### Compatibility and upgrade impact
+
+Users upgrade a running Registry, with their data, configuration, clients and extensions. Before
+opening a PR, consider what your change means for them. Read the
+[developer compatibility guide](docs/dev/compatibility.md) when your change touches any of:
+
+- the REST API or the serdes, including responses that clients already receive
+- operator CRD fields
+- configuration properties or their defaults
+- database upgrades
+- Java interfaces that are implemented outside Registry, such as artifact type providers
+- experimental features, and the coupling between the operator and Registry
+
+If users who upgrade will notice the change, add an entry to the upgrade page of the version it
+ships in, for example
+[Upgrading to 3.4.0](docs/modules/ROOT/pages/getting-started/assembly-upgrading-to-3-4.adoc), in the
+same PR. Say what changed, who is affected, and what to do. A change that only adds something
+opt-in doesn't need an entry.
+
 ### Customizing Registry supported ArtifactTypes
 
 The artifact types supported by a registry instance can be configured at deployment time, without
@@ -179,26 +198,34 @@ documentation and the [custom-artifact-types example](examples/custom-artifact-t
 
 Apicurio Registry uses [Semantic Versioning](https://semver.org/) with a clear split between minor and patch releases:
 
-| Release type | Contains | Example |
+| Release type | Contains | Cadence |
 |--------------|----------|---------|
-| **Minor** (3.3.0 → 3.4.0) | New features, enhancements, bug fixes | Scheduled development milestones |
-| **Patch** (3.3.0 → 3.3.1) | CVE / security fixes and important bug fixes | Dependency upgrades, security patches, backported bug fixes |
+| **Minor** (3.4.0 → 3.5.0) | New features, enhancements, bug fixes | One per quarter |
+| **LTS minor** (3.3, then 3.7) | A minor release with long-term support | About one per year |
+| **Patch** (3.3.4 → 3.3.5) | CVE / security fixes and bug fixes, no features | As needed |
 
 ### Support window
 
-We maintain the **latest two minor versions** with security patches. Once a new minor is released, the oldest supported minor reaches end-of-life.
+- **LTS versions** are supported until six months after the next LTS version is released (about 18 months). **3.3 is the current LTS version**; the next is 3.7.
+- **Other minor versions** (3.4, 3.5, 3.6) are supported until the next minor version is released.
+- 3.2 and earlier are no longer supported.
+
+See the [versioning and support policy](docs/modules/ROOT/pages/getting-started/assembly-versioning-support-policy.adoc) for the user-facing version.
 
 ### Branch strategy
 
 | Branch | Purpose |
 |--------|---------|
 | `main` | Active development — next minor release |
-| `3.3.x` | Maintenance branch for 3.3 patch releases (created when 3.4.0 development starts) |
+| `3.3.x` | LTS maintenance branch for 3.3 patch releases, maintained until six months after 3.7.0 |
+| `3.4.x` | Maintenance branch for 3.4 patch releases, maintained until 3.5.0 is released |
+
+When a minor version is released, its maintenance branch is created and `main` moves to the next minor. A non-LTS maintenance branch is retired when the next minor is released; an LTS branch is retired six months after the next LTS release.
 
 ### Where to target your PR
 
 - **Features and bug fixes** → target `main`
-- **CVEs and important bug fixes** are backported to the maintenance branch (e.g., `3.3.x`) after the fix lands on `main`. Maintainers decide which bug fixes are important enough, and mark them with the `backport/3.3.x` label, which opens the backport PR automatically. If you think your fix should be backported, say so in the PR description.
+- **CVEs and bug fixes** are backported to the supported maintenance branches (e.g., `3.3.x` and `3.4.x`) after the fix lands on `main`. Maintainers decide which bug fixes to backport, and mark them with the `backport/<branch>` label (for example `backport/3.3.x`), which opens the backport PR automatically. If you think your fix should be backported, say so in the PR description.
 
 ## The small print
 

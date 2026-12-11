@@ -116,4 +116,8 @@ again=$(mcp_import '{"url": "http://weather-mcp:8000/mcp"}' | json "$statuses")
 [ "$again" = "UNCHANGED get_forecast=UNCHANGED,get_alerts=UNCHANGED" ] || fail "re-import: $again"
 pass "importing again from the unchanged server writes nothing"
 
+modern=$(mcp_import '{"url": "http://weather-mcp:8000/mcp-modern"}' | json "$statuses")
+[ "$modern" = "UNCHANGED get_forecast=UNCHANGED,get_alerts=UNCHANGED" ] || fail "import from /mcp-modern (2026-07-28): $modern"
+pass "importing from the 2026-07-28 modern-only endpoint (/mcp-modern) succeeds"
+
 echo "Quickstart smoke test passed."

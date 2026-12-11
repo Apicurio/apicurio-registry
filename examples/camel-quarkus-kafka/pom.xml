@@ -18,8 +18,10 @@
 
     <properties>
         <projectRoot>${project.basedir}/../..</projectRoot>
-        <quarkus.version>3.33.1</quarkus.version>
-        <camel-quarkus.version>3.33.1</camel-quarkus.version>
+        <quarkus.version>3.40.2</quarkus.version>
+        <camel-quarkus.version>3.40.1</camel-quarkus.version>
+        <!-- Quarkus 3.40 Avro support needs org.apache.avro.util.ClassSecurityValidator, added in 1.12.2 -->
+        <version.avro>1.12.2</version.avro>
         <compiler-plugin.version>3.13.0</compiler-plugin.version>
         <maven.compiler.release>17</maven.compiler.release>
         <skipITs>true</skipITs>

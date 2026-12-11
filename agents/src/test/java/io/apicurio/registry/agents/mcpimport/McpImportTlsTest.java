@@ -33,7 +33,7 @@ public class McpImportTlsTest {
     @BeforeEach
     void start() throws Exception {
         server = new McpTestServer(new HttpServerOptions().setSsl(true)
-                .setKeyCertOptions(McpImportTlsTestProfile.CERTIFICATE.keyCertOptions()), "localhost");
+                .setKeyCertOptions(McpImportTlsTestProfile.keyCertOptions()), "localhost");
         server.tools(McpTestServer.tool("secure", "string"));
     }
 

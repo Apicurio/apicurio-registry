@@ -49,7 +49,10 @@ public class GrantsHotReloadTest extends AbstractResourceTestBase {
             otherwise deny;
             """;
 
-    static final Path GRANTS = createGrantsFile();
+    // The profile and the test load this class in different class loaders, so the file's path is
+    // kept in a system property both of them read, and they use the same file.
+    static final Path GRANTS = Path.of((String) System.getProperties()
+            .computeIfAbsent(GrantsHotReloadTest.class.getName() + ".grants", key -> createGrantsFile().toString()));
 
     private static Path createGrantsFile() {
         try {

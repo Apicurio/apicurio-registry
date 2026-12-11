@@ -3,7 +3,9 @@ package io.apicurio.registry.agents.content.extract;
 import io.apicurio.registry.content.extract.StructuredContentExtractor;
 import io.apicurio.registry.content.extract.StructuredElement;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -14,12 +16,22 @@ import org.slf4j.LoggerFactory;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.MissingNode;
 
+import io.apicurio.registry.agents.signature.SignerIdentity;
 import io.apicurio.registry.content.ContentHandle;
 
 /**
  * Extracts structured elements from A2A Agent Card content for search indexing. Parses the Agent Card JSON
  * and extracts skills, capabilities, protocol bindings, security schemes, tags, and modes.
+ * <p>
+ * It also indexes, as kind {@code signer}, the {@code kid} each signature in {@code signatures[]} claims
+ * in its protected header and, as kind {@code signer-jku}, the claimed signer identity
+ * ({@link SignerIdentity}, {@code <jku>#<kid>}) of each signature whose protected header names a
+ * {@code jku}. Signatures verified with a configured key set name no {@code jku}, so they can only be
+ * found by {@code kid}. Claims are only lookup keys: they say nothing about whether a signature verifies,
+ * or with which key set, which is decided when the card is read.
+ * </p>
  */
 public class AgentCardStructuredContentExtractor implements StructuredContentExtractor {
 
@@ -27,6 +39,12 @@ public class AgentCardStructuredContentExtractor implements StructuredContentExt
 
     private static final String PROTOCOL_BINDING = "protocolBinding";
     private static final String PROTOCOL_VERSION = "protocolVersion";
+
+    /** Kind of the {@code kid} each signature claims. */
+    public static final String SIGNER_KIND = "signer";
+
+    /** Kind of the {@code <jku>#<kid>} identity each signature naming a {@code jku} claims. */
+    public static final String SIGNER_JKU_KIND = "signer-jku";
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -44,6 +62,7 @@ public class AgentCardStructuredContentExtractor implements StructuredContentExt
             extractSecuritySchemeTypes(root, elements);
             extractTags(root, elements);
             extractProtocolVersion(root, elements);
+            extractClaimedSigners(root, elements);
 
             return elements;
         } catch (Exception e) {
@@ -126,6 +145,52 @@ public class AgentCardStructuredContentExtractor implements StructuredContentExt
         JsonNode version = root.path(PROTOCOL_VERSION);
         if (!version.isMissingNode() && version.isTextual()) {
             elements.add(new StructuredElement("protocolversion", version.asText()));
+        }
+    }
+
+    private void extractClaimedSigners(JsonNode root, List<StructuredElement> elements) {
+        JsonNode signatures = root.path("signatures");
+        if (!signatures.isArray()) {
+            return;
+        }
+        Set<String> seenKids = new HashSet<>();
+        Set<String> seenJkuSigners = new HashSet<>();
+        for (JsonNode signature : signatures) {
+            JsonNode header = protectedHeader(signature.path("protected"));
+            JsonNode kidNode = header.path("kid");
+            if (!kidNode.isTextual() || kidNode.textValue().isBlank()) {
+                continue;
+            }
+            String kid = kidNode.textValue();
+            if (seenKids.add(kid)) {
+                elements.add(new StructuredElement(SIGNER_KIND, kid));
+            }
+            JsonNode jku = header.path("jku");
+            if (jku.isTextual()) {
+                String keySet = SignerIdentity.keySetId(jku.textValue());
+                if (!keySet.isEmpty()) {
+                    String signer = new SignerIdentity(keySet, kid).id();
+                    if (seenJkuSigners.add(signer)) {
+                        elements.add(new StructuredElement(SIGNER_JKU_KIND, signer));
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * @return the decoded base64url-encoded JWS protected header, or a missing node if it is malformed
+     */
+    private JsonNode protectedHeader(JsonNode protectedHeader) {
+        if (!protectedHeader.isTextual()) {
+            return MissingNode.getInstance();
+        }
+        try {
+            byte[] decoded = Base64.getUrlDecoder().decode(protectedHeader.textValue());
+            JsonNode header = objectMapper.readTree(new String(decoded, StandardCharsets.UTF_8));
+            return header == null ? MissingNode.getInstance() : header;
+        } catch (Exception e) {
+            return MissingNode.getInstance();
         }
     }
 

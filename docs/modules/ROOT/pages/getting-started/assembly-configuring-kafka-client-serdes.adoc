@@ -508,6 +508,29 @@ The `DefaultFallbackArtifactProvider` uses the following properties to configure
 |None
 |===
 
+**Configuration for records that a deserializer cannot read**
+
+A deserializer cannot read a record when it cannot get the record's schema from the registry, for example because the schema was deleted, the record carries an unknown schema ID, or the producer wrote the schema ID in the Kafka message headers while the consumer has `apicurio.registry.headers.enabled=false`. A deserializer also cannot read a record whose payload or schema headers cannot be decoded. By default, the deserializer throws an exception for such a record. Because the consumer never processes the record, the consumer receives the same record on every poll and the partition is blocked. Set the following property to `skip` to log a warning and return `null` for such a record instead, so that the consumer continues with the next record.
+
+The deserializer does not skip a record because of a transient registry failure, because the record can be read once the registry is available again. Transient failures are error responses other than 404 (not found), such as 401, 403, 429 or 5xx, and network failures and timeouts. The deserializer also tries the fall-back artifact, if one is configured, and the Protobuf fall-back on schema errors, if it is enabled, before it skips a record. The property does not apply to contract rule failures, which follow `apicurio.registry.serde.contract-rules.fail-on-error`.
+
+.Configuration property for records that a deserializer cannot read
+[cols="5,5,5,3,2",width="100%",options="header",role="table-expandable"]
+|===
+|Constant
+|Property
+|Description
+|Type
+|Default
+|`DESERIALIZER_ON_ERROR`
+|`apicurio.registry.deserializer.on-error`
+|Used by deserializers only. Sets what the deserializer does with a record that it cannot read: `fail` throws an exception, `skip` logs a warning and returns `null`.
+|`String`
+|`fail`
+|===
+
+NOTE: With `skip`, a skipped record is returned to your application as a `null` value, like a tombstone record. A key deserializer with `skip` returns a `null` key instead, which affects partitioning and log compaction if your application produces the record again. If your application gives `null` values or keys a meaning, check the warning log for skipped records.
+
 You can configure application properties as Java system properties or include them in the Quarkus
 `application.properties` file.
 For more details, see the https://quarkus.io/guides/config#overriding-properties-at-runtime[Quarkus documentation].

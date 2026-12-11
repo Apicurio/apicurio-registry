@@ -55,7 +55,7 @@ You can store and manage a wide range of schema and API artifact types in {regis
 |MCP tool definitions (Model Context Protocol)
 |`2025-11-25`
 |`MODEL_SCHEMA`
-|AI/ML model input/output schema definitions
+|AI/ML model input/output schema definitions (*Deprecated since 3.5.0; scheduled for removal in 4.0*)
 |`v1`
 |`OPENAPI`
 |OpenAPI specification
@@ -311,7 +311,7 @@ Content types: `application/json`
 +
 Content types: `application/json`
 
-`MODEL_SCHEMA`:: Defines and validates AI/ML model input/output schemas and metadata. Use this artifact type to:
+`MODEL_SCHEMA`:: *Deprecated since 3.5.0 and scheduled for removal in 4.0.* Defines and validates AI/ML model input/output schemas and metadata using an Apicurio-specific JSON/YAML format. Existing artifacts remain readable, searchable, and valid through the 3.x line. For new contracts, use `JSON` Schema for LLM structured outputs or configure a custom artifact type instead.
 +
 * Document model input/output contracts using JSON Schema
 * Track model capabilities (chat, vision, function calling)

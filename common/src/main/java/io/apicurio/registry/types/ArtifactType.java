@@ -62,7 +62,13 @@ public class ArtifactType {
     /** OpenRPC specification for JSON-RPC APIs. */
     public static final String OPENRPC = "OPENRPC";
 
-    /** AI/ML model input/output schema definition. */
+    /**
+     * AI/ML model input/output schema definition.
+     *
+     * @deprecated since 3.5.0, scheduled for removal in 4.0. Use {@link #JSON} for LLM structured outputs,
+     *             or configure a custom artifact type instead.
+     */
+    @Deprecated(since = "3.5.0", forRemoval = true)
     public static final String MODEL_SCHEMA = "MODEL_SCHEMA";
 
     /** Version-controlled prompt template with variable schemas. */

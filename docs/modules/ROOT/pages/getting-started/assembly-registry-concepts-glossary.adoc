@@ -195,7 +195,7 @@ Supported artifact types include:
 * `OPENRPC`: OpenRPC specification for JSON-RPC APIs
 * `MCP_TOOL`: MCP tool definitions (Model Context Protocol)
 * `MCP_SERVER`: MCP server definitions in `server.json` format (Model Context Protocol)
-* `MODEL_SCHEMA`: AI/ML model input/output schema definitions
+* `MODEL_SCHEMA`: AI/ML model input/output schema definitions (*deprecated since 3.5.0; scheduled for removal in 4.0* — use `JSON` Schema or a custom artifact type instead)
 * `PROMPT_TEMPLATE`: LLM prompt templates with variable schemas
 * `ODCS_CONTRACT`: Open Data Contract Standard (ODCS) data contract
 * `SKILL`: Agent Skill (`SKILL.md`, Agent Skills specification)

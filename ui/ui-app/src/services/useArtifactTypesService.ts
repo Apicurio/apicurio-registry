@@ -87,7 +87,7 @@ export class ArtifactTypes {
                 title = "ODCS Contract";
                 break;
             case "MODEL_SCHEMA":
-                title = "AI Model Schema";
+                title = "AI Model Schema (Deprecated)";
                 break;
             case "PROMPT_TEMPLATE":
                 title = "Prompt Template";
@@ -157,7 +157,7 @@ export class ArtifactTypes {
                 title = "ODCS Contract";
                 break;
             case "MODEL_SCHEMA":
-                title = "Model Schema";
+                title = "Model Schema (Deprecated)";
                 break;
             case "PROMPT_TEMPLATE":
                 title = "Prompt Template";

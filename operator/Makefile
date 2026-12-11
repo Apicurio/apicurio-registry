@@ -412,6 +412,7 @@ dist: dist-install-file dist-install-file-namespaced ## TODO
 	$(call target_dir,$(DIST_TARGET_DIR))
 	cp -rt $(DIST_TARGET_DIR) controller/src/main/deploy/dist-template/*
 	# Licenses
+	mvn -T1 -pl controller -am license:aggregate-download-licenses $(BUILD_OPTS)
 	cp -t $(DIST_TARGET_DIR) $(CURRENT_DIR)/../LICENSE
 	mkdir -p $(DIST_TARGET_DIR)/licenses
 	cp -t $(DIST_TARGET_DIR)/licenses target/generated-resources/licenses.xml

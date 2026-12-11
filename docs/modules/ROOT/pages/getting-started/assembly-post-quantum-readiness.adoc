@@ -1,0 +1,238 @@
+include::{mod-loc}shared/all-attributes.adoc[]
+
+[id="registry-post-quantum-readiness_{context}"]
+= Post-quantum cryptography readiness
+
+:_mod-docs-content-type: ASSEMBLY
+
+[role="_abstract"]
+A sufficiently capable quantum computer can break RSA and elliptic-curve cryptography (ECDH, ECDSA,
+EdDSA, X25519). Attackers can record encrypted traffic today and decrypt it later
+(_harvest now, decrypt later_), so the key exchange used by TLS is the most urgent part to migrate.
+NIST has standardized ML-KEM (FIPS 203) for key exchange and ML-DSA (FIPS 204) and SLH-DSA (FIPS 205)
+for signatures.
+
+{registry} does not implement RSA or elliptic-curve cryptography itself. It uses the TLS
+implementation of the Java runtime, Quarkus, the OpenID Connect (OIDC) provider, Kafka, and the
+database drivers. This guide explains how to make each of these connections use post-quantum hybrid
+key exchange.
+
+[id="registry-pqc-key-exchange_{context}"]
+== Hybrid post-quantum TLS key exchange
+
+The `X25519MLKEM768` TLS 1.3 key exchange group combines ML-KEM with X25519. A connection that uses it
+stays secure as long as either algorithm is unbroken. Peers that do not support the group fall back to
+a classical group automatically.
+
+The {registry} container images enable `X25519MLKEM768` by default and prefer it over classical
+groups:
+
+[cols="2,3",options="header"]
+|===
+|Image |TLS provider
+|{registry} server, MCP server, {operator}, and console plug-in
+|Red Hat build of OpenJDK 25.0.5 or later. Hybrid key exchange for TLS 1.3 (JEP 527) is available
+in OpenJDK 25.0.5 and later, and in OpenJDK 27 and later.
+|{registry} web console
+|OpenSSL 3.5 in UBI 10, enabled by the default system crypto policy.
+|===
+
+Because the Java runtime provides all TLS for the {registry} server, the hybrid group applies to every
+connection that the server accepts or opens: HTTPS, the OIDC provider, Kafka (KafkaSQL storage), the
+database (SQL storage), the {kubernetes} API, and remote MCP servers.
+
+At startup, {registry} logs whether hybrid key exchange is enabled, for example:
+
+[source,text]
+----
+Post-quantum hybrid TLS key exchange enabled: [X25519MLKEM768]
+----
+
+If you run {registry} on your own Java runtime and the log reports that hybrid key exchange is not
+enabled, upgrade to OpenJDK 25.0.5 or later.
+
+NOTE: The JVM disables hybrid key exchange in FIPS mode until ML-KEM hybrids are approved for FIPS.
+
+.Procedure
+. Use TLS 1.3. Hybrid key exchange is not available in TLS 1.2.
++
+If you configure HTTPS with the Quarkus TLS registry (`quarkus.tls.*`), as the {operator} does, the
+HTTPS endpoint accepts only TLS 1.3 by default. If you configure it with the `quarkus.http.ssl.*`
+properties, or you widened the protocols earlier, set:
++
+[source,bash]
+----
+APICURIO_HTTP_SSL_PROTOCOLS=TLSv1.3
+----
+
+. Optional: to require hybrid key exchange on the HTTPS endpoint and refuse classical-only clients,
+set the PQC enforcement policy of the default TLS configuration to `strict`:
++
+[source,bash]
+----
+QUARKUS_TLS_PQC_ENFORCEMENT_POLICY=strict
+----
++
+With the {operator}, set the variable in `spec.app.env`:
++
+[source,yaml]
+----
+spec:
+  app:
+    env:
+      - name: QUARKUS_TLS_PQC_ENFORCEMENT_POLICY
+        value: strict
+----
++
+IMPORTANT: The policy applies only when HTTPS is configured with the Quarkus TLS registry
+(`quarkus.tls.key-store.*`), as the {operator} does. If you configure HTTPS with the
+`quarkus.http.ssl.certificate.*` properties, the policy is ignored and classical-only clients can still
+connect. Move the key store configuration to `quarkus.tls.*` first.
++
+With the `strict` policy, {registry} does not start on a Java runtime that does not support hybrid key
+exchange. The HTTPS server fails to start with the message `PQC enforcement policy STRICT requires
+X25519MLKEM768`.
++
+Alternatively, restrict the key exchange groups of the whole JVM. This also applies to every connection
+that {registry} opens, to the OIDC provider, Kafka, the database, and the {kubernetes} API, so all of
+them must support hybrid key exchange:
++
+[source,bash]
+----
+JAVA_OPTS_APPEND=-Djdk.tls.namedGroups=X25519MLKEM768
+----
+
+. Make sure that the edge also supports hybrid key exchange. Otherwise the connection silently falls
+back to classical key exchange:
++
+* *Edge:* OpenShift routes, {kubernetes} ingress controllers, load balancers, and service meshes that
+terminate TLS. OpenSSL 3.5 and later supports `X25519MLKEM768`.
+* *Browsers:* current versions of Chrome, Edge, Firefox, and Safari support `X25519MLKEM768`.
+
+.Verification
+* Check the startup log for `Post-quantum hybrid TLS key exchange enabled`.
+* Connect with a client that offers only the hybrid group. The handshake must succeed:
++
+[source,bash]
+----
+openssl s_client -connect <registry-host>:443 -tls1_3 -groups X25519MLKEM768
+----
+
+[id="registry-pqc-outbound_{context}"]
+== Connections that {registry} opens
+
+{registry} needs no configuration for the connections that it opens. On OpenJDK 25.0.5 and later, the
+Kafka client, the JDBC drivers, the {kubernetes} client, and the OIDC client offer `X25519MLKEM768`
+first. The connection uses it only if the server also supports it. Otherwise it silently uses a
+classical group, so each server must be prepared as follows.
+
+Do not restrict these clients to TLS 1.2. Hybrid key exchange needs TLS 1.3. For example, do not set
+`ssl.enabled.protocols` to `TLSv1.2` in the Kafka client properties that you pass through the
+`apicurio.kafka.common.*` or `apicurio.kafkasql.producer.*`, `consumer.*`, and `admin.*` properties,
+and do not limit the TLS version in the JDBC URL.
+
+[cols="1,3",options="header"]
+|===
+|Server |Requirement
+
+|Kafka brokers (KafkaSQL storage and events)
+|A Java runtime with hybrid key exchange: OpenJDK 25.0.5 or later. The broker offers
+`X25519MLKEM768` by default. Strimzi moves its images to Java 25 in release 1.4.
+
+|PostgreSQL (SQL storage)
+|PostgreSQL 18 or later, built with OpenSSL 3.5 or later, with the hybrid group added to
+`ssl_groups`, which does not include it by default:
+
+`ssl_groups = 'X25519MLKEM768:X25519:prime256v1'`
+
+PostgreSQL 17 and earlier accept only one group (`ssl_ecdh_curve`) and cannot use hybrid key
+exchange. Managed services such as Amazon RDS for PostgreSQL 18 expose `ssl_groups` as a parameter.
+
+|MySQL (SQL storage)
+|Built with OpenSSL 3.5 or later. MySQL has no setting for key exchange groups, so the OpenSSL
+defaults and the system crypto policy apply. Verify the result.
+
+|SQL Server (SQL storage)
+|Depends on the TLS stack of the operating system. Windows Server 2025 supports the hybrid groups but
+does not enable them by default. Follow the Microsoft documentation, and verify the result.
+
+|OIDC provider, for example {keycloak}
+|A Java-based provider needs OpenJDK 25.0.5 or later. The official {keycloak} container image uses
+OpenJDK 21, which does not support hybrid key exchange: run {keycloak} on OpenJDK 25.0.5 or later, or
+terminate its TLS with a proxy that supports hybrid key exchange.
+
+|{kubernetes} API server (KubernetesOps storage, {kubernetes} authentication)
+|{kubernetes} 1.33 and later, and OpenShift 4.20 and later, offer `X25519MLKEM768` by default.
+
+|Git remotes (GitOps storage) and remote MCP servers
+|Depends on each server. Check with its provider.
+|===
+
+NOTE: On Red Hat Enterprise Linux 9, the default system crypto policy does not enable ML-KEM, even with
+OpenSSL 3.5. Red Hat Enterprise Linux 10.1 and later enable it by default. This affects servers that use
+the system OpenSSL, such as PostgreSQL and MySQL.
+
+.Verification
+* Connect to each server with a client that offers only the hybrid group. The handshake must succeed.
+For example, for a Kafka broker and for PostgreSQL:
++
+[source,bash]
+----
+openssl s_client -connect <kafka-broker>:9093 -tls1_3 -groups X25519MLKEM768
+openssl s_client -connect <postgresql-host>:5432 -starttls postgres -tls1_3 -groups X25519MLKEM768
+----
++
+For MySQL, use `-starttls mysql`.
+
+[id="registry-pqc-clients_{context}"]
+== Client applications
+
+Clients negotiate hybrid key exchange when their TLS stack supports `X25519MLKEM768`. None of the
+{registry} SDKs restrict the key exchange groups, so no {registry} configuration is required:
+
+[cols="2,3",options="header"]
+|===
+|Client |Requirement
+|Java SDK (JDK and Vert.x adapters), Kafka serializers and deserializers, Maven plug-in
+|OpenJDK 25.0.5 or later, or OpenJDK 27 or later.
+|{registry} CLI (native binary)
+|None. The binary is built with Mandrel for OpenJDK 25.0.5 or later. Its TLS key exchange groups
+are fixed when the binary is built, so `-Djdk.tls.namedGroups` has no effect at runtime.
+|Go SDK
+|Go 1.24 or later.
+|Python SDK
+|Python linked against OpenSSL 3.5 or later. Check with
+`python -c "import ssl; print(ssl.OPENSSL_VERSION)"`.
+|TypeScript SDK
+|Node.js built with OpenSSL 3.5 or later (check `process.versions.openssl`), or a current browser.
+|===
+
+Both adapters of the Java SDK load PEM client keys (`keystorePem()` and `keystorePemContent()`) in
+PKCS#8 format for RSA, EC, EdDSA, ML-DSA (on Java 24 and later), and DSA. Loading an ML-DSA key does
+not make it usable for TLS client authentication: the Java TLS implementation does not yet support
+ML-DSA signature schemes (see <<registry-pqc-signatures_{context}>>).
+
+[id="registry-pqc-signatures_{context}"]
+== Post-quantum signatures for certificates and tokens
+
+Signatures are less urgent than key exchange. To forge a signature, an attacker needs a quantum
+computer at the time of the attack. Recorded traffic does not help. Migrating signatures requires
+support across the whole stack, not only in your certificate authority or identity provider:
+
+* *TLS certificates:* the Java runtime can load ML-DSA keys and certificates (Java 24 and later), but
+its TLS implementation does not yet support ML-DSA signature schemes for TLS authentication
+(OpenJDK 25.0.5 offers only classical schemes such as ECDSA, RSA-PSS, and EdDSA). Do not switch the
+{registry} server or client certificates to ML-DSA, even if your certificate authority can issue them:
+TLS handshakes would fail. Keep RSA or ECDSA certificates until a {registry} release runs on a Java
+runtime with ML-DSA TLS signature schemes, and every client also supports them.
+* *Access tokens:* {registry} verifies JSON Web Tokens (JWTs) with the keys that the OIDC provider
+publishes in its JSON Web Key Set (JWKS). When `quarkus.oidc.token.signature-algorithm` is not set,
+the Quarkus OIDC extension accepts only RS256, RS384, RS512, ES256, ES384, ES512, PS256, PS384, PS512,
+and EdDSA. ML-DSA tokens are rejected, so do not switch your OIDC provider to ML-DSA token signing on
+its own. That migration requires all of the following first:
+** ML-DSA algorithm identifiers standardized for JOSE.
+** A Quarkus OIDC and SmallRye JWT version that accepts them, shipped in a {registry} release.
+** An OIDC provider that issues ML-DSA-signed tokens.
++
+IMPORTANT: Do not set `quarkus.oidc.token.signature-algorithm` unless you need to. It restricts
+{registry} to a single algorithm and makes the later migration harder.

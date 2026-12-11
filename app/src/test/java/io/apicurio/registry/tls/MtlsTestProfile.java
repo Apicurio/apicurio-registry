@@ -19,12 +19,12 @@ public class MtlsTestProfile implements QuarkusTestProfile {
         props.put("quarkus.http.ssl-port", "0"); // Use random available port
 
         // Server keystore configuration
-        props.put("quarkus.http.ssl.certificate.key-store-file", "tls/registry-keystore.jks");
-        props.put("quarkus.http.ssl.certificate.key-store-password", "registrytest");
+        props.put("quarkus.tls.key-store.jks.path", "tls/registry-keystore.jks");
+        props.put("quarkus.tls.key-store.jks.password", "registrytest");
 
         // Server truststore configuration (to validate client certificates)
-        props.put("quarkus.http.ssl.certificate.trust-store-file", "tls/registry-truststore.jks");
-        props.put("quarkus.http.ssl.certificate.trust-store-password", "registrytest");
+        props.put("quarkus.tls.trust-store.jks.path", "tls/registry-truststore.jks");
+        props.put("quarkus.tls.trust-store.jks.password", "registrytest");
 
         // Require client certificates (mutual TLS)
         props.put("quarkus.http.ssl.client-auth", "required");

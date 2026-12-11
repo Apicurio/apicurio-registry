@@ -10,11 +10,16 @@ import java.util.Map;
 @Priority(102)
 public class HttpSslConfigInterceptor implements ConfigSourceInterceptor {
 
+    // HTTPS can be configured with the legacy quarkus.http.ssl.* properties or with the default
+    // configuration of the Quarkus TLS registry (quarkus.tls.*, as the operator does), so the
+    // aliases apply to both.
     private static final Map<String, String> QUARKUS_TO_APICURIO = Map.ofEntries(
         Map.entry("quarkus.http.ssl.protocols", "apicurio.http.ssl.protocols"),
         Map.entry("quarkus.http.ssl.cipher-suites", "apicurio.http.ssl.cipher-suites"),
         Map.entry("quarkus.management.ssl.protocols", "apicurio.http.ssl.protocols"),
-        Map.entry("quarkus.management.ssl.cipher-suites", "apicurio.http.ssl.cipher-suites")
+        Map.entry("quarkus.management.ssl.cipher-suites", "apicurio.http.ssl.cipher-suites"),
+        Map.entry("quarkus.tls.protocols", "apicurio.http.ssl.protocols"),
+        Map.entry("quarkus.tls.cipher-suites", "apicurio.http.ssl.cipher-suites")
     );
 
     @Override

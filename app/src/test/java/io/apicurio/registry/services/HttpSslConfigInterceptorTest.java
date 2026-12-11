@@ -139,6 +139,51 @@ public class HttpSslConfigInterceptorTest {
         assertEquals("quarkus.management.ssl.cipher-suites", result.getName());
     }
 
+    @Test
+    void testTlsRegistryProtocolsOverrideItsTls13Default() {
+        // The TLS registry defaults quarkus.tls.protocols to TLSv1.3 (DefaultValuesConfigSource)
+        when(context.proceed("quarkus.tls.protocols"))
+                .thenReturn(configValue("quarkus.tls.protocols", "TLSv1.3", "DefaultValuesConfigSource"));
+        when(context.proceed("apicurio.http.ssl.protocols"))
+                .thenReturn(configValue("apicurio.http.ssl.protocols", "TLSv1.2,TLSv1.3", "EnvConfigSource"));
+
+        ConfigValue result = interceptor.getValue(context, "quarkus.tls.protocols");
+        assertEquals("TLSv1.2,TLSv1.3", result.getValue());
+        assertEquals("quarkus.tls.protocols", result.getName());
+        assertEquals("EnvConfigSource", result.getConfigSourceName());
+    }
+
+    @Test
+    void testTlsRegistryCipherSuitesMappedWhenApicurioPropertySet() {
+        when(context.proceed("quarkus.tls.cipher-suites")).thenReturn(null);
+        when(context.proceed("apicurio.http.ssl.cipher-suites"))
+                .thenReturn(configValue("apicurio.http.ssl.cipher-suites", "TLS_AES_256_GCM_SHA384", "testSource"));
+
+        ConfigValue result = interceptor.getValue(context, "quarkus.tls.cipher-suites");
+        assertEquals("TLS_AES_256_GCM_SHA384", result.getValue());
+        assertEquals("quarkus.tls.cipher-suites", result.getName());
+    }
+
+    @Test
+    void testExplicitTlsRegistryValueRespected() {
+        when(context.proceed("quarkus.tls.protocols"))
+                .thenReturn(configValue("quarkus.tls.protocols", "TLSv1.3", "quarkusSource"));
+        when(context.proceed("apicurio.http.ssl.protocols"))
+                .thenReturn(configValue("apicurio.http.ssl.protocols", "TLSv1.2", "testSource"));
+
+        ConfigValue result = interceptor.getValue(context, "quarkus.tls.protocols");
+        assertEquals("TLSv1.3", result.getValue());
+        assertEquals("quarkusSource", result.getConfigSourceName());
+    }
+
+    @Test
+    void testNamedTlsConfigurationNotMapped() {
+        // Only the default TLS configuration serves the HTTPS endpoint; named ones belong to other clients
+        when(context.proceed("quarkus.tls.mcp-import.protocols")).thenReturn(null);
+
+        assertNull(interceptor.getValue(context, "quarkus.tls.mcp-import.protocols"));
+    }
+
     private ConfigValue configValue(String name, String value, String sourceName) {
         int ordinal = "DefaultValuesConfigSource".equals(sourceName) ? Integer.MIN_VALUE : 100;
         return ConfigValue.builder()

@@ -13,7 +13,7 @@ COPY locales/ locales/
 RUN npm run build
 
 # Stage 2: Build Quarkus backend
-FROM registry.access.redhat.com/ubi9/openjdk-21:latest AS java-builder
+FROM registry.access.redhat.com/ubi9/openjdk-25:latest AS java-builder
 
 USER 0
 WORKDIR /opt/app-root/src
@@ -29,7 +29,7 @@ COPY --from=web-builder /opt/app-root/src/dist/ src/main/resources/META-INF/reso
 RUN mvn package -DskipTests -Dmaven.javadoc.skip -Dcheckstyle.skip
 
 # Stage 3: Final image
-FROM registry.access.redhat.com/ubi9/openjdk-21-runtime:latest
+FROM registry.access.redhat.com/ubi9/openjdk-25-runtime:latest
 
 USER 185
 

@@ -87,9 +87,10 @@ public class SqlBranchRepository {
                         .bind(8, now).execute();
 
                 if (versions != null) {
-                    versions.forEach(version -> {
-                        appendVersionToBranchRaw(handle, ga, branchId, new VersionId(version));
-                    });
+                    int branchOrder = 1;
+                    for (String version : versions) {
+                        insertBranchVersionRaw(handle, ga, branchId, branchOrder++, new VersionId(version));
+                    }
                 }
 
                 return null;
@@ -249,6 +250,32 @@ public class SqlBranchRepository {
     }
 
     /**
+     * Insert a branch version row with a known {@code branchOrder} without scanning {@code branch_versions}.
+     */
+    private void insertBranchVersionRaw(Handle handle, GA ga, BranchId branchId, int branchOrder,
+            VersionId version) {
+        try {
+            handle.createUpdate(sqlStatements.insertBranchVersion())
+                    .bind(0, ga.getRawGroupId())
+                    .bind(1, ga.getRawArtifactId())
+                    .bind(2, branchId.getRawBranchId())
+                    .bind(3, branchOrder)
+                    .bind(4, version.getRawVersionId())
+                    .execute();
+        } catch (Exception ex) {
+            if (sqlStatements.isPrimaryKeyViolation(ex)) {
+                throw new VersionAlreadyExistsOnBranchException(ga.getRawGroupIdWithDefaultString(),
+                        ga.getRawArtifactId(), version.getRawVersionId(), branchId.getRawBranchId());
+            }
+            if (sqlStatements.isForeignKeyViolation(ex)) {
+                throw new VersionNotFoundException(ga.getRawGroupIdWithDefaultString(), ga.getRawArtifactId(),
+                        version.getRawVersionId());
+            }
+            throw ex;
+        }
+    }
+
+    /**
      * Append a version to a branch using an existing handle.
      */
     public void appendVersionToBranchRaw(Handle handle, GA ga, BranchId branchId, VersionId version) {
@@ -395,6 +422,18 @@ public class SqlBranchRepository {
      * Create or update a branch (for system-defined branches like LATEST, DRAFTS).
      */
     public void createOrUpdateBranchRaw(Handle handle, GAV gav, BranchId branchId, boolean systemDefined) {
+        createOrUpdateBranchRaw(handle, gav, branchId, systemDefined, false);
+    }
+
+    /**
+     * Create or update a branch (for system-defined branches like LATEST, DRAFTS). When {@code firstVersion}
+     * is true, no prior rows can exist in {@code branch_versions} for this artifact, so the version is
+     * inserted directly at {@code branchOrder = 1} instead of running {@code INSERT ... SELECT} over
+     * {@code branch_versions} (which acquires InnoDB shared gap locks under {@code REPEATABLE READ} and
+     * deadlocks concurrent artifact creates in a new group).
+     */
+    public void createOrUpdateBranchRaw(Handle handle, GAV gav, BranchId branchId, boolean systemDefined,
+            boolean firstVersion) {
         try {
             String user = securityIdentity.getPrincipal().getName();
             Date now = new Date();
@@ -408,7 +447,11 @@ public class SqlBranchRepository {
             }
         }
 
-        appendVersionToBranchRaw(handle, gav, branchId, gav.getVersionId());
+        if (firstVersion) {
+            insertBranchVersionRaw(handle, gav, branchId, 1, gav.getVersionId());
+        } else {
+            appendVersionToBranchRaw(handle, gav, branchId, gav.getVersionId());
+        }
     }
 
     /**
@@ -416,6 +459,14 @@ public class SqlBranchRepository {
      * branches.
      */
     public void createOrUpdateSemverBranchesRaw(Handle handle, GAV gav) {
+        createOrUpdateSemverBranchesRaw(handle, gav, false);
+    }
+
+    /**
+     * If SemVer support is enabled, create (or update) the automatic system generated semantic versioning
+     * branches.
+     */
+    public void createOrUpdateSemverBranchesRaw(Handle handle, GAV gav, boolean firstVersion) {
         boolean validationEnabled = semVerConfigProps.validationEnabled.get();
         boolean branchingEnabled = semVerConfigProps.branchingEnabled.get();
         boolean coerceInvalidVersions = semVerConfigProps.coerceInvalidVersions.get();
@@ -451,9 +502,9 @@ public class SqlBranchRepository {
         if (semver == null) {
             throw new UnreachableCodeException("Unexpectedly reached unreachable code!");
         }
-        createOrUpdateBranchRaw(handle, gav, new BranchId(semver.getMajor() + ".x"), true);
+        createOrUpdateBranchRaw(handle, gav, new BranchId(semver.getMajor() + ".x"), true, firstVersion);
         createOrUpdateBranchRaw(handle, gav, new BranchId(semver.getMajor() + "." + semver.getMinor() + ".x"),
-                true);
+                true, firstVersion);
     }
 
     /**
@@ -546,9 +597,10 @@ public class SqlBranchRepository {
 
             // Append each of the versions onto the branch
             if (entity.versions != null) {
-                entity.versions.forEach(version -> {
-                    appendVersionToBranchRaw(handle, ga, branchId, new VersionId(version));
-                });
+                int branchOrder = 1;
+                for (String version : entity.versions) {
+                    insertBranchVersionRaw(handle, ga, branchId, branchOrder++, new VersionId(version));
+                }
             }
 
             return null;

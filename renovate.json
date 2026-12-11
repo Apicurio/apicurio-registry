@@ -20,7 +20,6 @@
   "rangeStrategy": "bump",
   "ignorePaths": [
     "ui/deploy-examples/**",
-    "ui/Dockerfile",
     "distro/connect-converter/**",
     "distro/docker-compose/**",
     "distro/metrics/**",
@@ -29,7 +28,6 @@
     "docs-playbook/**",
     "examples/**",
     "utils/maven-plugin/src/test/resources/test-builds",
-    "console-plugin/**",
     ".github/workflows/verify-console-plugin.yaml"
   ],
   "prConcurrentLimit": 10,
@@ -497,6 +495,23 @@
       "description": "...but the support-chat base image is published, so it must keep tracking JDK and OS errata. Without this, the pin drifted to JDK 21.0.11 and had to be fixed by hand in #11573 (CVE-2026-114938). Grouped with the other base images by the 'Dependencies: Docker Base Images' rule above",
       "matchFileNames": [
         "support-chat/src/main/docker/Dockerfile*"
+      ],
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "enabled": true
+    },
+    {
+      "description": "console-plugin Maven and npm dependencies stay ignored (same as the former console-plugin/** entry in ignorePaths), while its published Dockerfiles track base image digests below",
+      "matchFileNames": [
+        "console-plugin/**"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Keep console-plugin published Dockerfiles tracking UBI base image digests",
+      "matchFileNames": [
+        "console-plugin/Dockerfile*"
       ],
       "matchManagers": [
         "dockerfile"

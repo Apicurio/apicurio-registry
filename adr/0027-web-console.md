@@ -43,9 +43,9 @@ administrators also expect registry instances to appear in the OpenShift Console
    registry server does not serve the console.
 2. **Configuration is a `config.js` written at container start.** The image's
    [`entrypoint.sh`](../ui/.docker-scripts/entrypoint.sh) runs
-   [`create-config.cjs`](../ui/.docker-scripts/create-config.cjs), which turns `REGISTRY_*`
+   [`create-config.sh`](../ui/.docker-scripts/create-config.sh), which turns `REGISTRY_*`
    environment variables into a global `ApicurioRegistryConfig` in `/opt/app-root/src/config.js`,
-   and [`update-base-href.cjs`](../ui/.docker-scripts/update-base-href.cjs), which sets
+   and [`update-base-href.sh`](../ui/.docker-scripts/update-base-href.sh), which sets
    `<base href>` from `REGISTRY_CONTEXT_PATH`. nginx serves `config.js` with `no-cache` and falls
    back to `index.html` for client-side routes, on port 8080 (HTTP) and 1337 (HTTPS, with a
    self-signed certificate generated at image build).
@@ -131,7 +131,7 @@ Server side (read by `uiConfig`; full list in
 | `apicurio.ui.features.agents.enabled` | `false` | Agents pages (also needs experimental features) |
 | `apicurio.ui.features.url-import.max-content-length` | `5242880` | Import-from-URL limit |
 
-Console image (`create-config.cjs`): `REGISTRY_API_URL` (default
+Console image (`create-config.sh`): `REGISTRY_API_URL` (default
 `http://localhost:8080/apis/registry/v3`), `REGISTRY_CONTEXT_PATH`, `REGISTRY_NAV_PREFIX_PATH`,
 `REGISTRY_DOCS_URL`, `REGISTRY_EDITORS_URL`, `REGISTRY_AUTH_*` (type, URL, client ID, scopes,
 redirect and logout URLs, RBAC/OBAC, user info, nonce) and `REGISTRY_FEATURE_*` (read-only,

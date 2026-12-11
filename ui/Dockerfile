@@ -1,13 +1,21 @@
 # Build a minimal root file system on top of ubi-micro, which ships no package manager. Only
-# nginx and node.js (used by the start-up configuration scripts) are installed, instead of the
-# full ubi10/nginx-126 image.
+# nginx is installed, instead of the full ubi10/nginx-126 image (+ node.js). The start-up
+# configuration scripts run in pure bash, and unused systemd/dbus/expat/util-linux RPMs pulled
+# in only by nginx's install-time scriptlets are erased.
 FROM registry.access.redhat.com/ubi10/ubi-micro@sha256:ac15ee06158c6e68d17dafba8725ffd865d06fa7f809e3ff62d87342d16709c5 AS micro
 
 FROM registry.access.redhat.com/ubi10/ubi@sha256:ded6adfa7b51d83bb97f5584dca763f72f4a9c3aa2fb3a210f17c3195159ad07 AS builder
 COPY --from=micro / /mnt/rootfs
 RUN dnf install -y --installroot /mnt/rootfs --releasever 10 \
         --setopt install_weak_deps=false --setopt tsflags=nodocs --nodocs \
-        nginx nodejs \
+        nginx \
+    && rpm -r /mnt/rootfs -qa --qf '%{NAME}\n' \
+        systemd systemd-libs systemd-pam dbus dbus-broker dbus-common expat \
+        util-linux util-linux-core libblkid libfdisk libmount libsmartcols libuuid \
+        pam pam-libs audit-libs libcap-ng libeconf shadow-utils libpwquality \
+        cracklib cracklib-dicts sed grep findutils gzip bzip2-libs libutempter \
+        libseccomp libsemanage xz-libs \
+        | xargs -r rpm -r /mnt/rootfs --erase --nodeps \
     && dnf clean all --installroot /mnt/rootfs \
     && rm -rf /mnt/rootfs/var/cache/* /mnt/rootfs/var/log/dnf* /mnt/rootfs/var/log/yum*
 
@@ -21,10 +29,10 @@ RUN dnf install -y openssl && \
 
 # Copy configuration scripts and nginx config, converting them from DOS line endings
 # (carriage return + line feed) to Unix line endings to avoid failures on Windows checkouts.
-COPY .docker-scripts/create-config.cjs .docker-scripts/update-base-href.cjs .docker-scripts/entrypoint.sh /mnt/rootfs/usr/local/bin/
+COPY .docker-scripts/create-config.sh .docker-scripts/update-base-href.sh .docker-scripts/entrypoint.sh /mnt/rootfs/usr/local/bin/
 COPY .docker-scripts/nginx.conf /mnt/rootfs/etc/nginx/nginx.conf
-RUN sed -i 's/\r$//' /mnt/rootfs/usr/local/bin/create-config.cjs \
-        /mnt/rootfs/usr/local/bin/update-base-href.cjs \
+RUN sed -i 's/\r$//' /mnt/rootfs/usr/local/bin/create-config.sh \
+        /mnt/rootfs/usr/local/bin/update-base-href.sh \
         /mnt/rootfs/usr/local/bin/entrypoint.sh \
         /mnt/rootfs/etc/nginx/nginx.conf \
     && chmod 775 /mnt/rootfs/usr/local/bin/*

@@ -145,23 +145,30 @@ public class ConfigResourceImpl extends AbstractResource implements ConfigResour
         final GA ga = getGA(groupId, subject);
         SubjectConfigResponse response = new SubjectConfigResponse();
 
-        response.setCompatibilityLevel(SubjectConfigResponse.CompatibilityLevel.valueOf(getCompatibilityLevel(() -> {
-            String level;
-            try {
-                level = storage.getArtifactRule(ga.getRawGroupIdWithNull(), ga.getRawArtifactId(),
-                        RuleType.COMPATIBILITY).getConfiguration();
+        // Determine the compatibility level based on the defaultToGlobal parameter
+        String level;
+        try {
+            // Try to get the subject-level rule first
+            level = storage.getArtifactRule(ga.getRawGroupIdWithNull(), ga.getRawArtifactId(),
+                    RuleType.COMPATIBILITY).getConfiguration();
+        }
+        catch (RuleNotFoundException e) {
+            // No subject-level rule exists
+            if (defaultToGlobal != null && defaultToGlobal) {
+                // defaultToGlobal=true: return the effective global level
+                // This is the stored global rule, or the configured default, or NONE
+                level = getCompatibilityLevel(() -> storage.getGlobalRule(RuleType.COMPATIBILITY).getConfiguration())
+                        .getCompatibilityLevel();
             }
-            catch (RuleNotFoundException e) {
-                if (defaultToGlobal != null && defaultToGlobal) {
-                    level = storage.getGlobalRule(RuleType.COMPATIBILITY).getConfiguration();
-                }
-                else {
-                    throw e;
-                }
+            else {
+                // defaultToGlobal=false (or null, which defaults to false):
+                // throw RuleNotFoundException to return 404 with error code 40408
+                // This matches Confluent Schema Registry behavior
+                throw e;
             }
-            return level;
-        }).getCompatibilityLevel()));
+        }
 
+        response.setCompatibilityLevel(SubjectConfigResponse.CompatibilityLevel.valueOf(level));
         return response;
     }
 

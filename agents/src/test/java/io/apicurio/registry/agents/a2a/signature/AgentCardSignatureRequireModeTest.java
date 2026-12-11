@@ -124,6 +124,27 @@ public class AgentCardSignatureRequireModeTest extends AbstractResourceTestBase 
         artifactStatus("default", subject).then().statusCode(404);
     }
 
+    /**
+     * The Confluent-compatible API infers the type from the submitted content, but the policy of an
+     * existing subject is its stored type's: an unsigned schema of another type cannot become a new
+     * version of an Agent Card.
+     */
+    @Test
+    void ccompatVersionOfAnotherTypeUnderAnAgentCardSubjectIsRejected() {
+        String subject = "ccompat-" + UUID.randomUUID();
+        createCard("default", subject, TestCardSigner.sign(card("skill-" + UUID.randomUUID()), TRUSTED, "EdDSA"),
+                false).then().statusCode(200);
+        String avro = "{\"type\":\"record\",\"name\":\"Weather\",\"fields\":[{\"name\":\"city\",\"type\":\"string\"}]}";
+        String body = new ObjectMapper().createObjectNode().put("schema", avro).toString();
+
+        RestAssured.given().contentType(ContentType.JSON).body(body)
+                .post("/ccompat/v7/subjects/{s}/versions", subject).then().statusCode(422)
+                .body("message", equalTo(AgentCardSignatureWriteHook.REJECTED));
+
+        RestAssured.given().get("/registry/v3/groups/default/artifacts/{a}/versions", subject).then()
+                .statusCode(200).body("count", equalTo(1));
+    }
+
     private static Response v2Create(String group, String artifactId, String content) {
         return RestAssured.given().contentType(ContentType.JSON).header("X-Registry-ArtifactType", "AGENT_CARD")
                 .header("X-Registry-ArtifactId", artifactId).body(content)

@@ -212,7 +212,10 @@ public abstract class AbstractResource {
                 // Apply rules using the potentially converted text content
                 rulesService.applyRules(groupId, artifactId, artifactType, contentForRules,
                         RuleApplicationType.UPDATE, artifactReferences, resolvedReferences);
-                contentPolicies.check(artifactType, contentForRules);
+                // The type is inferred from the submitted content, but the policy is the existing
+                // artifact's: content of another type must not skip it when added to an AGENT_CARD.
+                contentPolicies.check(storage.getArtifactMetaData(groupId, artifactId).getArtifactType(),
+                        contentForRules);
                 // Store the ORIGINAL content (text or binary)
                 ContentWrapperDto versionContent = ContentWrapperDto.builder().content(schemaContent)
                         .contentType(contentType).references(parsedReferences).build();

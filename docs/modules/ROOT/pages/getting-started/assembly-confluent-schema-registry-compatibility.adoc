@@ -189,6 +189,10 @@ When `apicurio.rest.artifact.references.default-handling` is `DEREFERENCE` and t
 |`apicurio.ccompat.group-concat.separator`
 |`:`
 |Separator character used when you enable group concatenation.
+
+|`apicurio.ccompat.subject-versions-page-size`
+|`1000`
+|Page size used internally when collecting all versions of a subject.
 |===
 
 [id="ccompat-behavioral-differences_{context}"]

@@ -3,6 +3,7 @@ package io.apicurio.registry.resolver;
 import com.microsoft.kiota.RequestAdapter;
 import io.apicurio.registry.resolver.client.RegistryClientFacadeImpl;
 import io.apicurio.registry.resolver.config.SchemaResolverConfig;
+import io.apicurio.registry.resolver.data.Metadata;
 import io.apicurio.registry.resolver.data.Record;
 import io.apicurio.registry.resolver.strategy.ArtifactReference;
 import io.apicurio.registry.resolver.strategy.ArtifactReferenceResolverStrategy;
@@ -15,6 +16,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class DefaultSchemaResolverTest {
 
@@ -119,6 +121,63 @@ public class DefaultSchemaResolverTest {
         assertEquals(schemaContent,
                 new String(result2.getParsedSchema().getRawSchema(), StandardCharsets.UTF_8));
         assertEquals(1, mockAdapter.timesGetContentByHashCalled);
+    }
+
+    /**
+     * Single-ID lookups (by contentId or globalId) leave the complementary ID at 0 and must not populate
+     * the content index for a serializer sharing the resolver (#11249).
+     */
+    @Test
+    void singleIdLookupsAreNotReusedByContentLookup() {
+        String schemaContent = "{\"type\":\"record\",\"name\":\"Event\",\"fields\":[]}";
+        assertSingleIdNotReusedByContentLookup(schemaContent, ArtifactReference.builder().contentId(7L).build());
+        assertSingleIdNotReusedByContentLookup(schemaContent, ArtifactReference.builder().globalId(5L).build());
+    }
+
+    private void assertSingleIdNotReusedByContentLookup(String schemaContent, ArtifactReference lookupRef) {
+        MockRegistryClientFacade mockFacade = new MockRegistryClientFacade(schemaContent);
+        ParsedSchemaImpl<String> parsedSchema = new ParsedSchemaImpl<>();
+        parsedSchema.setParsedSchema(schemaContent);
+        parsedSchema.setRawSchema(schemaContent.getBytes(StandardCharsets.UTF_8));
+        MockSchemaParser schemaParser = new MockSchemaParser(parsedSchema);
+
+        DefaultSchemaResolver<String, String> resolver = new DefaultSchemaResolver<>();
+        resolver.setClientFacade(mockFacade);
+        Map<String, Object> configs = new HashMap<>();
+        configs.put(SchemaResolverConfig.AUTO_REGISTER_ARTIFACT, false);
+        configs.put(SchemaResolverConfig.FIND_LATEST_ARTIFACT, false);
+        resolver.configure(configs, schemaParser);
+        resolver.setArtifactResolverStrategy(new ArtifactReferenceResolverStrategy<>() {
+            @Override
+            public ArtifactReference artifactReference(Record<String> data, ParsedSchema<String> ps) {
+                return ArtifactReference.builder().groupId("default").artifactId("test-artifact").build();
+            }
+
+            @Override
+            public boolean loadSchema() {
+                return false;
+            }
+        });
+
+        SchemaLookupResult<String> deserializerResult = resolver.resolveSchemaByArtifactReference(lookupRef);
+        assertNotNull(deserializerResult);
+
+        Record<String> testRecord = new Record<>() {
+            @Override
+            public Metadata metadata() {
+                return null;
+            }
+
+            @Override
+            public String payload() {
+                return "payload";
+            }
+        };
+
+        SchemaLookupResult<String> serializerResult = resolver.resolveSchema(testRecord);
+        assertEquals(1, mockFacade.getSearchVersionsCallCount());
+        assertTrue(serializerResult.getGlobalId() > 0);
+        assertTrue(serializerResult.getContentId() > 0);
     }
 
 }

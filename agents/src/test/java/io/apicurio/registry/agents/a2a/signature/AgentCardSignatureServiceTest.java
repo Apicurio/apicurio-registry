@@ -44,12 +44,12 @@ class AgentCardSignatureServiceTest {
         String cardA = TestCardSigner.sign(AgentCardSignatureVerifierTest.CARD, keyA, "ES256", header(keyA, JKU));
         String cardB = TestCardSigner.sign(AgentCardSignatureVerifierTest.CARD.replace("Weather", "Other"), keyB,
                 "ES256", header(keyB, OTHER_JKU));
-        assertEquals(1, service.verifiedSigners(cardB).size());
+        assertEquals(List.of(OTHER_JKU + "#kid-b"), service.verifiedSigners(cardB));
         verify(fetcher, times(1)).fetch(OTHER_JKU);
 
         for (int i = 0; i < 3; i++) {
             service.verifiedSigners(AgentCardSignatureVerifierTest.CARD);
-            service.verifiedSigners(cardA);
+            assertEquals(List.of(JKU + "#kid-a"), service.verifiedSigners(cardA));
         }
 
         verify(fetcher, times(1)).fetch(OTHER_JKU);

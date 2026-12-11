@@ -1,5 +1,6 @@
 package io.apicurio.registry.agents.a2a.signature;
 
+import io.apicurio.registry.agents.signature.SignerIdentity;
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -53,6 +54,14 @@ public class AgentCardSignatureService {
     }
 
     /**
+     * @return whether this key set id is that of a configured JSON Web Key Set URL, rather than of a
+     *         {@code jku}
+     */
+    public boolean isConfiguredKeySet(String keySet) {
+        return config.getJwksUrls().stream().map(SignerIdentity::keySetId).anyMatch(keySet::equals);
+    }
+
+    /**
      * Verifies every signature of the card, without caching.
      */
     public AgentCardSignatureVerifier.Result verify(String cardJson) {
@@ -65,8 +74,8 @@ public class AgentCardSignatureService {
     }
 
     /**
-     * @return the distinct {@code kid}s of the card's signatures that verify now, or {@code null} when no
-     *         key source is configured
+     * @return the distinct signers ({@code <key set URL>#<kid>}, see {@link SignerIdentity}) of the card's
+     *         signatures that verify now, or {@code null} when no key source is configured
      */
     public List<String> verifiedSigners(String cardJson) {
         if (!config.isVerificationConfigured() || cardJson == null) {
@@ -89,7 +98,7 @@ public class AgentCardSignatureService {
                 jkus.add(jku);
             }
             return trustedKeys.keys(kid, jku);
-        }, config.getAllowedAlgorithms()).verifiedKids();
+        }, config.getAllowedAlgorithms()).verifiedSigners().stream().map(SignerIdentity::id).toList();
         // Cache only against the epoch the result was computed with: a key set refreshed meanwhile
         // (for an unknown kid, or a jku seen for the first time) must not have its result stored under
         // the older epoch.

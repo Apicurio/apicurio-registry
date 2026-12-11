@@ -24,7 +24,7 @@ type AgentsRequestBuilderGetQueryParameters struct {
 	OutputMode []string "uriparametername:\"outputMode\""
 	// When `true`, only agent cards whose effective visibility is `public` are returned, whoever the caller is and whether or not authentication is enabled on this registry. The filter is applied before `offset` and `limit`, and the response then carries `publicOnly: true`. A registry that predates this parameter ignores it, so a caller that depends on the guarantee must check that field. Defaults to `false`, which keeps the existing visibility rules.
 	PublicOnly *bool "uriparametername:\"publicOnly\""
-	// **Experimental.** Only Agent Cards with a signature by the key with this `kid` that verifies against the keys this registry trusts. Candidates are found by the `kid` their signatures claim, then each is verified when the request is served, so a card is returned only while the key is trusted. Returns no results when the registry has no trusted keys configured.
+	// **Experimental.** Only Agent Cards with a signature that verifies with the key identified by `<key set URL>#<kid>`, the form `verifiedSigners` reports: the key set is the configured JSON Web Key Set URL (`apicurio.a2a.signature-verification.jwks-urls`) or the `jku` the key was fetched from, without fragment. A bare `kid` is rejected with 400: `kid`s are chosen by key set publishers and can collide across key sets. Candidates are found by what their signatures claim, then each is verified when the request is served, so a card is returned only while the key is trusted. Returns no results when the registry has no trusted keys configured.
 	SignedBy *string  "uriparametername:\"signedBy\""
 	Skill    []string "uriparametername:\"skill\""
 }

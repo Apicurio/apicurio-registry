@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.apicurio.registry.agents.a2a.A2AConfig;
 import io.apicurio.registry.agents.a2a.RegistryAgentCardBuilder;
 import io.apicurio.registry.agents.a2a.signature.AgentCardSignatureService;
+import io.apicurio.registry.agents.content.extract.AgentCardStructuredContentExtractor;
+import io.apicurio.registry.agents.signature.SignerIdentity;
 import io.apicurio.registry.cdi.Current;
 import io.apicurio.registry.extensions.AgentSearchHandler;
 import io.apicurio.registry.model.GA;
@@ -139,8 +141,9 @@ public class AgentCardDiscovery implements AgentSearchHandler {
     }
 
     /**
-     * @param signedBy when set, only cards with a signature by this {@code kid} that verifies now: the
-     *            candidates are the cards whose signatures claim the {@code kid}, and each is verified
+     * @param signedBy when set, only cards with a signature that verifies now with the key of this
+     *            {@code <key set URL>#<kid>} ({@link SignerIdentity}): the candidates are the cards whose
+     *            signatures claim it, and each is verified
      */
     private AgentSearchResults searchAgents(String name, List<String> skills, List<String> capabilities,
             List<String> inputModes, List<String> outputModes, Integer offset, Integer limit,
@@ -158,9 +161,12 @@ public class AgentCardDiscovery implements AgentSearchHandler {
         addStructureFilters(structureFilters, "inputmode", inputModes);
         addStructureFilters(structureFilters, "outputmode", outputModes);
         addCapabilityFilters(structureFilters, capabilities);
+        String signer = null;
         if (signedBy != null) {
             requireNonBlankStructuredFilter("signedBy", signedBy);
-            structureFilters.add(SearchFilter.ofStructure("agent_card:signer:" + signedBy));
+            SignerIdentity identity = parseSignedBy(signedBy);
+            signer = identity.id();
+            structureFilters.add(signerFilter(identity));
         }
         // Delegate candidate collection (including the single, shared visibility-filtering
         // implementation) to the same core that backs the AI Catalog / ARD endpoints.
@@ -173,7 +179,7 @@ public class AgentCardDiscovery implements AgentSearchHandler {
                 publisherDomain, name, structureFilters, publicOnlyMode, checkpoint)) {
             checkpoint.run();
             if (matchesAgentStructuredFilters(candidate.content, skills, capabilities, inputModes, outputModes)
-                    && (signedBy == null || isVerifiedSigner(candidate.rawContent, signedBy))) {
+                    && (signer == null || isVerifiedSigner(candidate.rawContent, signer))) {
                 matched.add(candidate);
             }
         }
@@ -276,14 +282,42 @@ public class AgentCardDiscovery implements AgentSearchHandler {
     }
 
     /**
+     * A bare {@code kid} is refused rather than matched against every key set: {@code kid}s are chosen by
+     * key set publishers and can collide, so which signer it means would depend on the key sets trusted
+     * at the time of the query.
+     */
+    private static SignerIdentity parseSignedBy(String signedBy) {
+        try {
+            return SignerIdentity.parse(signedBy.trim());
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException("Parameter 'signedBy' must be '<key set URL>#<kid>', as reported in "
+                    + "verifiedSigners: " + e.getMessage());
+        }
+    }
+
+    /**
+     * The index holds claims only: the {@code kid} of every signature, and {@code <jku>#<kid>} for those
+     * naming a {@code jku}. A signature verified with a configured key set names no {@code jku}, so for a
+     * configured key set the candidates are the cards claiming the {@code kid}.
+     */
+    private SearchFilter signerFilter(SignerIdentity signer) {
+        boolean configured = signatureService.isConfiguredKeySet(signer.keySet());
+        return configured
+                ? SearchFilter.ofStructure("agent_card:" + AgentCardStructuredContentExtractor.SIGNER_KIND + ":"
+                        + signer.kid())
+                : SearchFilter.ofStructure("agent_card:" + AgentCardStructuredContentExtractor.SIGNER_JKU_KIND
+                        + ":" + signer.id());
+    }
+
+    private boolean isVerifiedSigner(String rawContent, String signer) {
+        List<String> verified = signatureService.verifiedSigners(rawContent);
+        return verified != null && verified.contains(signer);
+    }
+
+    /**
      * Converts a searched artifact DTO into an agent search result by fetching and parsing the latest
      * version content to extract skills and capabilities.
      */
-    private boolean isVerifiedSigner(String rawContent, String kid) {
-        List<String> verified = signatureService.verifiedSigners(rawContent);
-        return verified != null && verified.contains(kid);
-    }
-
     private AgentSearchResult convertToAgentSearchResult(SearchedArtifactDto artifact, JsonNode root,
             String rawContent) {
         List<String> skills = new ArrayList<>(extractAgentCardSkillIds(root));

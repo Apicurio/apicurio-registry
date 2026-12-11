@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.apicurio.registry.agents.signature.AgentCardSigningInput;
 import io.apicurio.registry.agents.signature.JsonCanonicalizer;
+import io.apicurio.registry.agents.signature.SignerIdentity;
 import org.jose4j.jwa.AlgorithmConstraints;
 import org.jose4j.jwk.JsonWebKey;
 import org.jose4j.jwk.PublicJsonWebKey;
@@ -30,8 +31,10 @@ import java.util.regex.Pattern;
  * The unprotected {@code header} is ignored: nothing in it is trusted.
  * </p>
  * <p>
- * This class does no I/O; keys come from the {@link KeyLookup} passed in. Outcomes name the claimed
- * {@code kid} and a reason, never key material or signature bytes.
+ * This class does no I/O; keys come from the {@link KeyLookup} passed in, each with the key set it was
+ * found in. A signature that verifies is attributed to that key set and its {@code kid}
+ * ({@link SignerIdentity}), never to the {@code kid} alone. Outcomes name the claimed {@code kid} and a
+ * reason, never key material or signature bytes.
  * </p>
  */
 public final class AgentCardSignatureVerifier {
@@ -50,7 +53,16 @@ public final class AgentCardSignatureVerifier {
          * @param jku the {@code jku} of the protected header, or {@code null}
          * @return the trusted keys with this {@code kid}, possibly empty
          */
-        List<JsonWebKey> keys(String kid, String jku);
+        List<TrustedKey> keys(String kid, String jku);
+    }
+
+    /**
+     * A trusted key and the key set it was found in.
+     *
+     * @param key the key
+     * @param keySet the id of the key set, see {@link SignerIdentity#keySetId(String)}
+     */
+    public record TrustedKey(JsonWebKey key, String keySet) {
     }
 
     /**
@@ -82,9 +94,16 @@ public final class AgentCardSignatureVerifier {
      *
      * @param index the position of the entry
      * @param kid the claimed {@code kid}, or {@code null} if there is none
+     * @param alg the {@code alg} of the protected header, or {@code null} if it has none or is malformed
+     * @param signer who signed it: the key set of the key that verified it and its {@code kid}, or
+     *            {@code null} if it did not verify
      * @param failure why it did not verify, or {@code null} if it verified
      */
-    public record SignatureOutcome(int index, String kid, Failure failure) {
+    public record SignatureOutcome(int index, String kid, String alg, SignerIdentity signer, Failure failure) {
+
+        static SignatureOutcome failed(int index, String kid, String alg, Failure failure) {
+            return new SignatureOutcome(index, kid, alg, null, failure);
+        }
 
         public boolean verified() {
             return failure == null;
@@ -101,16 +120,16 @@ public final class AgentCardSignatureVerifier {
     public record Result(boolean signed, boolean canonicalizable, List<SignatureOutcome> outcomes) {
 
         /**
-         * @return the distinct {@code kid}s of the signatures that verified, in order
+         * @return the distinct signers of the signatures that verified, in order
          */
-        public List<String> verifiedKids() {
-            Set<String> kids = new LinkedHashSet<>();
+        public List<SignerIdentity> verifiedSigners() {
+            Set<SignerIdentity> signers = new LinkedHashSet<>();
             for (SignatureOutcome outcome : outcomes) {
                 if (outcome.verified()) {
-                    kids.add(outcome.kid());
+                    signers.add(outcome.signer());
                 }
             }
-            return List.copyOf(kids);
+            return List.copyOf(signers);
         }
 
         public boolean anyVerified() {
@@ -138,7 +157,7 @@ public final class AgentCardSignatureVerifier {
             return new Result(false, true, List.of());
         }
         if (!signatures.isArray()) {
-            return new Result(true, true, List.of(new SignatureOutcome(0, null, Failure.MALFORMED)));
+            return new Result(true, true, List.of(SignatureOutcome.failed(0, null, null, Failure.MALFORMED)));
         }
 
         List<String> encodedPayloads = new ArrayList<>();
@@ -177,7 +196,7 @@ public final class AgentCardSignatureVerifier {
         if (!protectedNode.isTextual() || !signatureNode.isTextual()
                 || !BASE64URL.matcher(protectedNode.textValue()).matches()
                 || !BASE64URL.matcher(signatureNode.textValue()).matches()) {
-            return new SignatureOutcome(index, null, Failure.MALFORMED);
+            return SignatureOutcome.failed(index, null, null, Failure.MALFORMED);
         }
         String encodedHeader = protectedNode.textValue();
         JsonNode header;
@@ -185,55 +204,57 @@ public final class AgentCardSignatureVerifier {
             header = JsonCanonicalizer.parseStrict(
                     new String(Base64.getUrlDecoder().decode(encodedHeader), StandardCharsets.UTF_8));
         } catch (RuntimeException e) {
-            return new SignatureOutcome(index, null, Failure.MALFORMED);
+            return SignatureOutcome.failed(index, null, null, Failure.MALFORMED);
         }
         if (!header.isObject()) {
-            return new SignatureOutcome(index, null, Failure.MALFORMED);
+            return SignatureOutcome.failed(index, null, null, Failure.MALFORMED);
         }
 
         JsonNode kidNode = header.path("kid");
         String kid = kidNode.isTextual() && !kidNode.textValue().isBlank() ? kidNode.textValue() : null;
         JsonNode algNode = header.path("alg");
         if (!algNode.isTextual() || algNode.textValue().isBlank()) {
-            return new SignatureOutcome(index, kid, Failure.MISSING_ALG);
+            return SignatureOutcome.failed(index, kid, null, Failure.MISSING_ALG);
         }
         String alg = algNode.textValue();
         if (!allowedAlgorithms.contains(alg)) {
-            return new SignatureOutcome(index, kid, Failure.DISALLOWED_ALG);
+            return SignatureOutcome.failed(index, kid, alg, Failure.DISALLOWED_ALG);
         }
         JsonNode typ = header.path("typ");
         if (!typ.isTextual() || !"JOSE".equalsIgnoreCase(typ.textValue())) {
-            return new SignatureOutcome(index, kid, Failure.MISSING_TYP);
+            return SignatureOutcome.failed(index, kid, alg, Failure.MISSING_TYP);
         }
         if (kid == null) {
-            return new SignatureOutcome(index, null, Failure.MISSING_KID);
+            return SignatureOutcome.failed(index, null, alg, Failure.MISSING_KID);
         }
         if (header.has("crit")) {
-            return new SignatureOutcome(index, kid, Failure.UNSUPPORTED_CRIT);
+            return SignatureOutcome.failed(index, kid, alg, Failure.UNSUPPORTED_CRIT);
         }
         JsonNode jkuNode = header.path("jku");
         String jku = jkuNode.isTextual() ? jkuNode.textValue() : null;
 
-        List<PublicJsonWebKey> candidates = new ArrayList<>();
-        for (JsonWebKey key : keys.keys(kid, jku)) {
-            if (key instanceof PublicJsonWebKey publicKey && kid.equals(key.getKeyId())
+        List<TrustedKey> candidates = new ArrayList<>();
+        for (TrustedKey trusted : keys.keys(kid, jku)) {
+            JsonWebKey key = trusted.key();
+            if (key instanceof PublicJsonWebKey && kid.equals(key.getKeyId())
                     && (key.getUse() == null || "sig".equals(key.getUse()))
                     && (key.getAlgorithm() == null || alg.equals(key.getAlgorithm()))) {
-                candidates.add(publicKey);
+                candidates.add(trusted);
             }
         }
         if (candidates.isEmpty()) {
-            return new SignatureOutcome(index, kid, Failure.UNKNOWN_KEY);
+            return SignatureOutcome.failed(index, kid, alg, Failure.UNKNOWN_KEY);
         }
 
-        for (PublicJsonWebKey key : candidates) {
+        for (TrustedKey candidate : candidates) {
+            PublicJsonWebKey key = (PublicJsonWebKey) candidate.key();
             for (String encodedPayload : encodedPayloads) {
                 if (verifies(encodedHeader + "." + encodedPayload + "." + signatureNode.textValue(), key, alg)) {
-                    return new SignatureOutcome(index, kid, null);
+                    return new SignatureOutcome(index, kid, alg, new SignerIdentity(candidate.keySet(), kid), null);
                 }
             }
         }
-        return new SignatureOutcome(index, kid, Failure.INVALID_SIGNATURE);
+        return SignatureOutcome.failed(index, kid, alg, Failure.INVALID_SIGNATURE);
     }
 
     private static boolean verifies(String compactSerialization, PublicJsonWebKey key, String alg) {

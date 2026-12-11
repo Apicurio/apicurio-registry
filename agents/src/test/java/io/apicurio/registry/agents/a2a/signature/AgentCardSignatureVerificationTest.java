@@ -87,6 +87,11 @@ public class AgentCardSignatureVerificationTest extends AbstractResourceTestBase
         return response;
     }
 
+    /** The signer identity of a key in the configured key set: {@code <key set URL>#<kid>}. */
+    private static String signer(JsonWebKey key) {
+        return JwksStub.url(VERIFY_JWKS) + "#" + key.getKeyId();
+    }
+
     @Test
     void unsignedCardIsAcceptedAndHasNoVerifiedSigner() {
         String group = TestUtils.generateGroupId();
@@ -105,8 +110,8 @@ public class AgentCardSignatureVerificationTest extends AbstractResourceTestBase
         createCard(group, "signed", TestCardSigner.sign(card(skill), trusted, "ES256"), false).then().statusCode(200);
 
         search(skill, null).then().body("count", equalTo(1))
-                .body("agents[0].verifiedSigners", contains(trusted.getKeyId()));
-        search(skill, trusted.getKeyId()).then().body("count", equalTo(1))
+                .body("agents[0].verifiedSigners", contains(signer(trusted)));
+        search(skill, signer(trusted)).then().body("count", equalTo(1))
                 .body("agents[0].artifactId", equalTo("signed"));
     }
 
@@ -188,10 +193,10 @@ public class AgentCardSignatureVerificationTest extends AbstractResourceTestBase
 
         createCard(group, "twice-signed", twiceSigned, false).then().statusCode(200);
 
-        search(skill, null).then().body("agents[0].verifiedSigners", contains(trusted.getKeyId()));
-        search(skill, trusted.getKeyId()).then().body("count", equalTo(1))
+        search(skill, null).then().body("agents[0].verifiedSigners", contains(signer(trusted)));
+        search(skill, signer(trusted)).then().body("count", equalTo(1))
                 .body("agents[0].artifactId", equalTo("twice-signed"));
-        search(skill, unknown.getKeyId()).then().body("count", equalTo(0));
+        search(skill, signer(unknown)).then().body("count", equalTo(0));
     }
 
     @Test
@@ -223,8 +228,9 @@ public class AgentCardSignatureVerificationTest extends AbstractResourceTestBase
         createCard(group, "jku-allowed", signed, false).then().statusCode(200);
 
         assertEquals(1, JwksStub.get().requestCount(path));
-        search(skill, key.getKeyId()).then().body("count", equalTo(1))
-                .body("agents[0].verifiedSigners", contains(key.getKeyId()));
+        String signer = JwksStub.url("127.0.0.1", path) + "#" + key.getKeyId();
+        search(skill, signer).then().body("count", equalTo(1))
+                .body("agents[0].verifiedSigners", contains(signer));
     }
 
     @Test
@@ -243,8 +249,8 @@ public class AgentCardSignatureVerificationTest extends AbstractResourceTestBase
         await().atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(500))
                 .untilAsserted(() -> createCard(group, "rotated", signed, true).then().statusCode(200));
         createCard(group, "rotated", signed, false).then().statusCode(200);
-        search(skill, rotated.getKeyId()).then().body("count", equalTo(1))
-                .body("agents[0].verifiedSigners", contains(rotated.getKeyId()));
+        search(skill, signer(rotated)).then().body("count", equalTo(1))
+                .body("agents[0].verifiedSigners", contains(signer(rotated)));
     }
 
     @Test
@@ -258,15 +264,15 @@ public class AgentCardSignatureVerificationTest extends AbstractResourceTestBase
         await().atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(500))
                 .untilAsserted(() -> createCard(group, "removable", signed, true).then().statusCode(200));
         createCard(group, "removable", signed, false).then().statusCode(200);
-        search(skill, removable.getKeyId()).then().body("count", equalTo(1))
-                .body("agents[0].verifiedSigners", contains(removable.getKeyId()));
+        search(skill, signer(removable)).then().body("count", equalTo(1))
+                .body("agents[0].verifiedSigners", contains(signer(removable)));
 
         SERVED.remove(removable.getKeyId());
         serveKeys();
 
         await().atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(500)).untilAsserted(() -> {
             search(skill, null).then().body("count", equalTo(1)).body("agents[0].verifiedSigners", empty());
-            search(skill, removable.getKeyId()).then().body("count", equalTo(0));
+            search(skill, signer(removable)).then().body("count", equalTo(0));
         });
     }
 
@@ -285,9 +291,33 @@ public class AgentCardSignatureVerificationTest extends AbstractResourceTestBase
         setLabels(group, "signed", Map.of("verifiedSigners", "", "signedBy", "nobody"));
 
         search(unsignedSkill, null).then().body("agents[0].verifiedSigners", empty());
-        search(unsignedSkill, trusted.getKeyId()).then().body("count", equalTo(0));
-        search(signedSkill, null).then().body("agents[0].verifiedSigners", contains(trusted.getKeyId()));
-        search(signedSkill, trusted.getKeyId()).then().body("count", equalTo(1));
+        search(unsignedSkill, signer(trusted)).then().body("count", equalTo(0));
+        search(signedSkill, null).then().body("agents[0].verifiedSigners", contains(signer(trusted)));
+        search(signedSkill, signer(trusted)).then().body("count", equalTo(1));
+    }
+
+    /**
+     * A signer is a key set and a kid: another key set publishing the same kid is another signer, and a
+     * bare kid, which could mean either, is refused.
+     */
+    @Test
+    void signersWithTheSameKidInDifferentKeySetsAreDistinct() {
+        String group = TestUtils.generateGroupId();
+        String skill = skill();
+        String path = "/verify/jku-same-kid-" + UUID.randomUUID();
+        PublicJsonWebKey sameKid = TestCardSigner.generateKey("ES256", trusted.getKeyId());
+        JwksStub.get().serve(path, TestCardSigner.jwks(sameKid));
+        String jkuSigner = JwksStub.url("127.0.0.1", path) + "#" + trusted.getKeyId();
+        String signed = TestCardSigner.sign(card(skill), sameKid, "ES256", Map.of("alg", "ES256", "typ", "JOSE",
+                "kid", trusted.getKeyId(), "jku", JwksStub.url("127.0.0.1", path)));
+
+        createCard(group, "same-kid", signed, false).then().statusCode(200);
+
+        search(skill, null).then().body("agents[0].verifiedSigners", contains(jkuSigner));
+        search(skill, jkuSigner).then().body("count", equalTo(1));
+        search(skill, signer(trusted)).then().body("count", equalTo(0));
+        discovery().queryParam("signedBy", trusted.getKeyId()).get("/.well-known/agents").then().statusCode(400)
+                .body("detail", containsString("<key set URL>#<kid>"));
     }
 
     @Test
@@ -302,9 +332,9 @@ public class AgentCardSignatureVerificationTest extends AbstractResourceTestBase
         String skill = skill();
         createCard(group, "signed", TestCardSigner.sign(card(skill), trusted, "ES256"), false).then().statusCode(200);
 
-        RestAssured.given().queryParam("skill", skill).queryParam("signedBy", trusted.getKeyId())
+        RestAssured.given().queryParam("skill", skill).queryParam("signedBy", signer(trusted))
                 .get("/registry/v3/well-known/agents").then().statusCode(200).body("count", equalTo(1))
-                .body("agents[0].verifiedSigners", contains(trusted.getKeyId()));
+                .body("agents[0].verifiedSigners", contains(signer(trusted)));
     }
 
     @Test
@@ -340,13 +370,13 @@ public class AgentCardSignatureVerificationTest extends AbstractResourceTestBase
         createCard(group, "pre-upgrade", TestCardSigner.sign(card(skill), trusted, "ES256"), false).then()
                 .statusCode(200);
         handles.withHandleNoException((Handle handle) -> {
-            handle.createUpdate("DELETE FROM artifact_structured_content WHERE groupId = ? AND elementType = ?")
-                    .bind(0, group).bind(1, "agent_card:signer").execute();
+            handle.createUpdate("DELETE FROM artifact_structured_content WHERE groupId = ? AND elementType IN (?, ?)")
+                    .bind(0, group).bind(1, "agent_card:signer").bind(2, "agent_card:signer-jku").execute();
             handle.createUpdate("UPDATE apicurio SET propValue = '115' WHERE propName = 'db_version'").execute();
             return null;
         });
-        search(skill, trusted.getKeyId()).then().body("count", equalTo(0));
-        search(skill, null).then().body("agents[0].verifiedSigners", contains(trusted.getKeyId()));
+        search(skill, signer(trusted)).then().body("count", equalTo(0));
+        search(skill, null).then().body("agents[0].verifiedSigners", contains(signer(trusted)));
 
         List<String> statements = sqlStatements.databaseUpgrade(115, 116);
         handles.withHandleNoException((Handle handle) -> {
@@ -364,7 +394,7 @@ public class AgentCardSignatureVerificationTest extends AbstractResourceTestBase
         assertEquals("116", handles.withHandleNoException((Handle handle) -> handle
                 .createQuery("SELECT propValue FROM apicurio WHERE propName = 'db_version'")
                 .map(rs -> rs.getString("propValue")).one()));
-        search(skill, trusted.getKeyId()).then().body("count", equalTo(1))
+        search(skill, signer(trusted)).then().body("count", equalTo(1))
                 .body("agents[0].artifactId", equalTo("pre-upgrade"));
     }
 }

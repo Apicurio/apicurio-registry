@@ -91,8 +91,8 @@ public interface WellKnownResource {
      * @param limit pagination limit
      * @param publicOnly when true, return only agent cards whose effective visibility is public,
      *            whoever the caller is and whether or not authentication is enabled
-     * @param signedBy when set, only agent cards with a signature by the key with this {@code kid} that
-     *            verifies against the registry's trusted keys
+     * @param signedBy when set, only agent cards with a signature that verifies with the key identified by
+     *            {@code <key set URL>#<kid>}, as reported in {@code verifiedSigners}
      * @return search results containing matching agent cards
      */
     @GET

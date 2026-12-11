@@ -1,5 +1,6 @@
 package io.apicurio.registry.agents.a2a.signature;
 
+import io.apicurio.registry.agents.signature.SignerIdentity;
 import io.apicurio.registry.utils.StringUtil;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -63,12 +64,13 @@ public class TrustedKeyService {
     private final AtomicLong epoch = new AtomicLong();
 
     /**
-     * @return the trusted keys with this {@code kid}, refreshing the key sets once, within the rate limit,
+     * @return the trusted keys with this {@code kid}, each with the id of its key set (the URL it was
+     *         fetched from, without fragment), refreshing the key sets once, within the rate limit,
      *         when none has it
      */
-    public List<JsonWebKey> keys(String kid, String jku) {
+    public List<AgentCardSignatureVerifier.TrustedKey> keys(String kid, String jku) {
         List<KeySource> sources = sourcesFor(jku);
-        List<JsonWebKey> found = matching(sources, kid, false);
+        List<AgentCardSignatureVerifier.TrustedKey> found = matching(sources, kid, false);
         if (found.isEmpty()) {
             found = matching(sources, kid, true);
         }
@@ -89,7 +91,7 @@ public class TrustedKeyService {
         for (String jku : jkus) {
             KeySource source;
             synchronized (jkuSources) {
-                source = jkuSources.get(jku);
+                source = jkuSources.get(SignerIdentity.keySetId(jku));
             }
             if (source != null) {
                 source.current(false);
@@ -113,12 +115,13 @@ public class TrustedKeyService {
         }
     }
 
-    private List<JsonWebKey> matching(List<KeySource> sources, String kid, boolean refreshOnMiss) {
-        List<JsonWebKey> found = new ArrayList<>();
+    private List<AgentCardSignatureVerifier.TrustedKey> matching(List<KeySource> sources, String kid,
+            boolean refreshOnMiss) {
+        List<AgentCardSignatureVerifier.TrustedKey> found = new ArrayList<>();
         for (KeySource source : sources) {
             for (JsonWebKey key : source.current(refreshOnMiss)) {
                 if (kid.equals(key.getKeyId())) {
-                    found.add(key);
+                    found.add(new AgentCardSignatureVerifier.TrustedKey(key, source.keySet));
                 }
             }
         }
@@ -131,7 +134,7 @@ public class TrustedKeyService {
             sources.add(configuredSource(url));
         }
         if (jku != null && isAllowedJku(jku)) {
-            sources.add(jkuSource(jku));
+            sources.add(jkuSource(SignerIdentity.keySetId(jku)));
         }
         return sources;
     }
@@ -214,6 +217,7 @@ public class TrustedKeyService {
     private final class KeySource {
 
         private final String url;
+        private final String keySet;
         private volatile List<JsonWebKey> keys = List.of();
         private volatile String fingerprint;
         private volatile long fetchedAt;
@@ -223,6 +227,7 @@ public class TrustedKeyService {
 
         private KeySource(String url) {
             this.url = url;
+            this.keySet = SignerIdentity.keySetId(url);
         }
 
         /** Whether the last fetch failed, so the key set contributes no keys. */

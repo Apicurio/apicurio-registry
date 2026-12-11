@@ -74,7 +74,10 @@ class TrustedKeyServiceTest {
         }
         assertEquals(TrustedKeyService.MAX_JKU_SOURCES, service.jkuSourceCount());
 
-        assertEquals(List.of("good-kid"), service.keys("good-kid", GOOD).stream().map(k -> k.getKeyId()).toList());
+        assertEquals(List.of("good-kid"),
+                service.keys("good-kid", GOOD).stream().map(k -> k.key().getKeyId()).toList());
+        assertEquals(List.of(GOOD), service.keys("good-kid", GOOD + "#ignored").stream()
+                .map(AgentCardSignatureVerifier.TrustedKey::keySet).toList());
         assertEquals(TrustedKeyService.MAX_JKU_SOURCES, service.jkuSourceCount());
         verify(fetcher, times(1)).fetch(GOOD);
         // Dropping a key set that contributed no keys does not invalidate cached results; loading the good

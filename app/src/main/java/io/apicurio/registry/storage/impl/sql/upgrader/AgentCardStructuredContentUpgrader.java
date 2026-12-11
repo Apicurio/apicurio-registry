@@ -7,7 +7,8 @@ import io.quarkus.runtime.annotations.RegisterForReflection;
 /**
  * Re-indexes the structured content of {@code AGENT_CARD} artifacts only, so that elements added to the
  * Agent Card extraction after the first backfill (the {@code kid} each signature claims, kind
- * {@code signer}) are indexed for Agent Cards stored before. Other artifact types and their rows are left
+ * {@code signer}, and the {@code <jku>#<kid>} signer identity each signature naming a {@code jku} claims,
+ * kind {@code signer-jku}) are indexed for Agent Cards stored before. Other artifact types and their rows are left
  * as they are. Like {@link StructuredContentUpgrader}, it reads and parses the latest published version of
  * every Agent Card once, and can be run again safely.
  */

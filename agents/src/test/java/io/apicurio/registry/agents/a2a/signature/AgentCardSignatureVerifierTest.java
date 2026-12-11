@@ -3,6 +3,7 @@ package io.apicurio.registry.agents.a2a.signature;
 import io.apicurio.registry.agents.a2a.signature.AgentCardSignatureVerifier.Failure;
 import io.apicurio.registry.agents.a2a.signature.AgentCardSignatureVerifier.Result;
 import io.apicurio.registry.agents.a2a.signature.AgentCardSignatureVerifier.SignatureOutcome;
+import io.apicurio.registry.agents.signature.SignerIdentity;
 import org.jose4j.jwk.JsonWebKey;
 import org.jose4j.jwk.JsonWebKeySet;
 import org.jose4j.jwk.PublicJsonWebKey;
@@ -33,16 +34,31 @@ class AgentCardSignatureVerifierTest {
 
     private static final Set<String> DEFAULT_ALGS = Set.of("ES256", "EdDSA", "RS256", "PS256");
 
+    static final String KEY_SET = "https://keys.example.com/jwks.json";
+
     private static AgentCardSignatureVerifier.KeyLookup lookup(JsonWebKey... keys) {
         return (kid, jku) -> {
-            List<JsonWebKey> found = new ArrayList<>();
+            List<AgentCardSignatureVerifier.TrustedKey> found = new ArrayList<>();
             for (JsonWebKey key : keys) {
                 if (kid.equals(key.getKeyId())) {
-                    found.add(key);
+                    found.add(new AgentCardSignatureVerifier.TrustedKey(key, KEY_SET));
                 }
             }
             return found;
         };
+    }
+
+    /** An outcome with only the index, the claimed kid and the failure, which is what most tests check. */
+    private static SignatureOutcome outcome(int index, String kid, Failure failure) {
+        return new SignatureOutcome(index, kid, null, null, failure);
+    }
+
+    private static List<SignatureOutcome> brief(Result result) {
+        return result.outcomes().stream().map(o -> outcome(o.index(), o.kid(), o.failure())).toList();
+    }
+
+    private static List<String> kids(Result result) {
+        return result.verifiedSigners().stream().map(SignerIdentity::kid).toList();
     }
 
     /** The key as a verifier sees it: only the public part, parsed from a JWKS. */
@@ -71,8 +87,25 @@ class AgentCardSignatureVerifierTest {
         Result result = AgentCardSignatureVerifier.verify(signed, lookup(publicOnly(key)), DEFAULT_ALGS);
 
         assertTrue(result.signed());
-        assertEquals(List.of(new SignatureOutcome(0, "key-" + alg, null)), result.outcomes());
-        assertEquals(List.of("key-" + alg), result.verifiedKids());
+        assertEquals(List.of(outcome(0, "key-" + alg, null)), brief(result));
+        assertEquals(List.of("key-" + alg), kids(result));
+    }
+
+    @Test
+    void verifiedSignatureIsAttributedToTheKeySetOfTheKeyThatVerifiedIt() {
+        PublicJsonWebKey key = TestCardSigner.generateKey("ES256", "shared-kid");
+        PublicJsonWebKey impostor = TestCardSigner.generateKey("ES256", "shared-kid");
+        String signed = TestCardSigner.sign(CARD, key, "ES256");
+        // Two key sets publish the same kid; only one holds the key that signed.
+        AgentCardSignatureVerifier.KeyLookup keys = (kid, jku) -> List.of(
+                new AgentCardSignatureVerifier.TrustedKey(publicOnly(impostor), "https://a.example.com/jwks"),
+                new AgentCardSignatureVerifier.TrustedKey(publicOnly(key), "https://b.example.com/jwks"));
+
+        Result result = AgentCardSignatureVerifier.verify(signed, keys, DEFAULT_ALGS);
+
+        assertEquals(List.of(new SignatureOutcome(0, "shared-kid", "ES256",
+                new SignerIdentity("https://b.example.com/jwks", "shared-kid"), null)), result.outcomes());
+        assertEquals(List.of(new SignerIdentity("https://b.example.com/jwks", "shared-kid")), result.verifiedSigners());
     }
 
     @Test
@@ -80,7 +113,7 @@ class AgentCardSignatureVerifierTest {
         Result result = AgentCardSignatureVerifier.verify(CARD, lookup(), DEFAULT_ALGS);
 
         assertFalse(result.signed());
-        assertEquals(List.of(), result.outcomes());
+        assertEquals(List.of(), brief(result));
     }
 
     @Test
@@ -99,8 +132,8 @@ class AgentCardSignatureVerifierTest {
 
         Result result = AgentCardSignatureVerifier.verify(tampered, lookup(publicOnly(key)), DEFAULT_ALGS);
 
-        assertEquals(List.of(new SignatureOutcome(0, "key-1", Failure.INVALID_SIGNATURE)), result.outcomes());
-        assertEquals(List.of(), result.verifiedKids());
+        assertEquals(List.of(outcome(0, "key-1", Failure.INVALID_SIGNATURE)), brief(result));
+        assertEquals(List.of(), kids(result));
     }
 
     @Test
@@ -123,7 +156,7 @@ class AgentCardSignatureVerifierTest {
 
         Result result = AgentCardSignatureVerifier.verify(reformatted, lookup(publicOnly(key)), DEFAULT_ALGS);
 
-        assertEquals(List.of("key-1"), result.verifiedKids());
+        assertEquals(List.of("key-1"), kids(result));
     }
 
     @Test
@@ -134,7 +167,7 @@ class AgentCardSignatureVerifierTest {
 
         Result result = AgentCardSignatureVerifier.verify(signed, lookup(publicOnly(other)), DEFAULT_ALGS);
 
-        assertEquals(List.of(new SignatureOutcome(0, "key-1", Failure.UNKNOWN_KEY)), result.outcomes());
+        assertEquals(List.of(outcome(0, "key-1", Failure.UNKNOWN_KEY)), brief(result));
     }
 
     @Test
@@ -145,7 +178,7 @@ class AgentCardSignatureVerifierTest {
 
         Result result = AgentCardSignatureVerifier.verify(signed, lookup(publicOnly(key)), DEFAULT_ALGS);
 
-        assertEquals(List.of(new SignatureOutcome(0, "key-1", Failure.INVALID_SIGNATURE)), result.outcomes());
+        assertEquals(List.of(outcome(0, "key-1", Failure.INVALID_SIGNATURE)), brief(result));
     }
 
     @Test
@@ -156,7 +189,7 @@ class AgentCardSignatureVerifierTest {
 
         Result result = AgentCardSignatureVerifier.verify(signed, lookup(publicOnly(key)), DEFAULT_ALGS);
 
-        assertEquals(List.of(new SignatureOutcome(0, "key-1", Failure.DISALLOWED_ALG)), result.outcomes());
+        assertEquals(List.of(outcome(0, "key-1", Failure.DISALLOWED_ALG)), brief(result));
     }
 
     @Test
@@ -166,7 +199,7 @@ class AgentCardSignatureVerifierTest {
 
         Result result = AgentCardSignatureVerifier.verify(signed, lookup(publicOnly(key)), Set.of("ES256"));
 
-        assertEquals(List.of(new SignatureOutcome(0, "key-1", Failure.DISALLOWED_ALG)), result.outcomes());
+        assertEquals(List.of(outcome(0, "key-1", Failure.DISALLOWED_ALG)), brief(result));
     }
 
     @Test
@@ -177,7 +210,7 @@ class AgentCardSignatureVerifierTest {
 
         Result result = AgentCardSignatureVerifier.verify(signed, lookup(publicOnly(key)), DEFAULT_ALGS);
 
-        assertEquals(List.of(new SignatureOutcome(0, "key-1", Failure.DISALLOWED_ALG)), result.outcomes());
+        assertEquals(List.of(outcome(0, "key-1", Failure.DISALLOWED_ALG)), brief(result));
     }
 
     @Test
@@ -187,7 +220,7 @@ class AgentCardSignatureVerifierTest {
 
         Result result = AgentCardSignatureVerifier.verify(signed, lookup(publicOnly(key)), DEFAULT_ALGS);
 
-        assertEquals(List.of(new SignatureOutcome(0, "key-1", Failure.MISSING_TYP)), result.outcomes());
+        assertEquals(List.of(outcome(0, "key-1", Failure.MISSING_TYP)), brief(result));
     }
 
     @Test
@@ -197,7 +230,7 @@ class AgentCardSignatureVerifierTest {
 
         Result result = AgentCardSignatureVerifier.verify(signed, lookup(publicOnly(key)), DEFAULT_ALGS);
 
-        assertEquals(List.of(new SignatureOutcome(0, "key-1", Failure.MISSING_TYP)), result.outcomes());
+        assertEquals(List.of(outcome(0, "key-1", Failure.MISSING_TYP)), brief(result));
     }
 
     @Test
@@ -207,7 +240,7 @@ class AgentCardSignatureVerifierTest {
 
         Result result = AgentCardSignatureVerifier.verify(signed, lookup(publicOnly(key)), DEFAULT_ALGS);
 
-        assertEquals(List.of(new SignatureOutcome(0, null, Failure.MISSING_KID)), result.outcomes());
+        assertEquals(List.of(outcome(0, null, Failure.MISSING_KID)), brief(result));
     }
 
     @Test
@@ -217,7 +250,7 @@ class AgentCardSignatureVerifierTest {
 
         Result result = AgentCardSignatureVerifier.verify(signed, lookup(), DEFAULT_ALGS);
 
-        assertEquals(List.of(new SignatureOutcome(0, "key-1", Failure.MISSING_ALG)), result.outcomes());
+        assertEquals(List.of(outcome(0, "key-1", Failure.MISSING_ALG)), brief(result));
     }
 
     @Test
@@ -228,7 +261,7 @@ class AgentCardSignatureVerifierTest {
 
         Result result = AgentCardSignatureVerifier.verify(signed, lookup(publicOnly(key)), DEFAULT_ALGS);
 
-        assertEquals(List.of(new SignatureOutcome(0, "key-1", Failure.UNSUPPORTED_CRIT)), result.outcomes());
+        assertEquals(List.of(outcome(0, "key-1", Failure.UNSUPPORTED_CRIT)), brief(result));
     }
 
     @ParameterizedTest
@@ -239,7 +272,7 @@ class AgentCardSignatureVerifierTest {
 
         Result result = AgentCardSignatureVerifier.verify(signed, lookup(), DEFAULT_ALGS);
 
-        assertEquals(List.of(new SignatureOutcome(0, null, Failure.MALFORMED)), result.outcomes());
+        assertEquals(List.of(outcome(0, null, Failure.MALFORMED)), brief(result));
     }
 
     @Test
@@ -250,7 +283,7 @@ class AgentCardSignatureVerifierTest {
 
         Result result = AgentCardSignatureVerifier.verify(signed, lookup(publicOnly(key)), DEFAULT_ALGS);
 
-        assertEquals(List.of(new SignatureOutcome(0, "key-1", Failure.UNKNOWN_KEY)), result.outcomes());
+        assertEquals(List.of(outcome(0, "key-1", Failure.UNKNOWN_KEY)), brief(result));
     }
 
     @Test
@@ -261,9 +294,9 @@ class AgentCardSignatureVerifierTest {
 
         Result result = AgentCardSignatureVerifier.verify(signed, lookup(publicOnly(trusted)), DEFAULT_ALGS);
 
-        assertEquals(List.of(new SignatureOutcome(0, "unknown", Failure.UNKNOWN_KEY),
-                new SignatureOutcome(1, "trusted", null)), result.outcomes());
-        assertEquals(List.of("trusted"), result.verifiedKids());
+        assertEquals(List.of(outcome(0, "unknown", Failure.UNKNOWN_KEY),
+                outcome(1, "trusted", null)), brief(result));
+        assertEquals(List.of("trusted"), kids(result));
     }
 
     @Test
@@ -287,7 +320,7 @@ class AgentCardSignatureVerifierTest {
         Result result = AgentCardSignatureVerifier.verify(card, lookup(keys.toArray(JsonWebKey[]::new)),
                 DEFAULT_ALGS);
 
-        assertEquals(List.of("py-es256", "py-eddsa"), result.verifiedKids());
+        assertEquals(List.of("py-es256", "py-eddsa"), kids(result));
     }
 
     @Test
@@ -298,8 +331,8 @@ class AgentCardSignatureVerifierTest {
         Result result = AgentCardSignatureVerifier.verify(card, lookup(keys.toArray(JsonWebKey[]::new)),
                 DEFAULT_ALGS);
 
-        assertEquals(List.of(new SignatureOutcome(0, "py-es256", Failure.INVALID_SIGNATURE),
-                new SignatureOutcome(1, "py-eddsa", Failure.INVALID_SIGNATURE)), result.outcomes());
+        assertEquals(List.of(outcome(0, "py-es256", Failure.INVALID_SIGNATURE),
+                outcome(1, "py-eddsa", Failure.INVALID_SIGNATURE)), brief(result));
     }
 
     private static String resource(String name) throws IOException {

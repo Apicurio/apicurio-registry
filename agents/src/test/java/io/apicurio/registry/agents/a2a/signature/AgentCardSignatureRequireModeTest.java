@@ -134,8 +134,10 @@ public class AgentCardSignatureRequireModeTest extends AbstractResourceTestBase 
         String subject = "ccompat-" + UUID.randomUUID();
         createCard("default", subject, TestCardSigner.sign(card("skill-" + UUID.randomUUID()), TRUSTED, "EdDSA"),
                 false).then().statusCode(200);
-        String avro = "{\"type\":\"record\",\"name\":\"Weather\",\"fields\":[{\"name\":\"city\",\"type\":\"string\"}]}";
-        String body = new ObjectMapper().createObjectNode().put("schema", avro).toString();
+        String jsonSchema = "{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}}}";
+        String body = new ObjectMapper().createObjectNode()
+                .put("schemaType", "JSON")
+                .put("schema", jsonSchema).toString();
 
         RestAssured.given().contentType(ContentType.JSON).body(body)
                 .post("/ccompat/v7/subjects/{s}/versions", subject).then().statusCode(422)

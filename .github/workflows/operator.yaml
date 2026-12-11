@@ -13,6 +13,8 @@ permissions:
 
 env:
   KUBERNETES_VERSION: v1.33.3
+  # OLM v1 for the olm-v1 tests; see operator/scripts/crdify-config.yaml.
+  OLM_V1_VERSION: '1.3.0'
   # All five images are saved/loaded between jobs via apicurio-github-actions'
   # save-docker-image/load-docker-image (the same pattern every other image-sharing
   # workflow here uses) -- no external registry or credentials needed, so it works
@@ -37,6 +39,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30  # longest green run, week to 2026-10-01: 8 min
     if: github.repository_owner == 'Apicurio' && !contains(github.event.*.labels.*.name, 'DO NOT MERGE')
+    env:
+      CRDIFY_VERSION: v0.6.0
     steps:
 
       - name: Checkout ${{ github.ref }}
@@ -169,6 +173,44 @@ jobs:
           else
             echo "No changes to the install file."
           fi
+
+      # The install files are now known to match the build, so check them against the
+      # last released ones: fails on CRD changes OLM v1 would reject on upgrade
+      # (operator/scripts/README.md). crdify publishes no release binaries, so it is
+      # built with Go and cached per version. A cache hit needs neither Go nor the Go
+      # module proxy; a miss (first run, or eviction after 7 days unused) needs both.
+      - name: Restore crdify
+        id: crdify-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/crdify-bin
+          key: crdify-${{ env.CRDIFY_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Set up Go for crdify
+        if: steps.crdify-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Build crdify
+        if: steps.crdify-cache.outputs.cache-hit != 'true'
+        run: GOBIN="$RUNNER_TEMP/crdify-bin" go install "sigs.k8s.io/crdify@$CRDIFY_VERSION"
+
+      # Saved right away: a post-job save would be skipped whenever a later step fails.
+      - name: Save crdify
+        if: steps.crdify-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/crdify-bin
+          key: ${{ steps.crdify-cache.outputs.cache-primary-key }}
+
+      - name: Check CRD compatibility
+        env:
+          CRDIFY: ${{ runner.temp }}/crdify-bin/crdify
+        run: |
+          CRDIFY_REAL="$CRDIFY" python3 -m unittest discover -s operator/scripts -p 'test_crd_compat.py' -k RealCrdifyTest -v
+          bash operator/scripts/crd-compat.sh
 
       # Two artifacts, not one: operator-test-local and non-OLM operator-test shards only
       # ever need the first three; only the OLM matrix entries need the bundle/catalog too,
@@ -422,6 +464,7 @@ jobs:
             olm-enable: "false"
             olm-v1-enable: "false"
             extra-build-opts: ""
+          # OLM v1 is env.OLM_V1_VERSION; operator/scripts/crdify-config.yaml follows it.
           - name: olm-v1
             groups: "OLM"
             olm-enable: "true"
@@ -500,6 +543,7 @@ jobs:
           ingress-enable: 'true'
           olm-enable: ${{ matrix.olm-enable }}
           olm-v1-enable: ${{ matrix.olm-v1-enable }}
+          olm-v1-version: ${{ env.OLM_V1_VERSION }}
           insecure-registries: 'registry.local:5000'
           registry-host-aliases: 'registry.local'
           start-args: '--alsologtostderr --v=2'
@@ -536,6 +580,7 @@ jobs:
           ingress-enable: 'true'
           olm-enable: ${{ steps.retry-olm.outputs.install-v0 || matrix.olm-enable }}
           olm-v1-enable: ${{ matrix.olm-v1-enable }}
+          olm-v1-version: ${{ env.OLM_V1_VERSION }}
           insecure-registries: 'registry.local:5000'
           registry-host-aliases: 'registry.local'
           start-args: '--alsologtostderr --v=2'

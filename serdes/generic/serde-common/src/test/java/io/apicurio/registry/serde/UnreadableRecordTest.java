@@ -18,6 +18,7 @@ import io.apicurio.registry.serde.config.SerdeConfig;
 import io.apicurio.registry.serde.fallback.FallbackArtifactProvider;
 import org.junit.jupiter.api.Test;
 
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.reflect.Proxy;
@@ -47,6 +48,8 @@ class UnreadableRecordTest {
     private static final long NOT_FOUND_GLOBAL_ID = 404;
     private static final long UNAVAILABLE_GLOBAL_ID = 503;
     private static final long UNREACHABLE_GLOBAL_ID = 7;
+    private static final long INTERRUPTED_GLOBAL_ID = 8;
+    private static final long BODY_READ_FAILED_GLOBAL_ID = 9;
     private static final Map<String, Object> ORDER = Map.of("orderId", "ORD-1");
 
     /** Global IDs looked up, in order. */
@@ -65,6 +68,13 @@ class UnreadableRecordTest {
                         }
                         if (globalId == UNREACHABLE_GLOBAL_ID) {
                             throw new UncheckedIOException(new ConnectException("Connection refused"));
+                        }
+                        if (globalId == INTERRUPTED_GLOBAL_ID) {
+                            // What the registry client throws when its retry backoff is interrupted
+                            throw new RuntimeException("Retry interrupted", new InterruptedException());
+                        }
+                        if (globalId == BODY_READ_FAILED_GLOBAL_ID) {
+                            throw new UncheckedIOException(new EOFException("Premature end of response body"));
                         }
                         if (globalId != KNOWN_GLOBAL_ID) {
                             throw new IllegalStateException("No artifact with global ID " + globalId);
@@ -89,7 +99,7 @@ class UnreadableRecordTest {
     }
 
     /** Reads {@link #ORDER}; fails on data byte 0x7F (corrupt) or 0x7E (truncated, I/O error). */
-    private static final class MapDeserializer extends AbstractDeserializer<String, Map<String, Object>> {
+    private static class MapDeserializer extends AbstractDeserializer<String, Map<String, Object>> {
 
         MapDeserializer(RegistryClientFacade facade) {
             super(facade, new DefaultSchemaResolver<>());
@@ -134,12 +144,44 @@ class UnreadableRecordTest {
         }
     }
 
+    /**
+     * Recovers from every failure the way the Protobuf fallback does: returns {@link #RECOVERED}, or fails
+     * with the original failure suppressed when the data byte is 0x7E or 0x7F (unparseable without a schema).
+     */
+    private static final class RecoveringMapDeserializer extends MapDeserializer {
+
+        static final Map<String, Object> RECOVERED = Map.of("orderId", "recovered");
+
+        RecoveringMapDeserializer(RegistryClientFacade facade) {
+            super(facade);
+        }
+
+        @Override
+        protected boolean recoversFrom(RuntimeException failure) {
+            return true;
+        }
+
+        @Override
+        protected Map<String, Object> recover(String topic, byte[] data, RuntimeException failure) {
+            byte dataByte = data[data.length - 1];
+            if (dataByte == 0x7E || dataByte == 0x7F) {
+                IllegalStateException recoveryFailure = new IllegalStateException("Fallback parsing failed");
+                recoveryFailure.addSuppressed(failure);
+                throw recoveryFailure;
+            }
+            return RECOVERED;
+        }
+    }
+
     private MapDeserializer deserializer(Map<String, Object> extraConfig) {
+        return configure(new MapDeserializer(facade()), extraConfig);
+    }
+
+    private <D extends MapDeserializer> D configure(D deserializer, Map<String, Object> extraConfig) {
         Map<String, Object> config = new HashMap<>();
         config.put(SerdeConfig.REGISTRY_URL, "http://localhost:1/apis/registry/v3");
         config.put(SerdeConfig.USE_ID, "globalId");
         config.putAll(extraConfig);
-        MapDeserializer deserializer = new MapDeserializer(facade());
         deserializer.configure(new SerdeConfig(config), false);
         return deserializer;
     }
@@ -283,6 +325,8 @@ class UnreadableRecordTest {
                 new UncheckedIOException(new IOException("Unexpected end of input")), false));
         assertTrue(AbstractDeserializer.isTransientRegistryFailure(
                 new UncheckedIOException(new IOException("Unexpected end of input")), true));
+        assertTrue(AbstractDeserializer.isTransientRegistryFailure(
+                new RuntimeException("Retry interrupted", new InterruptedException()), false));
     }
 
     @Test
@@ -297,6 +341,75 @@ class UnreadableRecordTest {
         IllegalStateException failure = new IllegalStateException("Headers cannot be null");
         assertSame(failure, assertThrows(IllegalStateException.class,
                 () -> deserializer(Map.of()).handleUnreadableRecord(TOPIC, failure)));
+    }
+
+    @Test
+    void testInterruptedRegistryRetryIsNotSkipped() {
+        MapDeserializer deserializer = skipping();
+
+        RuntimeException e = assertThrows(RuntimeException.class,
+                () -> deserializer.deserializeData(TOPIC, payload(INTERRUPTED_GLOBAL_ID, (byte) 1)));
+        assertTrue(rootCause(e) instanceof InterruptedException, "root cause: " + rootCause(e));
+        assertFalse(Thread.currentThread().isInterrupted());
+    }
+
+    @Test
+    void testPermanentFailureIsNotSkippedWhileTheThreadIsInterrupted() {
+        MapDeserializer deserializer = skipping();
+
+        RuntimeException e;
+        boolean stillInterrupted;
+        Thread.currentThread().interrupt();
+        try {
+            e = assertThrows(RuntimeException.class,
+                    () -> deserializer.deserializeData(TOPIC, payload(NOT_FOUND_GLOBAL_ID, (byte) 1)));
+        } finally {
+            // Clears the flag, so that it cannot leak into other tests
+            stillInterrupted = Thread.interrupted();
+        }
+        assertEquals("HTTP 404", rootCause(e).getMessage());
+        assertTrue(stillInterrupted, "the interrupt flag must be left set");
+        assertNull(deserializer.deserializeData(TOPIC, payload(NOT_FOUND_GLOBAL_ID, (byte) 1)));
+    }
+
+    @Test
+    void testRecoveredRecordIsReturned() {
+        MapDeserializer deserializer = configure(new RecoveringMapDeserializer(facade()), Map.of());
+
+        assertSame(RecoveringMapDeserializer.RECOVERED,
+                deserializer.deserializeData(TOPIC, payload(UNAVAILABLE_GLOBAL_ID, (byte) 1)));
+    }
+
+    @Test
+    void testFailedRecoveryAfterALookupIoFailureIsNotSkipped() {
+        MapDeserializer deserializer = configure(new RecoveringMapDeserializer(facade()),
+                Map.of(SerdeConfig.DESERIALIZER_ON_ERROR, "skip"));
+
+        // An I/O failure while reading the registry response may not recur, even though it is no socket error
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> deserializer.deserializeData(TOPIC, payload(BODY_READ_FAILED_GLOBAL_ID, (byte) 0x7E)));
+        assertEquals("Fallback parsing failed", e.getMessage());
+        assertEquals("Premature end of response body", rootCause(e.getSuppressed()[0]).getMessage());
+    }
+
+    @Test
+    void testFailedRecoveryAfterAPermanentFailureIsSkipped() {
+        MapDeserializer deserializer = configure(new RecoveringMapDeserializer(facade()),
+                Map.of(SerdeConfig.DESERIALIZER_ON_ERROR, "skip"));
+
+        // Decode-time I/O error, then a failed recovery: both recur
+        assertNull(deserializer.deserializeData(TOPIC, payload(KNOWN_GLOBAL_ID, (byte) 0x7E)));
+        // Schema not found, then a failed recovery
+        assertNull(deserializer.deserializeData(TOPIC, payload(NOT_FOUND_GLOBAL_ID, (byte) 0x7F)));
+    }
+
+    @Test
+    void testFailedRecoveryFailsTheReadByDefault() {
+        MapDeserializer deserializer = configure(new RecoveringMapDeserializer(facade()), Map.of());
+
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> deserializer.deserializeData(TOPIC, payload(KNOWN_GLOBAL_ID, (byte) 0x7E)));
+        assertEquals("Fallback parsing failed", e.getMessage());
     }
 
     @Test

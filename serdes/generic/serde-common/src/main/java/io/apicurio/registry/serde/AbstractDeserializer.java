@@ -27,12 +27,14 @@ import io.apicurio.registry.serde.tracing.SerDesTracer;
 import io.opentelemetry.api.trace.Span;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.UncheckedIOException;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
+import java.nio.channels.ClosedByInterruptException;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Arrays;
@@ -184,11 +186,12 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
 
                 result = readData(schema.getParsedSchema(), buffer, start, length);
             } catch (RuntimeException e) {
+                boolean decoding = schema != null;
                 if (recoversFrom(e)) {
-                    // The format recovers from this itself
-                    throw e;
+                    return recoverOrSkip(topic, data, artifactReference, span, e, decoding);
                 }
-                return onUnreadableRecord(topic, artifactReference, span, e, schema != null);
+                return skipOrThrow(topic, artifactReference, span, e,
+                        !decoding && isTransientRegistryFailure(e, true));
             }
 
             if (contractRulesEnabled) {
@@ -225,7 +228,8 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
 
                 result = readData(schema.getParsedSchema(), buffer, start, length);
             } catch (RuntimeException e) {
-                return onUnreadableRecord(topic, artifactReference, span, e, schema != null);
+                return skipOrThrow(topic, artifactReference, span, e,
+                        schema == null && isTransientRegistryFailure(e, true));
             }
 
             if (contractRulesEnabled) {
@@ -237,20 +241,40 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
     }
 
     /**
-     * Skips an unreadable record (logs and returns {@code null}) if on-error is {@code skip} and the failure
-     * is permanent; otherwise rethrows it.
+     * Skips an unreadable record (logs and returns {@code null}) if on-error is {@code skip}, the failure is
+     * permanent and the thread is not interrupted; otherwise rethrows it.
      *
-     * @param decoding whether the failure comes from decoding the payload, which always recurs
+     * @param span the deserialization span, or {@code null} outside one
+     * @param transientFailure whether the record may be readable later
      */
-    private U onUnreadableRecord(String topic, ArtifactReference reference, Span span, RuntimeException e,
-            boolean decoding) {
-        if (!skipUnreadableRecords || !decoding && isTransientRegistryFailure(e, true)) {
-            throw e;
+    private U skipOrThrow(String topic, ArtifactReference reference, Span span, RuntimeException failure,
+            boolean transientFailure) {
+        // An interrupted lookup did not finish, so its failure says nothing about the record
+        if (!skipUnreadableRecords || transientFailure || Thread.currentThread().isInterrupted()) {
+            throw failure;
         }
-        span.recordException(e);
+        if (span != null) {
+            span.recordException(failure);
+        }
         LOG.warning("Skipping a record on topic '" + topic + "' that cannot be deserialized ("
-                + describe(reference) + "): " + e);
+                + describe(reference) + "): " + failure);
         return null;
+    }
+
+    /**
+     * Runs the format's own recovery for a failure it accepted. If that fails too, the record is skipped
+     * only if neither failure is transient: the original failure is judged by the stage it came from
+     * (schema lookup or payload decoding), so a lookup I/O failure is not hidden by the recovery failure.
+     */
+    private U recoverOrSkip(String topic, byte[] data, ArtifactReference reference, Span span,
+            RuntimeException failure, boolean decoding) {
+        try {
+            return recover(topic, data, failure);
+        } catch (RuntimeException recoveryFailure) {
+            boolean transientFailure = !decoding && isTransientRegistryFailure(failure, true)
+                    || isTransientRegistryFailure(recoveryFailure, false);
+            return skipOrThrow(topic, reference, span, recoveryFailure, transientFailure);
+        }
     }
 
     /**
@@ -258,24 +282,28 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
      * on-error is {@code skip} and the failure is not transient, otherwise throws {@code failure}.
      */
     public U handleUnreadableRecord(String topic, RuntimeException failure) {
-        if (!skipUnreadableRecords || isTransientRegistryFailure(failure, false)) {
-            throw failure;
-        }
-        LOG.warning("Skipping a record on topic '" + topic + "' that cannot be deserialized: " + failure);
-        return null;
+        return skipOrThrow(topic, null, null, failure, isTransientRegistryFailure(failure, false));
     }
 
     /**
-     * Whether the format recovers from {@code failure} itself (e.g. the Protobuf fallback). Such failures
-     * are rethrown, not skipped; the format calls {@link #handleUnreadableRecord} if recovery fails.
+     * Whether the format recovers from {@code failure} itself (e.g. the Protobuf fallback). For such a
+     * failure, {@link #recover} is called before the record is failed or skipped.
      */
     protected boolean recoversFrom(RuntimeException failure) {
         return false;
     }
 
     /**
+     * Recovers from a failure that {@link #recoversFrom} accepted, returning the record. Throws if it
+     * cannot recover; the record is then failed or skipped per on-error.
+     */
+    protected U recover(String topic, byte[] data, RuntimeException failure) {
+        throw failure;
+    }
+
+    /**
      * Whether the record may be readable later, so must not be skipped: a registry response other than 404,
-     * or a network failure or timeout, anywhere in the cause or suppressed chain.
+     * a network failure or timeout, or an interruption, anywhere in the cause or suppressed chain.
      *
      * @param anyIoFailure count any {@link IOException}, not only socket/timeout ones (true during lookup)
      */
@@ -306,6 +334,11 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
 
     private static boolean isNetworkFailure(Throwable t, boolean anyIoFailure) {
         if (anyIoFailure && (t instanceof IOException || t instanceof UncheckedIOException)) {
+            return true;
+        }
+        // An interrupted retry backoff or I/O operation (e.g. "Retry interrupted" from the registry client)
+        if (t instanceof InterruptedException || t instanceof InterruptedIOException
+                || t instanceof ClosedByInterruptException) {
             return true;
         }
         // Vert.x is optional, so match its exceptions by package

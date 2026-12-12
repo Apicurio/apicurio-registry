@@ -120,19 +120,19 @@ public class ProtobufDeserializer<U extends Message> extends AbstractDeserialize
             // Both are legitimate transient failures we can recover from.
             // Kiota is already a transitive dependency via the resolver chain, so catching
             // ApiException here is not new coupling.
-            return recover(topic, data, e);
+            return tryFallback(topic, data, e);
         } catch (IllegalStateException e) {
             // ProtobufSchemaParser wraps DescriptorValidationException (missing transitive
             // import, invalid registry descriptor) as IllegalStateException. Only recover
             // from that shape; config/state errors from DefaultSchemaResolver must propagate.
             if (e.getCause() instanceof DescriptorValidationException) {
-                return recover(topic, data, e);
+                return tryFallback(topic, data, e);
             }
             throw e;
         }
     }
 
-    /** Failures the direct-parse fallback handles; they reach it instead of being skipped. */
+    /** Failures the direct-parse fallback handles; they reach it before the record is failed or skipped. */
     @Override
     protected boolean recoversFrom(RuntimeException failure) {
         return fallbackEnabled() && (failure instanceof ApiException || failure instanceof UncheckedIOException
@@ -140,16 +140,10 @@ public class ProtobufDeserializer<U extends Message> extends AbstractDeserialize
                         && failure.getCause() instanceof DescriptorValidationException);
     }
 
-    /** Tries the direct-parse fallback; if that fails too, skips or fails the record per on-error. */
-    private U recover(String topic, byte[] data, RuntimeException originalError) {
-        if (!fallbackEnabled()) {
-            throw originalError;
-        }
-        try {
-            return tryFallback(topic, data, originalError);
-        } catch (RuntimeException fallbackError) {
-            return handleUnreadableRecord(topic, fallbackError);
-        }
+    /** Tries the direct-parse fallback; if that fails too, the record is failed or skipped per on-error. */
+    @Override
+    protected U recover(String topic, byte[] data, RuntimeException failure) {
+        return tryFallback(topic, data, failure);
     }
 
     /**

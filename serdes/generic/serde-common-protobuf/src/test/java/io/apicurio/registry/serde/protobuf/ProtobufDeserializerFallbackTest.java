@@ -10,6 +10,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.ConnectException;
@@ -497,6 +498,24 @@ class ProtobufDeserializerFallbackTest {
         RuntimeException thrown = assertThrows(RuntimeException.class,
                 () -> deserializer.deserializeData("test-topic", wireFormatBytes));
         assertSame(unavailable, thrown.getSuppressed()[0]);
+    }
+
+    /**
+     * Fallback fails after an I/O error while reading the registry response (no socket error): not skipped,
+     * because the lookup may succeed when the record is read again.
+     */
+    @Test
+    void testSkipDoesNotApplyWhenFallbackFailsAfterALookupIoError() throws Exception {
+        byte[] wireFormatBytes = buildApicurioWireFormat(NOT_PROTOBUF, 3, "Test");
+        UncheckedIOException bodyReadFailed = new UncheckedIOException(
+                new EOFException("Premature end of response body"));
+
+        ProtobufDeserializer<DescriptorProtos.FileDescriptorProto> deserializer = createFallbackDeserializer(
+                DescriptorProtos.FileDescriptorProto.class, bodyReadFailed, SKIP);
+
+        RuntimeException thrown = assertThrows(RuntimeException.class,
+                () -> deserializer.deserializeData("test-topic", wireFormatBytes));
+        assertSame(bodyReadFailed, thrown.getSuppressed()[0]);
     }
 
     /**

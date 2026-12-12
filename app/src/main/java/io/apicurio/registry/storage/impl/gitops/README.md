@@ -283,6 +283,7 @@ The status response includes:
 - `lastSuccessfulSync` / `lastSyncAttempt` — timestamps
 - `groupCount`, `artifactCount`, `versionCount` — load statistics
 - `errors` — structured errors from the last failed load, each with `detail`, optional `source` (repo ID), and optional `context` (file path)
+- `warnings` — deprecated data format versions in use, from the last rejected or published load, each with `detail`, `source` (repo ID), `count` (number of files), and `examplePath`
 - `sources` — per-source identifiers (map of source ID → abbreviated commit SHA)
 
 ### Validation Task Lifecycle
@@ -299,8 +300,9 @@ Poll `GET /admin/gitops/validate/{taskId}` to track progress. Task states:
 | `completed` | Finished — check `result` field (`success` or `failure`) |
 | `failed` | An error occurred (sidecar fetch failed, validation error, etc.) |
 
-The response includes `groupCount`, `artifactCount`, `versionCount` on completion,
-and `errors` (array of `{detail, source, context}`) on failure.
+The response includes `groupCount`, `artifactCount`, `versionCount` and `warnings` (array of
+`{detail, source, count, examplePath}`) on completion, and `errors` (array of `{detail, source, context}`)
+on failure. Warnings do not change the `result`.
 
 Tasks are automatically cleaned up: disk resources are freed shortly after completion,
 and the in-memory record expires after the configured TTL (default: 1 hour).

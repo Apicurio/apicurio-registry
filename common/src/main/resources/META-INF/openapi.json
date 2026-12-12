@@ -7989,6 +7989,13 @@
               "$ref": "#/components/schemas/GitOpsError"
             }
           },
+          "warnings": {
+            "description": "Warnings from the last load, for example metadata files that use a deprecated data format version. Warnings do not fail a load. Empty if there were none.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitOpsWarning"
+            }
+          },
           "sources": {
             "description": "Per-source identifiers. Maps source ID (e.g., repository ID, Kubernetes server/namespace) to its current marker (e.g., abbreviated commit SHA, resource version).",
             "type": "object",
@@ -8013,6 +8020,33 @@
           },
           "context": {
             "description": "The file path or location where the error occurred. Absent if the error is not file-specific.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ]
+      },
+      "GitOpsWarning": {
+        "title": "Root Type for GitOpsWarning",
+        "description": "Describes a warning from a GitOps sync or validation. A warning does not fail the sync or the validation.",
+        "type": "object",
+        "properties": {
+          "detail": {
+            "description": "A human-readable description of the warning.",
+            "type": "string"
+          },
+          "source": {
+            "description": "The source ID (e.g., repository ID) that the warning applies to.",
+            "type": "string"
+          },
+          "count": {
+            "description": "Number of metadata files affected.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "examplePath": {
+            "description": "Path of one of the metadata files in the source that use the deprecated version.",
             "type": "string"
           }
         },
@@ -8117,6 +8151,13 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/GitOpsError"
+            }
+          },
+          "warnings": {
+            "description": "Validation warnings. They do not affect `result`. Empty if validation found none.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitOpsWarning"
             }
           }
         },

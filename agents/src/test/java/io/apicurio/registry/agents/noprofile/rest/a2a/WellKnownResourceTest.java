@@ -15,8 +15,11 @@ import io.quarkus.test.junit.TestProfile;
 import io.restassured.RestAssured;
 import io.restassured.specification.RequestSpecification;
 import org.eclipse.microprofile.config.ConfigProvider;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.List;
 
@@ -482,12 +485,44 @@ public class WellKnownResourceTest extends AbstractResourceTestBase {
     }
 
     @Test
-    public void testGetSchemaWithRenamedParam() {
+    public void testGetSchemaWithRenamedParam() throws Exception {
         givenAtRoot()
                 .when()
                 .get("/.well-known/schemas/prompt-template/v1")
                 .then()
                 .statusCode(200);
+
+        String expectedAgentCardSchema;
+        try (InputStream is = getClass().getClassLoader().getResourceAsStream(
+                "io/apicurio/registry/agents/rules/validity/a2a-agent-card-schema.json")) {
+            Assertions.assertNotNull(is,
+                    "Canonical A2A agent-card schema resource should exist on classpath");
+            expectedAgentCardSchema = new String(is.readAllBytes(), StandardCharsets.UTF_8);
+        }
+
+        String actualAgentCardSchema = givenAtRoot()
+                .when()
+                .get("/.well-known/schemas/agent-card/v1")
+                .then()
+                .statusCode(200)
+                .contentType("application/schema+json")
+                .header("Content-Disposition", equalTo("inline; filename=\"agent-card-v1.json\""))
+                .extract().body().asString();
+
+        Assertions.assertEquals(expectedAgentCardSchema, actualAgentCardSchema);
+
+        // Boundary collision test: type=agent, version=card-v1 must not resolve to agent-card-v1
+        givenAtRoot()
+                .when()
+                .get("/.well-known/schemas/agent/card-v1")
+                .then()
+                .statusCode(404);
+
+        givenAtRoot()
+                .when()
+                .get("/.well-known/schemas/agent-card/v2")
+                .then()
+                .statusCode(404);
 
         givenAtRoot()
                 .when()

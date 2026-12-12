@@ -32,7 +32,7 @@ non-obvious line.
 - **Two commands to run it:** `docker compose up -d` then `./demo.sh`. Success is the literal line
   `All checks passed.`
 - **`demo.sh` checks behaviour, not just reachability.** Assert exact status codes and exact values,
-  including the failure cases (409 on a rule violation, 403 on a denial). Each check prints one
+  including the failure cases (400 on a rule violation, 403 on a denial). Each check prints one
   `ok`/`FAIL` line. It must be safe to run twice. CI runs it, so it must not need a browser or input.
 - **One idea per guide step.** Show the API command, its expected output, then the same thing in the
   UI when the UI shows it. End with Clean up, Presenter notes, Troubleshooting and Using other ports.
@@ -53,14 +53,16 @@ non-obvious line.
 ## In CI
 
 Every directory under `examples/` with an executable `demo.sh` and a Compose file runs in CI
-([`verify-examples.yaml`](../.github/workflows/verify-examples.yaml)), in its own job, on every pull
-request that changes an example, the server or the UI, and on every push to `main`:
+([`verify-examples.yaml`](../.github/workflows/verify-examples.yaml)), packed into balanced shards
+by `.github/scripts/shard-examples.sh`, on every pull request that changes an example, the server
+or the UI, and on every push to `main`:
 
 1. `docker compose up -d`, with `REGISTRY_IMAGE`, `REGISTRY_UI_IMAGE` and `MCP_SERVER_IMAGE` set to
-   the images built for the pull request. The job fails first if the stack would run any other
+   the images built for the pull request. The example fails first if the stack would run any other
    Apicurio Registry image. Other images (Keycloak, Kafka, ...) are pulled, with retries.
 2. `./demo.sh`, then `./demo.sh` again. Both must exit 0.
-3. `docker compose down -v`. On failure, the Compose logs are uploaded as an artifact.
+3. `docker compose down -v`. On failure, the Compose logs are uploaded as an artifact and each
+   example's status is listed in the shard's job summary.
 
 There is nothing to register: adding the example is enough. A failure blocks the merge.
 
@@ -72,13 +74,20 @@ saying why:
 | `CI_TIMEOUT_MINUTES` | `20` | Job timeout |
 | `CI_ENABLED` | `true` | `false` skips the example in CI; say why, and prefer fixing it |
 | `CI_NEEDS_BUILD` | `false` | `true` sets up a JDK and the Maven cache, then runs the example's `build.sh` before `demo.sh` |
+| `CI_MATRIX` | none | Space-separated values: one job per value, for an example too long for one job. Each job sets `CI_VARIANT` and `COMPOSE_PROFILES` to its value, so put each variant's services in a Compose profile of that name |
+| `CI_NEEDS_MUTABLE_IMAGE` | `false` | `true` loads this commit's re-augmentable registry image as `REGISTRY_MUTABLE_IMAGE`, for an example that builds an image with its own Java providers from it |
+| `CI_RELEASED_IMAGES` | none | Space-separated `image:tag` values: released Apicurio Registry images the example runs on purpose besides this commit's (for example, the source of a migration). They are exempt from the check that every Apicurio Registry image is this commit's |
+| `CI_SELF_MANAGED` | `false` | `true`: `demo.sh` starts and stops its own containers, for an example that must prepare something first; the runner skips its start step. A self-managed example may have no Compose file at all (for example one that creates a kind cluster): the runner then skips every Compose step, and `demo.sh` must deploy `REGISTRY_IMAGE` and `REGISTRY_UI_IMAGE` |
+| `CI_TOOLCHAINS` | none | Space-separated values of `go`, `node` and `python`: sets up those toolchains before `build.sh`, for an example with clients in other languages. See [`registry-clients`](registry-clients/) |
 | any other key | | Exported to `docker compose` and `demo.sh`, for example `SKIP_LLM=1` |
 
 **Java clients.** Snapshots of the client libraries (SDK, serdes, validation library) are not
 published, so an example with Java code builds it from the checkout. Give it a `build.sh` that runs
 `./mvnw install -Pexamples -pl examples/<name>/<module> -am -DskipTests` from the repository root,
 call it from `demo.sh` when the classes are missing, and set `CI_NEEDS_BUILD=true`. See
-[`rules-and-compatibility`](rules-and-compatibility/) and [`kafka-serdes`](kafka-serdes/).
+[`rules-and-compatibility`](rules-and-compatibility/) and [`kafka-serdes`](kafka-serdes/). The Go,
+Python and TypeScript SDKs are built from the checkout the same way; set `CI_TOOLCHAINS` too, as
+[`registry-clients`](registry-clients/) does.
 
 To run the same check locally against a local build:
 

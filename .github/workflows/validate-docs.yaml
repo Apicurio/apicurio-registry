@@ -9,7 +9,7 @@ name: Validate Docs & Playbook
 on:
   workflow_call: { }
   pull_request:
-    branches: [main, '3.3.x']
+    branches: [main, '3.4.x', '3.3.x']
     paths:
       - 'docs-playbook/**'
 

@@ -41,15 +41,15 @@ jobs:
 
       # JDK is only needed here for mvn versions:set
       - name: Set up JDK 21
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           java-version: '25'
           distribution: 'temurin'
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 24.22.2
+          node-version: 24.24.0
 
       - name: Set up json CLI
         run: npm install -g json
@@ -78,6 +78,7 @@ jobs:
           mvn -s ${{ github.workspace }}/registry/.github/ci-settings.xml versions:set -DnewVersion=${{ github.event.inputs.release-version}} -DgenerateBackupPoms=false -DprocessAllModules=true
 
           sed -i  "s/version\:\s.*/version: \'${{ env.RELEASE_DOCS_VERSION }}\'/g" docs/antora.yml
+          sed -i  "/^prerelease:/d" docs/antora.yml
           sed -i  "5s/\"version\"\:\s\".*\"/\"version\": \"${{ env.RELEASE_DOCS_VERSION }}\"/g" common/src/main/resources/META-INF/openapi.json
 
           # TODO: Operator docs
@@ -153,7 +154,7 @@ jobs:
           ref: ${{ needs.release-prepare.outputs.release-sha }}
 
       - name: Set up JDK 21
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           java-version: '25'
           distribution: 'temurin'
@@ -196,9 +197,9 @@ jobs:
           ref: ${{ needs.release-prepare.outputs.release-sha }}
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 24.22.2
+          node-version: 24.24.0
 
       - name: Build Registry UI
         working-directory: ui
@@ -236,7 +237,7 @@ jobs:
           ref: ${{ needs.release-prepare.outputs.release-sha }}
 
       - name: Set up GraalVM
-        uses: graalvm/setup-graalvm@f70bc8032f90a104502824a54bcb94b6f01715bc # v1
+        uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1
         with:
           java-version: '25'
           distribution: 'graalvm-community'
@@ -303,7 +304,7 @@ jobs:
           done
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           name: ${{ github.event.inputs.release-version }}
           tag_name: ${{ github.event.inputs.release-version }}
@@ -327,10 +328,25 @@ jobs:
           echo "SNAPSHOT_UI_VERSION=${MAJOR}.${MINOR}.${NEXT_PATCH}-Dev" >> $GITHUB_ENV
           echo "NEXT_VERSION=${NEXT_VERSION}" >> $GITHUB_ENV
 
+          # A minor release (X.Y.0 from main) starts the X.Y.x maintenance branch at
+          # X.Y.1-SNAPSHOT and moves main to the next minor, X.(Y+1).0-SNAPSHOT: patch
+          # releases carry fixes only, so main's features must not go into X.Y.1.
+          if [ "${{ github.event.inputs.branch }}" = "main" ] && [ "$PATCH" = "0" ]; then
+            NEXT_MINOR=$((MINOR + 1))
+            echo "MINOR_RELEASE=true" >> $GITHUB_ENV
+            echo "MAINT_BRANCH=${MAJOR}.${MINOR}.x" >> $GITHUB_ENV
+            echo "MAIN_NEXT_VERSION=${MAJOR}.${NEXT_MINOR}.0" >> $GITHUB_ENV
+            echo "MAIN_SNAPSHOT_VERSION=${MAJOR}.${NEXT_MINOR}.0-SNAPSHOT" >> $GITHUB_ENV
+            echo "MAIN_SNAPSHOT_DOCS_VERSION=${MAJOR}.${NEXT_MINOR}.x" >> $GITHUB_ENV
+            echo "MAIN_SNAPSHOT_UI_VERSION=${MAJOR}.${NEXT_MINOR}.0-Dev" >> $GITHUB_ENV
+          else
+            echo "MINOR_RELEASE=false" >> $GITHUB_ENV
+          fi
+
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 24.22.2
+          node-version: 24.24.0
 
       - name: Set up json CLI
         run: npm install -g json
@@ -348,71 +364,57 @@ jobs:
           git branch --set-upstream-to=origin/${{ github.event.inputs.branch }}
           git pull
 
-      - name: Update Snapshot Version ${{ env.SNAPSHOT_VERSION }}
+      - name: Update Snapshot Versions
         run: |
+          set -euo pipefail
           cd registry
-          mvn -s ${{ github.workspace }}/registry/.github/ci-settings.xml versions:set -DnewVersion=${{ env.SNAPSHOT_VERSION }} -DgenerateBackupPoms=false -DprocessAllModules=true
 
-          sed -i  "s/version\:\s.*/version: \'${{ env.SNAPSHOT_DOCS_VERSION }}\'/g" docs/antora.yml
-          sed -i  "5s/\"version\"\:\s\".*\"/\"version\": \"${{ env.SNAPSHOT_DOCS_VERSION }}\"/g" common/src/main/resources/META-INF/openapi.json
+          # Sets the development version on the checked-out branch: <maven> <docs> <ui> <python> <prerelease>
+          bump() {
+            local maven="$1" docs="$2" ui="$3" python="$4" prerelease="$5"
+            mvn -s ${{ github.workspace }}/registry/.github/ci-settings.xml versions:set -DnewVersion="$maven" -DgenerateBackupPoms=false -DprocessAllModules=true
 
-          # TODO: Operator docs
-
-          sed -i "s/^version.*/version \= \"${{ env.NEXT_VERSION }}\"/" python-sdk/pyproject.toml
-
-          pushd ui
-          npm version ${{ env.SNAPSHOT_UI_VERSION }} --allow-same-version
-          popd
-
-          pushd ui/ui-app
-          npm version ${{ env.SNAPSHOT_UI_VERSION }} --allow-same-version
-          json -I -f package.json -e "this.dependencies[\"@apicurio/apicurio-registry-sdk\"]=\"${{ env.SNAPSHOT_UI_VERSION }}\""
-          popd
-
-          pushd ui/ui-docs
-          npm version ${{ env.SNAPSHOT_UI_VERSION }} --allow-same-version
-          popd
-
-          pushd ui/ui-editors
-          npm version ${{ env.SNAPSHOT_UI_VERSION }} --allow-same-version
-          popd
-
-          pushd ui/tests
-          npm version ${{ env.SNAPSHOT_UI_VERSION }} --allow-same-version
-          popd
-
-          pushd typescript-sdk
-          npm version ${{ env.SNAPSHOT_UI_VERSION }} --allow-same-version
-          popd
-
-      - name: Create maintenance branch for previous minor
-        if: github.event.inputs.branch == 'main'
-        run: |
-          cd registry
-          RELEASE_VERSION="${{ github.event.inputs.release-version }}"
-          MAJOR=$(echo "$RELEASE_VERSION" | awk -F '[.-]' '{print $1}')
-          MINOR=$(echo "$RELEASE_VERSION" | awk -F '[.-]' '{print $2}')
-          PATCH=$(echo "$RELEASE_VERSION" | awk -F '[.-]' '{print $3}')
-
-          if [ "$PATCH" = "0" ] && [ "$MINOR" -gt "0" ]; then
-            PREV_MINOR=$((MINOR - 1))
-            MAINT_BRANCH="${MAJOR}.${PREV_MINOR}.x"
-            # Find the latest tag for the previous minor
-            PREV_TAG=$(git tag -l "${MAJOR}.${PREV_MINOR}.*" --sort=-v:refname | head -1)
-            if [ -n "$PREV_TAG" ] && ! git ls-remote --exit-code origin "refs/heads/$MAINT_BRANCH" > /dev/null 2>&1; then
-              echo "Creating maintenance branch $MAINT_BRANCH from tag $PREV_TAG"
-              git branch "$MAINT_BRANCH" "$PREV_TAG"
-              git push origin "$MAINT_BRANCH"
-            else
-              echo "Maintenance branch $MAINT_BRANCH already exists or no previous tag found, skipping"
+            sed -i  "s/version\:\s.*/version: \'$docs\'/g" docs/antora.yml
+            # An unreleased docs version is marked prerelease; the release step removes it again.
+            sed -i  "/^prerelease:/d" docs/antora.yml
+            if [ "$prerelease" = "true" ]; then
+              sed -i "/^version:/a prerelease: true" docs/antora.yml
             fi
-          fi
+            sed -i  "5s/\"version\"\:\s\".*\"/\"version\": \"$docs\"/g" common/src/main/resources/META-INF/openapi.json
 
-      - name: Commit Snapshot Version ${{ env.SNAPSHOT_VERSION }}
-        run: |
-          cd registry
-          git add .
-          git commit -m "Automated update to next Snapshot Version: ${{ env.SNAPSHOT_VERSION }}"
+            # TODO: Operator docs
+
+            sed -i "s/^version.*/version \= \"$python\"/" python-sdk/pyproject.toml
+
+            for dir in ui ui/ui-app ui/ui-docs ui/ui-editors ui/tests typescript-sdk; do
+              (cd "$dir" && npm version "$ui" --allow-same-version)
+            done
+            (cd ui/ui-app && json -I -f package.json -e "this.dependencies[\"@apicurio/apicurio-registry-sdk\"]=\"$ui\"")
+          }
+
+          if [ "$MINOR_RELEASE" = "true" ]; then
+            # The maintenance branch starts from the release commit, so it carries none of the
+            # changes merged to main while the release was running.
+            if git ls-remote --exit-code origin "refs/heads/$MAINT_BRANCH" > /dev/null 2>&1; then
+              echo "Maintenance branch $MAINT_BRANCH already exists, leaving it unchanged"
+            else
+              echo "Creating maintenance branch $MAINT_BRANCH from ${{ github.event.inputs.release-version }}"
+              git checkout -b "$MAINT_BRANCH" "${{ needs.release-prepare.outputs.release-sha }}"
+              bump "$SNAPSHOT_VERSION" "$SNAPSHOT_DOCS_VERSION" "$SNAPSHOT_UI_VERSION" "$NEXT_VERSION" false
+              git add .
+              git commit -m "Automated update to next Snapshot Version: $SNAPSHOT_VERSION"
+              git push origin "$MAINT_BRANCH"
+            fi
+
+            git checkout "${{ github.event.inputs.branch }}"
+            bump "$MAIN_SNAPSHOT_VERSION" "$MAIN_SNAPSHOT_DOCS_VERSION" "$MAIN_SNAPSHOT_UI_VERSION" "$MAIN_NEXT_VERSION" true
+            git add .
+            git commit -m "Automated update to next Snapshot Version: $MAIN_SNAPSHOT_VERSION"
+          else
+            bump "$SNAPSHOT_VERSION" "$SNAPSHOT_DOCS_VERSION" "$SNAPSHOT_UI_VERSION" "$NEXT_VERSION" false
+            git add .
+            git commit -m "Automated update to next Snapshot Version: $SNAPSHOT_VERSION"
+          fi
           git push
 
   # Slack: see "Notifications" in .github/workflows/README.md.

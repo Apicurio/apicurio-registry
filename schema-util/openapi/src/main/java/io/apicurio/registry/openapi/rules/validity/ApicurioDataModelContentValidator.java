@@ -48,7 +48,7 @@ public abstract class ApicurioDataModelContentValidator extends AbstractContentV
         }
 
         if (level == ValidityLevel.FULL) {
-            List<ValidationProblem> problems = Library.validate(document, null);
+            List<ValidationProblem> problems = validateDocument(document);
             if (!problems.isEmpty()) {
                 Set<RuleViolation> causes = problems.stream()
                         .map(problem -> new RuleViolation(problem.message, problem.nodePath.toString()))
@@ -59,6 +59,16 @@ public abstract class ApicurioDataModelContentValidator extends AbstractContentV
                         RuleType.VALIDITY, level.name(), causes);
             }
         }
+    }
+
+    /**
+     * Runs semantic validation on the parsed data model document.
+     *
+     * @param document the parsed document
+     * @return list of validation problems found
+     */
+    protected List<ValidationProblem> validateDocument(Document document) {
+        return Library.validate(document, null);
     }
 
     /**

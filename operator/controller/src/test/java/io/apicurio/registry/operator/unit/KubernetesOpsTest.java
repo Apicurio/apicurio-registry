@@ -2,12 +2,18 @@ package io.apicurio.registry.operator.unit;
 
 import io.apicurio.registry.operator.EnvironmentVariables;
 import io.apicurio.registry.operator.api.v1.ApicurioRegistry3;
+import io.apicurio.registry.operator.api.v1.status.ConditionStatus;
 import io.apicurio.registry.operator.feat.KubernetesOps;
 import io.apicurio.registry.operator.resource.ResourceFactory;
+import io.apicurio.registry.operator.status.StatusManager;
+import io.apicurio.registry.operator.status.ValidationErrorConditionManager;
 import io.fabric8.kubernetes.api.model.EnvVar;
+import io.javaoperatorsdk.operator.api.reconciler.Context;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Proxy;
 import java.util.LinkedHashMap;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -131,12 +137,65 @@ public class KubernetesOpsTest {
     void testNamespaceDefaultsToPrimaryNamespace() {
         var registry = deserialize("k8s/examples/kubernetesops/example-default.yaml");
         assertThat(KubernetesOps.getNamespace(registry)).isEqualTo("test-ns");
+        assertThat(KubernetesOps.isCrossNamespace(registry)).isFalse();
+        assertThat(KubernetesOps.isEnabled(registry)).isTrue();
     }
 
     @Test
-    void testCustomNamespace() {
+    void testSameNamespaceExplicitlyConfigured() {
+        var registry = deserialize("k8s/examples/kubernetesops/example-basic.yaml");
+        try {
+            var envVars = new LinkedHashMap<String, EnvVar>();
+            KubernetesOps.configureKubernetesOps(registry, envVars);
+
+            assertThat(KubernetesOps.isCrossNamespace(registry)).isFalse();
+            assertThat(KubernetesOps.isEnabled(registry)).isTrue();
+            assertThat(KubernetesOps.getNamespace(registry)).isEqualTo("apicurio");
+            assertThat(envVars.get(EnvironmentVariables.APICURIO_KUBERNETESOPS_NAMESPACE).getValue())
+                    .isEqualTo("apicurio");
+            assertThat(StatusManager.get(registry)
+                    .getConditionManager(ValidationErrorConditionManager.class).hasErrors()).isFalse();
+        } finally {
+            StatusManager.clean(registry);
+        }
+    }
+
+    @Test
+    void testCrossNamespaceRejected() {
         var registry = deserialize("k8s/examples/kubernetesops/example-custom-namespace.yaml");
-        assertThat(KubernetesOps.getNamespace(registry)).isEqualTo("configmaps-ns");
+        try {
+            assertThat(KubernetesOps.isCrossNamespace(registry)).isTrue();
+            assertThat(KubernetesOps.isEnabled(registry)).isFalse();
+            assertThat(KubernetesOps.getNamespace(registry)).isEqualTo("test-ns");
+
+            var envVars = new LinkedHashMap<String, EnvVar>();
+            KubernetesOps.configureKubernetesOps(registry, envVars);
+
+            assertThat(envVars).isEmpty();
+            var validationManager = StatusManager.get(registry)
+                    .getConditionManager(ValidationErrorConditionManager.class);
+            assertThat(validationManager.hasErrors()).isTrue();
+
+            var updated = StatusManager.get(registry).applyStatus(registry, emptyContext());
+            var validationCondition = updated.getStatus().getConditions().stream()
+                    .filter(c -> "ValidationError".equals(c.getType()))
+                    .findFirst()
+                    .orElseThrow();
+            assertThat(validationCondition.getStatus()).isEqualTo(ConditionStatus.TRUE);
+            assertThat(validationCondition.getMessage())
+                    .contains("configmaps-ns")
+                    .contains("test-ns");
+        } finally {
+            StatusManager.clean(registry);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private Context<ApicurioRegistry3> emptyContext() {
+        return (Context<ApicurioRegistry3>) Proxy.newProxyInstance(
+                Context.class.getClassLoader(),
+                new Class<?>[]{Context.class},
+                (proxy, method, args) -> "getSecondaryResources".equals(method.getName()) ? Set.of() : null);
     }
 
     private ApicurioRegistry3 deserialize(String path) {

@@ -155,9 +155,13 @@ public class AppDeploymentResource extends CRUDKubernetesDependentResource<Deplo
                         case POSTGRESQL, MYSQL -> SqlStorage.configureDatasource(primary, envVars);
                         case KAFKASQL -> KafkaSql.configureKafkaSQL(primary, deployment, envVars);
                         case KUBERNETESOPS -> {
-                            KubernetesOps.configureKubernetesOps(primary, envVars);
-                            deployment.getSpec().getTemplate().getSpec()
-                                    .setServiceAccountName(KubernetesOps.getServiceAccountName(primary));
+                            if (KubernetesOps.isCrossNamespace(primary)) {
+                                KubernetesOps.recordCrossNamespaceError(primary);
+                            } else {
+                                KubernetesOps.configureKubernetesOps(primary, envVars);
+                                deployment.getSpec().getTemplate().getSpec()
+                                        .setServiceAccountName(KubernetesOps.getServiceAccountName(primary));
+                            }
                         }
                         case GITOPS -> GitOps.configureGitOps(primary, deployment, envVars);
                     }

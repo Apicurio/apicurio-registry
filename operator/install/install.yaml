@@ -3910,10 +3910,7 @@ spec:
                             type: string
                           namespace:
                             description: Kubernetes namespace to watch for ConfigMaps.
-                              Must match the namespace of the ApicurioRegistry3 CR
-                              (or be omitted, in which case it defaults to the CR's
-                              namespace). Cross-namespace values are not supported
-                              and will be rejected with a validation error.
+                              Defaults to the namespace of the registry deployment.
                             type: string
                           refreshEvery:
                             description: How often to poll for ConfigMap changes.
@@ -4062,7 +4059,7 @@ spec:
                 properties:
                   enabled:
                     description: |
-                      Indicates whether the operator should deploy the OpenShift Console Plugin component. Defaults to `false`. Requires operator-level opt-in (`apicurio.operator.console-plugin.enabled=true`) and the CR to reside in an allowed namespace (the operator's namespace by default).
+                      Indicates whether the operator should deploy the OpenShift Console Plugin component. Defaults to `false`.
                     type: boolean
                 type: object
               ui:

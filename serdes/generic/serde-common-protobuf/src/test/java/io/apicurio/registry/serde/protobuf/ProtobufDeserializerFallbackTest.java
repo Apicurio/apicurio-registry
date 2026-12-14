@@ -56,14 +56,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ProtobufDeserializerFallbackTest {
 
     private final List<ProtobufDeserializer<?>> openDeserializers = new ArrayList<>();
+    private OpenTelemetrySdk otelSdk;
 
     @AfterEach
     void closeDeserializers() {
-        for (ProtobufDeserializer<?> d : openDeserializers) {
-            d.close();
+        try {
+            for (ProtobufDeserializer<?> d : openDeserializers) {
+                d.close();
+            }
+            openDeserializers.clear();
+        } finally {
+            // In a finally block: a failing close() must not leave this test's SDK registered as
+            // the JVM-wide global, which would flip every later class in the fork from no-op to
+            // real tracing. resetForTest() only clears the reference, so shut the SDK down too.
+            if (otelSdk != null) {
+                otelSdk.close();
+                otelSdk = null;
+            }
+            GlobalOpenTelemetry.resetForTest();
         }
-        openDeserializers.clear();
-        GlobalOpenTelemetry.resetForTest();
     }
 
     // =========================================================================
@@ -415,11 +426,15 @@ class ProtobufDeserializerFallbackTest {
     // Helpers
     // =========================================================================
 
-    /** Registers a global OpenTelemetry SDK that records finished spans in memory. */
-    private static InMemorySpanExporter installSpanExporter() {
+    /**
+     * Registers a global OpenTelemetry SDK that records finished spans in memory. The SDK is kept
+     * so {@link #closeDeserializers()} can shut it down; resetting the global alone would leave the
+     * tracer provider and its span processor running.
+     */
+    private InMemorySpanExporter installSpanExporter() {
         GlobalOpenTelemetry.resetForTest();
         InMemorySpanExporter spanExporter = InMemorySpanExporter.create();
-        OpenTelemetrySdk.builder()
+        otelSdk = OpenTelemetrySdk.builder()
                 .setTracerProvider(SdkTracerProvider.builder()
                         .addSpanProcessor(SimpleSpanProcessor.create(spanExporter)).build())
                 .buildAndRegisterGlobal();

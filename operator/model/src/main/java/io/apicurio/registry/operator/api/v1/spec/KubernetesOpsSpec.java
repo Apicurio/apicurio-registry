@@ -47,9 +47,7 @@ public class KubernetesOpsSpec {
     @Deprecated
     @JsonProperty("namespace")
     @JsonPropertyDescription("""
-            Kubernetes namespace to watch for ConfigMaps. Must match the namespace of the ApicurioRegistry3 CR \
-            (or be omitted, in which case it defaults to the CR's namespace). Cross-namespace values are not \
-            supported and will be rejected with a validation error.""")
+            Kubernetes namespace to watch for ConfigMaps. Defaults to the namespace of the registry deployment.""")
     @JsonSetter(nulls = SKIP)
     private String namespace;
 

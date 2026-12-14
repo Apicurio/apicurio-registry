@@ -40,6 +40,11 @@ public class KubernetesOpsSpec {
     @JsonSetter(nulls = SKIP)
     private String registryId;
 
+    /**
+     * @deprecated Cross-namespace ConfigMap watching is not supported. Omit this field to default to the
+     *             CR's own namespace.
+     */
+    @Deprecated
     @JsonProperty("namespace")
     @JsonPropertyDescription("""
             Kubernetes namespace to watch for ConfigMaps. Defaults to the namespace of the registry deployment.""")

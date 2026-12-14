@@ -83,6 +83,8 @@ entries:
     package: ${PLACEHOLDER_PACKAGE_NAME}
     name: 3.3.x
     entries:
+      - name: apicurio-registry-3.v3.3.7
+        replaces: apicurio-registry-3.v3.3.6
       - name: apicurio-registry-3.v3.3.6
         replaces: apicurio-registry-3.v3.3.5
       - name: apicurio-registry-3.v3.3.5
@@ -164,3 +166,5 @@ entries:
     image: quay.io/apicurio/apicurio-registry-3-operator-bundle:3.4.0
   - schema: olm.bundle
     image: quay.io/apicurio/apicurio-registry-3-operator-bundle:3.4.1
+  - schema: olm.bundle
+    image: quay.io/apicurio/apicurio-registry-3-operator-bundle:3.3.7

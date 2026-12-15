@@ -23,8 +23,6 @@ Configure {registry} to use a Git repository as the source of registry data. Wit
 [role="_abstract"]
 GitOps storage is a read-only storage variant that loads registry data from a Git repository. You declare the desired state of the registry in files, and the registry serves that state, so all changes flow through your Git workflow with reviews, history, and rollbacks.
 
-IMPORTANT: GitOps storage is an *experimental* feature. You must enable the experimental features gate (`APICURIO_FEATURES_EXPERIMENTAL_ENABLED=true`) to use it.
-
 *Architecture*
 
 GitOps storage uses a polling-based architecture with blue-green database switching:
@@ -79,10 +77,10 @@ Each metadata file declares its kind and the version of the data format with a `
 | Registry configuration. Fields: `registryId`, `globalRules` (list of `ruleType` and `config` pairs), `properties`, and `peers` (list of peer registries; see below). The `registryId` value must match the `apicurio.polling-storage.id` property of the registry instance.
 
 | `group-v1`
-| An artifact group. Fields: `registryIds` (list), `groupId`, `description`, `labels`, `owner`, `artifactsType`, `rules`, `createdOn`, and `modifiedOn`. Every group that an artifact references must be declared by a `group-v1` file; the registry does not create groups automatically.
+| An artifact group. Fields: `registryIds` (list), `groupId`, `description`, `labels`, `owner`, `artifactsType`, `rules`, `createdOn`, and `modifiedOn`. Non-default groups referenced by an artifact must be declared in a `group-v1` file; no group file is allowed for the default group (rules that apply to the default group must be configured as global rules in the registry configuration file).
 
 | `artifact-v1`
-| An artifact with its versions declared inline. Fields: `registryIds`, `groupId`, `artifactId`, `artifactType` (optional), `name`, `description`, `labels`, `owner`, `createdOn`, `modifiedOn`, `rules`, `validatedUpTo`, and `versions`. Each version has `version`, `state`, and `content`, where `content` is a relative path to a schema file. A version can also have `name`, `description`, `labels`, `owner`, `globalId`, `createdOn`, `modifiedOn`, and `contentMetadata`, which is a relative path to a `content-v1` file.
+| An artifact with its versions declared inline. Fields: `registryIds`, `groupId` (optional; defaults to `default`), `artifactId`, `artifactType` (required when `versions` is omitted or empty), `name`, `description`, `labels`, `owner`, `createdOn`, `modifiedOn`, `rules`, `validatedUpTo`, and `versions` (optional). Each version has `version`, `state`, and `content`, where `content` is a relative path to a schema file. A version can also have `name`, `description`, `labels`, `owner`, `globalId`, `createdOn`, `modifiedOn`, and `contentMetadata`, which is a relative path to a `content-v1` file.
 
 | `content-v1`
 | Optional content metadata, for explicit content identifiers and references. Fields: `contentId`, `content` (relative path to the schema file), and `references` (list of entries with `groupId`, `artifactId`, `version`, and `name`).
@@ -90,7 +88,7 @@ Each metadata file declares its kind and the version of the data format with a `
 
 GitOps storage and KubernetesOps storage share one data format. The KubernetesOps field reference lists the type and description of each field except `createdOn`, `modifiedOn`, and `validatedUpTo`. The rules later in this section describe those three fields.
 
-The following example declares a registry configuration, a group, and an artifact. All three files are required: a load that references an undeclared group fails, and the registry does not become ready.
+The following example declares a registry configuration, a group, and an artifact. Non-default groups must be declared in a `group-v1` file: a load that references an undeclared non-default group fails, and the registry does not become ready.
 
 [source,yaml]
 ----
@@ -189,6 +187,50 @@ ifdef::service-registry-downstream[]
 endif::[]
 
 
+[id="gitops-pinning-deterministic-ids_{context}"]
+== Pinning deterministic content and global IDs
+
+:_mod-docs-content-type: CONCEPT
+
+[role="_abstract"]
+When a `content-v1` file omits `contentId`, or an `artifact-v1` version omits `globalId`, the registry generates one deterministically from the content or from the artifact's coordinates, as long as `apicurio.polling-storage.deterministic-ids-enabled` (the default) is `true`. The same input always generates the same ID, so this is reproducible across registries and restarts. This is a convenience: it saves you from assigning and tracking IDs yourself for every version, which is why it's the default.
+
+It matters once a client has actually used a generated ID. The default serializer configuration embeds `contentId`/`globalId` into every message it produces, so a message that exists with one of these IDs inside it has to keep resolving to the same content indefinitely. (Serializers that use the group/artifact/version coordinates instead, through the `GAV` ID handling strategy, don't depend on the generated IDs at all, and aren't affected by anything in this section.) The generator's algorithm is a compatibility contract for that reason, and while we take care to keep it stable and will document any changes in release notes, we can't guarantee that an unintended change our tests miss wouldn't occur. `contentId` specifically is generated from the content *as stored*, which for some schema files means after an internal YAML-to-JSON conversion step, not from your file's bytes as committed (see "Which files this affects" below) -- a dependency upgrade that changes that conversion's output could regenerate different IDs for the same logical content without us intending it to.
+
+[IMPORTANT]
+====
+If the generator's output for existing content ever changes, every message already produced with the old ID would need to keep resolving using that old value, and pinning IDs explicitly, as described below, is the only way to make a given version's ID permanently independent of the generator. Read the release notes carefully before every upgrade for anything affecting generated IDs, and make pinning a regular practice, at least before you upgrade to a new version, rather than something you only do when a change is called out.
+====
+
+=== Which files this affects
+
+The risk above only applies to content stored as genuine YAML syntax that isn't already a JSON object or XML document. Most schema files (`.avsc`, `.json`, and `.yaml`/`.yml` files that already contain a JSON object) are unaffected, since the registry hashes them as committed. To check whether a specific version is affected, look at its content as stored in the repository: if it starts with `{` or `<`, it's unaffected; if it's written in plain YAML key-value syntax with no such starting character, the registry converts it before hashing, and you should treat that version's `contentId` as part of what you pin. If you're unsure, pinning costs little, so when in doubt, pin it.
+
+=== Pinning procedure
+
+It's good practice to pin a version's IDs explicitly once you've started relying on them, even when release notes don't call out a change to the generator -- not because we expect to change it carelessly, but because pinning removes the dependency entirely, for good, with little effort. Consider doing it in particular before a minor-version upgrade.
+
+. For each artifact version that doesn't already have an explicit ID, look up its current `contentId` and `globalId`. The version metadata endpoint returns both:
++
+[source,bash]
+----
+$ curl http://localhost:8080/apis/registry/v3/groups/my-schemas/artifacts/order-event/versions/1.0.0
+----
++
+or use the CLI:
++
+[source,bash]
+----
+$ acr version get 1.0.0 -g my-schemas -a order-event
+----
+
+. Add the returned values to the corresponding files in your GitOps repository: `contentId` in the version's `content-v1` file (create one if the version doesn't have one yet, and point the artifact version's `contentMetadata` field at it), and `globalId` directly on the artifact version entry in its `artifact-v1` file.
+
+. Commit and push. On the next load, the registry uses your explicit values instead of generating them, so they're fixed from that point on regardless of any future change to the generator.
+
+This is a one-time, per-version action: once an ID is explicit in the repository, it no longer depends on the generator at all.
+
+
 [id="gitops-data-format-versions_{context}"]
 == GitOps data format versions
 
@@ -247,6 +289,65 @@ Before you convert, check which registry instances read the repository:
 * To roll back to a {registry} release that doesn't read `v1`, revert the conversion commit.
 
 
+[id="gitops-accepted-repository-states_{context}"]
+== Accepted repository states and validation rules
+
+:_mod-docs-content-type: CONCEPT
+
+[role="_abstract"]
+The GitOps loader enforces strict validation rules before committing changes to the registry. Understanding these rules ensures that repository states are accepted without causing synchronization errors.
+
+=== Core acceptance rule
+
+The fundamental principle governing the GitOps loader is:
+
+[NOTE]
+====
+The loader accepts a repository state if a user could produce the same registry state deliberately through the REST API. It rejects anything that the REST API would not allow a user to produce.
+====
+
+When a repository state fails validation:
+
+* The entire load operation is aborted.
+* No changes are made to the live registry state (the atomic blue-green database swap does not occur).
+* The registry continues serving the last known-good state.
+* The error details are reported through the `/admin/gitops/status` endpoint (and reflected in the `syncState: ERROR`).
+
+=== Specific acceptance and rejection rules
+
+Implicit default group::
+The `default` group is built-in and implicit:
+* Artifacts that omit `groupId` or specify `groupId: default` automatically belong to the default group without requiring any group metadata file.
+* You cannot define a `group-v1` (or `group-v0`) file for `groupId: default`. Any group file configuring the default group is rejected because the REST API does not allow creating or configuring the default group.
+* To configure rules that apply to artifacts in the default group, define them as `globalRules` in the registry configuration file (`registry-v1`).
+
+Artifacts without versions::
+Artifacts can be declared without versions (metadata-only artifacts):
+* If `versions` is omitted or empty, the artifact *must* specify `artifactType` explicitly (for example, `artifactType: OPENAPI`).
+* Metadata-only artifacts without `artifactType` are rejected because content-based type inference is impossible without versions.
+
+Empty content files::
+Empty (zero-byte) content files are not allowed for any artifact version:
+* A schema file referenced by a version cannot be empty. If a version references a zero-byte file, the load fails with an error.
+
+Dangling references and integrity rules::
+Reference resolution depends on whether an integrity rule is active:
+* When an `INTEGRITY` rule is configured (at the global level, the group level, or at the artifact level) with `FULL` integrity, the rule requires references to resolve to valid target artifacts and versions.
+* If no `INTEGRITY` rule applies (or if configured with levels that permit dangling references, such as `NO_DUPLICATES`), references to non-existent artifacts are permitted (matching REST API semantics).
+
+Custom branches::
+The `v1` (and `v0`) repository data format does not support custom branch declarations:
+* The loader automatically maintains the system-defined `latest` branch for each artifact, pointing to the highest non-draft version.
+
+Duplicate artifact coordinates::
+When multiple repositories are configured for a single registry instance, each artifact (`groupId:artifactId`) must be defined in exactly one repository. Defining the same artifact coordinates across multiple repositories causes the load to fail. Within a single repository, each artifact must be defined in a single metadata file.
+
+Rule validation and `validatedUpTo`::
+When rules (`VALIDITY`, `COMPATIBILITY`, `INTEGRITY`) are configured, the loader evaluates them before switching to the new data:
+* Rules are applied to versions at write time, not retroactively across historical versions. By default, the loader validates only the latest version of an artifact against its predecessors.
+* You can set `validatedUpTo` to a version identifier on an artifact to indicate that versions up to and including that version have already passed rule validation. The loader then validates only subsequent versions. If `validatedUpTo` does not match any declared version, all versions are validated.
+
+
 [id="configuring-gitops-storage-single-repository_{context}"]
 == Configuring GitOps storage with a single repository
 
@@ -267,7 +368,6 @@ You can configure {registry} to load its data from a single Git repository that 
 ----
 APICURIO_STORAGE_KIND=gitops
 APICURIO_POLLING_STORAGE_ID=main
-APICURIO_FEATURES_EXPERIMENTAL_ENABLED=true
 ----
 . Mount the local clone of the repository into the registry container at `/repos/default`. A read-only mount is sufficient for serving content, because the registry does not write to the repository. If you use dry-run validation, mount the workspace writable instead, because the registry writes validation request files under the workspace directory. The mount path is the workspace directory (`apicurio.gitops.workspace`, default `/repos`) combined with the repository directory name (`apicurio.gitops.repo.dir`, default `default`).
 +
@@ -287,7 +387,7 @@ volumes:
 $ curl http://localhost:8080/apis/registry/v3/admin/gitops/status
 ----
 +
-The registry reports not ready on its readiness probe until the first load succeeds. After the first successful load, it stays ready even if a later load fails, and it keeps serving the last successfully loaded data. With the default poll and debounce settings, expect a new commit to become visible after roughly 20 to 30 seconds.
+The registry reports not ready on its readiness probe until the first load succeeds. After the first successful load, it stays ready as long as the sync source keeps being pollable at all, even if a later load fails on bad data (that's surfaced through `/admin/gitops/status`'s errors instead, since the previously loaded data is still valid and still served) or if nothing has changed to load in a while (normal when the source is simply idle). If the sync source itself stops responding to polls for longer than `apicurio.polling-storage.stale-after-duration` (three times the sum of the poll period and the debounce max-wait period, by default) -- for example a dead sync sidecar, or an unreachable Git remote -- the registry reports not ready again, so a Kubernetes readiness probe stops routing traffic to it until syncing recovers. This does not affect liveness: a stale sync source doesn't restart the pod, since a restart wouldn't fix an external problem like a dead sidecar. Set `apicurio.polling-storage.stale-readiness-enabled` to `false` to disable this check entirely and always report ready once the initial load has completed, if you'd rather keep serving the last successfully loaded data regardless of how long ago it synced. With the default poll and debounce settings, expect a new commit to become visible after roughly 20 to 30 seconds.
 
 ifndef::service-registry-downstream[]
 [role="_additional-resources"]
@@ -507,8 +607,6 @@ endif::[]
 [role="_abstract"]
 You configure GitOps storage with {registry} configuration properties for the registry and with environment variables for the GitOps sync container.
 
-All GitOps storage properties are experimental and require `apicurio.features.experimental.enabled=true`.
-
 .Registry configuration properties
 [cols="3,2,3", options="header"]
 |===
@@ -575,6 +673,14 @@ All GitOps storage properties are experimental and require `apicurio.features.ex
 | `apicurio.polling-storage.debounce.max-wait-period` (`APICURIO_POLLING_STORAGE_DEBOUNCE_MAX_WAIT_PERIOD`)
 | `PT90S`
 | Maximum time to wait for changes to settle before a load is forced. `PT0S` means no maximum.
+
+| `apicurio.polling-storage.stale-after-duration` (`APICURIO_POLLING_STORAGE_STALE_AFTER_DURATION`)
+| 3 times the sum of `poll-period` and `debounce.max-wait-period` (`PT5M` under the other stock defaults)
+| How long the registry may go without a successful poll of the sync source before its readiness probe reports not ready. Scales automatically with the poll period and debounce max-wait period unless set explicitly.
+
+| `apicurio.polling-storage.stale-readiness-enabled` (`APICURIO_POLLING_STORAGE_STALE_READINESS_ENABLED`)
+| `true`
+| Whether `apicurio.polling-storage.stale-after-duration` affects the readiness probe at all. Set to `false` to always report ready once the initial load has completed, and keep serving the last successfully loaded data indefinitely, regardless of how long ago the sync source was last reachable.
 
 | `apicurio.polling-storage.file-suffixes` (`APICURIO_POLLING_STORAGE_FILE_SUFFIXES`)
 | `registry,ar`
@@ -673,6 +779,8 @@ All GitOps storage properties are experimental and require `apicurio.features.ex
 
 [role="_abstract"]
 The registry provides administrative REST endpoints for GitOps storage under the `/apis/registry/v3/admin/gitops` path. The endpoints return an HTTP `409` response when a different storage variant is active.
+
+When role-based authorization is enabled, `GET /admin/gitops/status` requires read access, and all other GitOps endpoints require the `sr-admin` role. In {registry} 3.3, listing validation tasks and reading a validation task required only read access.
 
 .GitOps management endpoints
 [cols="3,1,3", options="header"]
@@ -802,11 +910,91 @@ Pull mode (recommended for high availability):: Every sidecar pulls from the sam
 
 Push mode (single replica only):: In push mode, CI runs `git push` to an SSH server in the sidecar, reached through a Service. A Service sends each connection to one of its pods, so the push lands in one pod's volume and the other replicas never receive it. Their data silently diverges. For this reason, *push mode supports a single replica only*.
 +
-Because push mode uses an `emptyDir` volume and the sidecar has no remote repository to clone from, a pod replacement (by a rollout, node drain, or eviction) starts with an empty repository. The registry has no data until CI pushes again, and with a single replica nothing serves in the meantime. To mitigate this, CI should push on a schedule as well as on change. Operator support for a persistent volume in this case is tracked in link:https://github.com/Apicurio/apicurio-registry/issues/11132[#11132].
+Because push mode uses an `emptyDir` volume by default and the sidecar has no remote repository to clone from, a pod replacement (by a rollout, node drain, or eviction) starts with an empty repository. The registry has no data until CI pushes again, and with a single replica nothing serves in the meantime. Set `spec.app.storage.gitops.persistence` to use a `PersistentVolumeClaim` instead, so the repository survives the pod being replaced; see <<gitops-persistent-volume_{context}>>, below. Without it, mitigate the gap by having CI push on a schedule as well as on change.
 +
 NOTE: An `emptyDir` survives container restarts within the same pod. Only a full pod replacement deletes the volume.
 
-IMPORTANT: Do not configure `replicas > 1` with push mode. Running push mode with multiple replicas causes silent data divergence across replicas. In push mode, the {operator} always runs one replica with the `Recreate` deployment strategy, and creates no HorizontalPodAutoscaler or PodDisruptionBudget. `Recreate` matters even with a single replica: every rollout has a short outage while the old pod terminates and the new one starts. If `replicas > 1` or autoscaling is set, the {operator} also records a `ValidationError` condition on the CR explaining that the setting is ignored.
+IMPORTANT: Do not configure `replicas > 1` with push mode, or with `persistence` set. Running push mode with multiple replicas causes silent data divergence across replicas; a `PersistentVolumeClaim` with the common `ReadWriteOnce` access mode can only be mounted by one pod at a time. For either case, the {operator} always runs one replica with the `Recreate` deployment strategy, and creates no HorizontalPodAutoscaler or PodDisruptionBudget. `Recreate` matters even with a single replica: every rollout has a short outage while the old pod terminates and the new one starts. If `replicas > 1` or autoscaling is set, the {operator} also records a `ValidationError` condition on the CR explaining that the setting is ignored.
+
+
+[id="gitops-persistent-volume_{context}"]
+=== Persistent volume for the GitOps repository
+
+:_mod-docs-content-type: CONCEPT
+
+[role="_abstract"]
+By default, the GitOps repository volume is an `emptyDir`, which is deleted when the pod is replaced. Set `spec.app.storage.gitops.persistence` to use a `PersistentVolumeClaim` instead, so the data survives a rollout, a node drain, or an eviction. This matters most for push mode, whose single replica has no other replica to serve from while the data is missing; pull mode's replicas clone the repository again from the remote, so persistence there is only about avoiding a redundant clone.
+
+Point at an existing claim, or let the {operator} create one:
+
+[source,yaml]
+----
+spec:
+  app:
+    storage:
+      gitops:
+        persistence:
+          existingClaim: my-gitops-pvc   # use an existing PersistentVolumeClaim
+----
+
+[source,yaml]
+----
+spec:
+  app:
+    storage:
+      gitops:
+        persistence:
+          size: 2Gi                      # let the operator create and manage the claim
+          storageClassName: standard     # optional; the cluster default is used if unset
+----
+
+`existingClaim` takes precedence: if set, `size` and `storageClassName` are ignored, and the {operator} does not create or manage a claim itself. The claim, existing or operator-managed, must support the `ReadWriteOnce` access mode the {operator} requests.
+
+`persistence` is only valid with a single replica and without autoscaling, for the same reason push mode is: see the `IMPORTANT` note above.
+
+The {operator} never deletes an operator-managed claim on its own, including when you remove `persistence` from the spec: the claim holds real data, and deleting it could lose it depending on the storage class's reclaim policy. Removing `persistence` leaves the claim in place, unused; delete it yourself once you've confirmed it's no longer needed. Deleting the `ApicurioRegistry3` resource itself still deletes the claim, since the {operator} owns it.
+
+[id="gitops-persistent-volume-permissions_{context}"]
+==== Filesystem ownership on a fresh claim
+
+:_mod-docs-content-type: CONCEPT
+
+[role="_abstract"]
+A freshly provisioned `PersistentVolumeClaim` is typically owned by `root` with mode `0755`, set by the CSI driver at mount time. The GitOps sync sidecar runs as a non-root user, so without any further action it cannot create its Git repository on that volume. The default `emptyDir` volume does not have this problem, because the image itself creates that directory with group `0` and group-write permissions.
+
+To fix this, the {operator} sets `fsGroup: 0` on the pod's `securityContext` whenever `persistence` is configured, matching the group ownership the app and sidecar images already use for their own directories. On a CSI driver that supports `fsGroup`, {kubernetes} recursively changes the volume's group ownership to match after mounting it, making it writable by the sidecar.
+
+This is automatic and needs no configuration. Disable it with `managePermissions: false` if your CSI driver does not support `fsGroup` (some network or legacy drivers silently ignore it) or if it otherwise conflicts with your own security policy:
+
+[source,yaml]
+----
+spec:
+  app:
+    storage:
+      gitops:
+        persistence:
+          size: 2Gi
+          managePermissions: false   # opt out of the operator's automatic fsGroup
+----
+
+With `managePermissions: false`, apply an equivalent fix yourself through `spec.app.podTemplateSpec`, for example a root `initContainer` that fixes ownership before the main containers start:
+
+[source,yaml]
+----
+spec:
+  app:
+    podTemplateSpec:
+      spec:
+        initContainers:
+          - name: fix-gitops-volume-permissions
+            image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+            command: ["sh", "-c", "chown -R :0 /repos && chmod -R g+rwX /repos"]
+            securityContext:
+              runAsUser: 0
+            volumeMounts:
+              - name: gitops-repos
+                mountPath: /repos
+----
 
 
 [id="gitops-convergence-window_{context}"]
@@ -857,25 +1045,7 @@ env:
         key: hmac-key
 ----
 
-With the {operator}, place the same `env` entry under `spec.app.env` in the ApicurioRegistry CR:
-
-[source,yaml]
-----
-apiVersion: registry.apicur.io/v1
-kind: ApicurioRegistry3
-metadata:
-  name: my-registry
-spec:
-  app:
-    env:
-      - name: APICURIO_GITOPS_VALIDATE_HMAC_KEY
-        valueFrom:
-          secretKeyRef:
-            name: registry-gitops-hmac
-            key: hmac-key
-----
-
-Operator-managed HMAC key distribution is tracked in link:https://github.com/Apicurio/apicurio-registry/issues/11189[#11189].
+With the {operator}, you do not need to supply the key. For every ApicurioRegistry3 custom resource that uses GitOps storage, the {operator} creates a Secret named `<custom_resource_name>-gitops-validate-hmac` that holds a random 32-byte key under the `hmac-key` key, and sets `APICURIO_GITOPS_VALIDATE_HMAC_KEY` from that Secret. The {operator} generates the key once and reuses it on later reconciliations, so existing task IDs stay valid. To use your own key instead, add the `env` entry from the previous example under `spec.app.env`. A value in `spec.app.env` takes precedence over the Secret that the {operator} creates.
 
 *Grace period*
 

@@ -203,6 +203,7 @@ Available configuration options:
 | test.operator.ingress-skip    | `true` / `false`   | `false`       | Skip testing of Ingresses. Useful when testing on clusters without an Ingress controller or without an accessible base hostname.                        |
 | test.operator.ingress-host    | string             | -             | Used when testing Ingresses. For some clusters, you might need to provide the base hostname from where the applications on your cluster are accessible. |
 | test.operator.cleanup-enabled | `true` / `false`   | `true`        | Clean test namespaces from the cluster after the tests finish.                                                                                          |
+| test.operator.gitops.pv.storage-class | string      | -             | StorageClass for `GitOpsPersistentVolumeITTest`'s PVC-backed GitOps volume. Needs a CSI driver advertising `fsGroupPolicy: File` to actually exercise the permission fix; unset uses the cluster's default storage class, which works against most managed Kubernetes offerings but not against kind/minikube's default `hostPath`-backed one (the test skips with a clear reason in that case; see the CI workflow for how it installs a CSI driver fixture). |
 
 ### Remote Tests
 

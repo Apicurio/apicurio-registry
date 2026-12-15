@@ -66,9 +66,9 @@ disagree with one that started after — Decide re-evaluates live, every time.
 
 | Flag | Paths | Phases |
 |------|-------|--------|
-| `java` | `app/`, `common/`, `schema-*/`, `serdes/`, `config-index/`, `java-sdk/`, `mcp/`, `distro/`, `pom.xml`, and the code or generated parts of `docs/` (`docs/pom.xml`, `docs/config-generator/`, `docs/rest-api/`, `ref-registry-all-configs.*`) | build, unit-tests, extras, examples, sdk |
+| `java` | `app/`, `agents/`, `quarkus-app/`, `common/`, `schema-*/`, `serdes/`, `config-index/`, `java-sdk/`, `mcp/`, `distro/`, `pom.xml`, and the code or generated parts of `docs/` (`docs/pom.xml`, `docs/config-generator/`, `docs/rest-api/`, `ref-registry-all-configs.*`) | build, unit-tests, extras, examples, sdk |
 | `ui` | `ui/` | build, extras, examples |
-| `integration` | `app/`, `common/`, `integration-tests/`, `schema-*/`, `serdes/`, `distro/`, `pom.xml` | integration-tests |
+| `integration` | `app/`, `agents/`, `quarkus-app/`, `common/`, `integration-tests/`, `schema-*/`, `serdes/`, `distro/`, `pom.xml` | integration-tests |
 | `sdk` | `java-sdk/`, `go-sdk/`, `python-sdk/`, `typescript-sdk/` | build, sdk |
 | `cli` | `cli/`, `java-sdk/`, `verify-cli.yaml` | build, cli-verify |
 | `examples` | `examples/`, `.github/scripts/discover-examples.sh` | build, examples |
@@ -116,8 +116,8 @@ them next to the website push token. The one implementation is
   heuristic, not a guarantee. A push dismisses the approval and the next Verify
   run decides again. Requires two repository settings: "Allow GitHub Actions
   to create and approve pull requests", and "Dismiss stale pull request
-  approvals when new commits are pushed" on the branch protection of `main`
-  and `3.3.x` (without it, a bot approval survives a push that adds non-docs
+  approvals when new commits are pushed" on the branch protection of `main`,
+  `3.4.x` and `3.3.x` (without it, a bot approval survives a push that adds non-docs
   changes).
 
 Push to main always runs everything regardless of change detection.
@@ -182,7 +182,7 @@ at all, so there is nothing left to race.
 ### Post-merge verification
 
 `post-merge.yml` (`.github/scripts/post-merge.js`) handles every completed
-Verify push run on `main` and `3.3.x` (#10380), each branch with a tracking
+Verify push run on `main`, `3.4.x` and `3.3.x` (#10380), each branch with a tracking
 issue of its own:
 
 | Run | Action | Slack |
@@ -251,19 +251,19 @@ is the 600 s per-shard warning threshold in `verify-unit-tests.yaml`.
 | Shard | Intent | Typical duration |
 |-------|--------|-----------------|
 | `app-rest-v3` | REST API v3 and Confluent-compatibility (`ccompat`) noprofile endpoint tests | ~7–8 min |
-| `app-rest-misc` | Remaining noprofile REST tests (v2, root-level) and noprofile agent registry tests | ~13 min |
-| `app-agents` | Profiled agent registry tests (A2A, MCP tools/import, inventory, AI Catalog, ARD) | ~9 min |
+| `app-rest-misc` | Remaining noprofile REST tests (v2, root-level) | ~13 min |
 | `app-sql` | SQL storage variant tests, plus shared storage tests that aren't variant-specific (search backend, polling/blue-green, read-only decorator, DTOs) and SQL eventing | ~7 min |
 | `app-kafkasql` | KafkaSQL storage variant | ~7.5 min |
 | `app-gitops-k8sops` | GitOps and Kubernetes ConfigMaps storage variants | ~9 min |
 | `app-auth` | Authentication, authorization and rate-limit tests (`auth`, `rbac`, `limits`) | ~14 min |
 | `app-transport-metrics` | TLS/mTLS, HTTP security headers, CORS, metrics, tracing and search-index tests (`tls`, `headers`, `cors`, `metrics`, `search`) | ~9 min |
 | `app-other` | Catch-all for everything else in `app/`: rules, ui, services, contracts, customTypes and most of `noprofile/*` (compatibility, resolver, serde, proxy, etc.), excluding the packages claimed by every other `app-*` shard | ~11 min |
-| `non-app` | All modules except `app/`, `distro/docker`, `docs`, `docs/config-generator`, `docs/rest-api` (schema-util, serdes, java-sdk, cli, mcp, etc.) | ~5 min |
+| `agents` / `agents-other` | The `agents` module (A2A, MCP tools and Registry, AI Catalog, ARD): `io.apicurio.registry.agents.**` and everything else. Built with `-pl agents -am -DskipAppTests=true` so app's own tests are left to the `app-*` shards | not yet measured |
+| `non-app` | All modules except `app/`, `agents/`, `quarkus-app/`, `distro/docker`, `docs`, `docs/config-generator`, `docs/rest-api` (schema-util, serdes, java-sdk, cli, mcp, etc.) | ~5 min |
 
 ### How sharding works
 
-- **app-rest-v3**, **app-rest-misc**, **app-agents**, **app-sql**,
+- **app-rest-v3**, **app-rest-misc**, **app-sql**,
   **app-kafkasql**, **app-gitops-k8sops**, **app-auth**, and
   **app-transport-metrics** each use surefire's `-Dtest=` to *include* a
   specific set of packages.
@@ -275,8 +275,12 @@ is the 600 s per-shard warning threshold in `verify-unit-tests.yaml`.
   by default), and each distinct profile makes Quarkus tear down and rebuild
   the application in that JVM. Concentrating many profiles in one shard is what
   exhausted its heap in issue #9265.
-- **non-app** uses Maven's `-pl` to run all modules except `app` and modules that
-  depend on the `app` JAR (`distro/docker`, `docs`, `docs/config-generator`, `docs/rest-api`).
+- **agents** and **agents-other** use Maven's `-pl agents -am` with
+  `-DskipAppTests=true`, so they run only the `agents` module's tests: `agents`
+  includes `io.apicurio.registry.agents.**` and `agents-other` excludes it.
+- **non-app** uses Maven's `-pl` to run all modules except `app`, `agents`,
+  `quarkus-app` and modules that depend on the `app` JAR (`distro/docker`, `docs`,
+  `docs/config-generator`, `docs/rest-api`).
 
 ### Adding new tests
 
@@ -284,13 +288,14 @@ Most new test classes are automatically picked up, but storage/event
 subpackages are an exception. Read this before adding one:
 
 - **In `app/`**: `noprofile.rest.v3` and `noprofile.ccompat` run in
-  `app-rest-v3`; remaining `noprofile.rest` and `agents.noprofile` run in
-  `app-rest-misc`; profiled `agents` run in `app-agents`. A `storage.impl.*` /
+  `app-rest-v3`; remaining `noprofile.rest` run in `app-rest-misc`. A `storage.impl.*` /
   `event.*` subpackage that is already covered by one of the storage-variant
   include filters (`app-sql`, `app-kafkasql`, `app-gitops-k8sops`) runs there.
   `auth`/`rbac`/`limits` run in `app-auth`, and
   `tls`/`headers`/`cors`/`metrics`/`search` run in `app-transport-metrics`.
   Everything else lands in `app-other` (the exclusion-based shard).
+- **In `agents/`**: `io.apicurio.registry.agents.**` runs in `agents`, everything
+  else in `agents-other`.
 - **In any other module**: runs in `non-app`.
 
 **Warning:** `app-other`'s filter excludes *all* of `storage.**` and
@@ -608,7 +613,7 @@ and tags starting with `3.`.
 
 | Workflow | Purpose | Duration | Key details |
 |----------|---------|----------|-------------|
-| `release.yaml` | Main release orchestrator. Phase 1: version bump + commit. Phase 2: parallel builds (Java app, UI, CLI native on Linux + macOS via GraalVM). Phase 3: create GitHub release with artifacts, bump to next SNAPSHOT | 60-120 min | CLI native compilation is the bottleneck (~20-40 min per platform) |
+| `release.yaml` | Main release orchestrator. Phase 1: version bump + commit. Phase 2: parallel builds (Java app, UI, CLI native on Linux + macOS via GraalVM). Phase 3: create GitHub release with artifacts, bump to next SNAPSHOT. A minor release (`X.Y.0` from `main`) also creates the `X.Y.x` maintenance branch at `X.Y.1-SNAPSHOT` and moves `main` to `X.(Y+1).0-SNAPSHOT`; the new branch still needs adding to the CI branch lists, Renovate and the backport workflow (see #11677) | 60-120 min | CLI native compilation is the bottleneck (~20-40 min per platform) |
 | `release-artifacts.yaml` | Publish to Maven Central (GPG-signed), generate SBOMs (`mvn dependency:tree` + `npm list`), build Maven plugin site, publish `artifact-type-builtins` npm package. Selectable via `artifacts` input (maven, sboms, site, builtins, all) | 30-90 min | 90-min timeout on Maven Central deploy. Uses GPG key for signing |
 | `release-images.yaml` | Build and push multi-arch Docker images (linux/amd64, arm64, s390x, ppc64le) for app, UI, operator, GitOps sync, and MCP server to DockerHub + Quay.io. Frees disk space first (removes Android/Haskell/.NET SDKs). Determines `latest` tag via release pagination | 90-120 min | 120-min timeout. 5 separate multi-arch builds |
 | `release-sdks.yaml` | Publish SDKs: Python (Poetry + PyPI), Go (git tag + proxy verification with retry), TypeScript (npm publish). Selectable via `sdks` input | 10-30 min | Go SDK uses retry loop (5 attempts) waiting for Go module proxy |
@@ -622,19 +627,19 @@ and tags starting with `3.`.
 |----------|---------|---------|----------|
 | `pr-lifecycle.yml` | `workflow_run`, `issue_comment`, `issues`, `workflow_dispatch`, every 6 hours | Background PR & issue automation (zero PR check-runs). Handles comment commands (`/reject`, `/merge`, `/unstale`, `/retry`), `Verify` / `Quick Check` result reconciliation, `Verification Gate` commit status sync, `Review Relay` (starts Verify and reconciles labels on approval for fork and same-repo PRs), issue classification (`classify-issue`), PR revalidation when a linked issue changes (`revalidate`), manual reconciliation, and 6-hour stale / review-overdue sweeps. | <1 min per event |
 | `pr-lifecycle-events.yml` | `pull_request_target` opened/reopened/synchronize/ready_for_review/converted_to_draft/labeled/unlabeled | Single-job PR event dispatcher (`PR Lifecycle`) for the label state machine and human label-guard checks so PRs show 1 check instead of a dozen skipped orchestrator jobs. Never checks out or executes PR code. | <1 min per event |
-| `post-merge.yml` | Verify completed (push to main or 3.3.x) | Re-runs a failed Verify push run once to confirm it, keeps a `ci/broken` tracking issue open per branch while it is broken, posts the transitions to Slack. See [Post-merge verification](#post-merge-verification) | <1 min |
+| `post-merge.yml` | Verify completed (push to main, 3.4.x or 3.3.x) | Re-runs a failed Verify push run once to confirm it, keeps a `ci/broken` tracking issue open per branch while it is broken, posts the transitions to Slack. See [Post-merge verification](#post-merge-verification) | <1 min |
 | `classify.yml` | `pull_request_target` opened/ready for review (non-draft), `workflow_dispatch` | Embedding classifier (`.github/scripts/label-classification`) assigns `area/*` labels to PRs, then picks a reviewer (`pr-reviewer-assignment.js`): assigns contributor PRs, posts a suggestion on maintainer PRs, rotates Renovate PRs. Configured by `reviewer_assignment` in `.github/pr-lifecycle.yml`; see [PR_LIFECYCLE.md](../PR_LIFECYCLE.md#reviewer-assignment). `pull_request_target`, never checks out or runs PR code. Issue classification lives in `pr-lifecycle.yml` (`classify-issue`). | 2-4 min |
 | `update-openapi.yaml` | Push to main (openapi.json changes) | Auto-copies v3 OpenAPI spec to v2 path, commits if changed, then validates via `validate-openapi.yaml` | 10-15 min |
 | `update-website.yaml` | Release event, workflow_dispatch | Updates `latestRelease.json` on apicurio.github.io with release metadata | 5-10 min |
 | `publish-docs.yaml` | Push to main (docs/**), workflow_dispatch | Builds documentation via Antora playbook and publishes to apicurio.github.io | 15-30 min |
-| `operator.yaml` | Push/PR to main (operator/**) | Operator CI: build + push temp images to ttl.sh (8h TTL), 9-group test matrix on Minikube (smoke, kafka, auth, database, feature-a, feature-b, feature-setup, OLM v0, OLM v1) plus a single-JVM "Local Tests" run of the full IT suite against the same Minikube cluster, publish to Quay.io on push only, and only a commit newer than the one `latest-snapshot` holds. Cancels in-progress on new push | 45-90 min |
+| `operator.yaml` | Push/PR to main (operator/**) | Operator CI: build + share images (operand, gitops-sync, operator, OLM bundle/catalog) between jobs via save/load-docker-image and a per-job local registry, 9-group test matrix on Minikube (smoke, kafka, auth, database, feature-a, feature-b, feature-setup, OLM v0, OLM v1) plus a single-JVM "Local Tests" run of the full IT suite against the same Minikube cluster, publish to Quay.io on push only, and only a commit newer than the one `latest-snapshot` holds. Cancels in-progress on new push | 45-90 min |
 | `image-scan.yaml` | Daily at 06:00 UTC, workflow_dispatch | Trivy vulnerability scan on `latest-snapshot` image (CRITICAL + HIGH severity). Results uploaded to GitHub Security tab as SARIF | 5-10 min |
 
 ## Reusable Workflows
 
 | Workflow | Used by | Purpose |
 |----------|---------|---------|
-| `reusable-docker-build.yaml` | verify-publish, release-images | Multi-arch Docker build with QEMU + Buildx. Supports optional Maven/npm pre-build steps. Pushes to DockerHub and/or Quay.io. Includes retry logic (3 attempts with 30s then 60s backoff, 45 min timeout per attempt). Configurable platforms, tags, registries | 30-60 min |
+| `reusable-docker-build.yaml` | verify-publish | Multi-arch Docker build with QEMU + Buildx. Supports optional Maven/npm pre-build steps. Pushes to DockerHub and/or Quay.io. Includes retry logic (3 attempts with 30s then 60s backoff, 45 min timeout per attempt). Configurable platforms, tags, registries | 30-60 min |
 | `reusable-notify.yaml` | release-*, release, update-website, publish-docs | Final Slack notification of a run, from the results of all its jobs: failure to the important channel mentioning the owner; success to general only when the caller asks (`release.yaml`). See [Notifications](#notifications) |
 
 ## Notifications

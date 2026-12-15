@@ -17,7 +17,7 @@ const VERIFY_WORKFLOW_PATH = '.github/workflows/verify.yaml';
 // The Docs Check caller job in verify.yaml; reusable-workflow jobs are named
 // "<caller> / <job>".
 const DOCS_CHECK_JOB_PREFIX = 'Docs Check /';
-const VALIDATED_BASE_BRANCHES = ['main', '3.3.x'];
+const VALIDATED_BASE_BRANCHES = ['main', '3.4.x', '3.3.x'];
 const BOT_LOGIN = 'github-actions[bot]';
 const LIFECYCLE_WORKFLOW_FILE = 'pr-lifecycle.yml';
 

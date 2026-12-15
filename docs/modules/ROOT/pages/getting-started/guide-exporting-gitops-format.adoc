@@ -77,6 +77,8 @@ curl -o registry-export.zip \
 unzip -l registry-export.zip
 ----
 
+To export all data from the web console instead, open the *Explore* tab, click the *Admin actions* icon (three vertical dots) next to *Create group*, and select *Export all (GitOps .ZIP, for migrating to GitOps)*. The web console downloads the file as `all-artifacts-gitops.zip`. The web console has no option to export a single group.
+
 NOTE: The GitOps export does not include branches, comments, or contract rules, as these are not yet part of the data model (see https://github.com/Apicurio/apicurio-registry/issues/9935[#9935]).
 If the export skips any contract rules, a `WARNINGS.txt` file is included in the ZIP.
 

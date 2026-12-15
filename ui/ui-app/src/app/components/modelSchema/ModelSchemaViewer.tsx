@@ -1,6 +1,7 @@
 import { FunctionComponent } from "react";
 import "./ModelSchemaViewer.css";
 import {
+    Alert,
     Card,
     CardBody,
     CardHeader,
@@ -84,6 +85,17 @@ export const ModelSchemaViewer: FunctionComponent<ModelSchemaViewerProps> = (pro
                 </CardTitle>
             </CardHeader>
             <CardBody>
+                <Alert
+                    variant="warning"
+                    isInline
+                    title="Deprecated artifact type"
+                    className="deprecation-banner"
+                    data-testid="model-schema-deprecation-banner"
+                >
+                    <code>MODEL_SCHEMA</code> is deprecated since 3.5.0 and scheduled for removal in 4.0.
+                    Existing artifacts remain readable and valid in 3.x. For new contracts, use JSON Schema
+                    (<code>JSON</code>) for LLM structured outputs or configure a custom artifact type.
+                </Alert>
                 <DescriptionList isCompact className="model-basic-info">
                     {modelSchema.provider && (
                         <DescriptionListGroup>

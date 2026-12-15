@@ -13,7 +13,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.slf4j.Logger;
 
 import java.time.Instant;
-import java.util.List;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -36,7 +36,6 @@ public class RegistryStorageConfigCache extends RegistryStorageDecoratorBase
 
     private Map<String, DynamicConfigPropertyDto> configCache = new ConcurrentHashMap<>();
     private final AtomicLong cacheGeneration = new AtomicLong();
-    private Instant lastRefresh = null;
 
     /**
      * @see io.apicurio.registry.storage.decorator.RegistryStorageDecorator#isEnabled()
@@ -114,13 +113,21 @@ public class RegistryStorageConfigCache extends RegistryStorageDecoratorBase
     }
 
     private void refresh() {
-        Instant now = Instant.now();
-        if (lastRefresh != null && this.delegate != null && this.delegate.isReady()) {
-            List<DynamicConfigPropertyDto> staleConfigProperties = this.delegate.getStaleConfigProperties(lastRefresh);
-            if (!staleConfigProperties.isEmpty()) {
+        if (configCache.isEmpty() || delegate == null || !delegate.isReady()) {
+            return;
+        }
+
+        // A reset removes the row, so a query for recently modified rows cannot detect it.
+        // Compare only cached lookups, including misses, against one snapshot of the overrides.
+        Map<String, DynamicConfigPropertyDto> stored = new HashMap<>();
+        for (DynamicConfigPropertyDto property : delegate.getConfigProperties()) {
+            stored.put(property.getName(), property);
+        }
+        for (Map.Entry<String, DynamicConfigPropertyDto> entry : configCache.entrySet()) {
+            if (!entry.getValue().equals(stored.getOrDefault(entry.getKey(), NULL_DTO))) {
                 invalidateCache();
+                return;
             }
         }
-        lastRefresh = now;
     }
 }

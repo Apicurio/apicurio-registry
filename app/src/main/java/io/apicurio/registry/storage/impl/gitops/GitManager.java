@@ -51,11 +51,16 @@ public class GitManager extends AbstractPollingDataSourceManager<GitOpsMarker> {
     public PollingResult<GitOpsMarker> poll() throws Exception {
         // Phase 1: Check each source for changes
         Map<String, RevCommit> newCommits = new LinkedHashMap<>();
-        for (GitRepo source : sources.values()) {
-            RevCommit newCommit = source.checkForChanges();
-            if (newCommit != null) {
-                newCommits.put(source.getId(), newCommit);
+        try {
+            for (GitRepo source : sources.values()) {
+                RevCommit newCommit = source.checkForChanges();
+                if (newCommit != null) {
+                    newCommits.put(source.getId(), newCommit);
+                }
             }
+        } catch (RuntimeException e) {
+            sources.values().forEach(GitRepo::resetReportedCommit);
+            throw e;
         }
 
         if (newCommits.isEmpty()) {

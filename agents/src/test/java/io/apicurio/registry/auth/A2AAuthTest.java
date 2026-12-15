@@ -15,6 +15,7 @@ import io.apicurio.registry.utils.tests.TestUtils;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
 import io.restassured.RestAssured;
+import io.restassured.http.ContentType;
 import io.restassured.specification.RequestSpecification;
 import io.vertx.core.Vertx;
 import org.eclipse.microprofile.config.ConfigProvider;
@@ -22,11 +23,16 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Tests for A2A agent visibility and entitlement filtering with authentication enabled.
@@ -316,6 +322,109 @@ public class A2AAuthTest extends AbstractResourceTestBase {
                 .then()
                 .statusCode(200)
                 .body("agents.artifactId", hasItem(artifactId));
+    }
+
+    // --- SKILL artifacts use the same visibility filter ---
+
+    @Test
+    public void testPrivateSkillFilteredFromAiCatalogAndArd() throws Exception {
+        String groupId = TestUtils.generateGroupId();
+        String unique = TestUtils.generateArtifactId().replace("-", "");
+        String privateSkillId = "private-skill-" + unique;
+        String publicSkillId = "public-skill-" + unique;
+        String entitledSkillId = "entitled-skill-" + unique;
+
+        createSkill(developerClient(), groupId, privateSkillId);
+        setVisibility(adminClient(), groupId, privateSkillId, "private");
+        createSkill(adminClient(), groupId, publicSkillId);
+        setVisibility(adminClient(), groupId, publicSkillId, "public");
+        // No visibility label: the configured default, "entitled", applies.
+        createSkill(adminClient(), groupId, entitledSkillId);
+
+        // The owner sees the private and public skills in the AI Catalog.
+        givenAsDeveloper()
+                .when()
+                .get("/.well-known/ai-catalog.json")
+                .then()
+                .statusCode(200)
+                .body("entries.identifier", hasItems(
+                        containsString(":" + groupId + ":" + privateSkillId),
+                        containsString(":" + groupId + ":" + publicSkillId)));
+
+        // A reader who is neither owner nor admin sees only the public skill.
+        givenAsReadonly()
+                .when()
+                .get("/.well-known/ai-catalog.json")
+                .then()
+                .statusCode(200)
+                .body("entries.identifier", hasItem(containsString(":" + groupId + ":" + publicSkillId)))
+                .body("entries.identifier", hasItem(containsString(":" + groupId + ":" + entitledSkillId)))
+                .body("entries.identifier", not(hasItem(containsString(":" + groupId + ":" + privateSkillId))));
+
+        // Admin sees the private skill too.
+        givenAsAdmin()
+                .when()
+                .get("/.well-known/ai-catalog.json")
+                .then()
+                .statusCode(200)
+                .body("entries.identifier", hasItem(containsString(":" + groupId + ":" + privateSkillId)));
+
+        // The ARD browse endpoint uses the same candidates.
+        givenAsReadonly()
+                .queryParam("filter", "type=application/agent-skills+md")
+                .queryParam("pageSize", 500)
+                .when()
+                .get("/.well-known/ard/agents")
+                .then()
+                .statusCode(200)
+                .body("items.identifier", hasItem(containsString(":" + groupId + ":" + publicSkillId)))
+                .body("items.identifier", not(hasItem(containsString(":" + groupId + ":" + privateSkillId))));
+
+        // ARD search applies the same visibility filter.
+        List<String> developerResults = ardSearch(givenAsDeveloper(), unique);
+        assertTrue(developerResults.stream()
+                .anyMatch(id -> id.contains(":" + groupId + ":" + privateSkillId)));
+        assertTrue(developerResults.stream()
+                .anyMatch(id -> id.contains(":" + groupId + ":" + publicSkillId)));
+        assertTrue(developerResults.stream()
+                .anyMatch(id -> id.contains(":" + groupId + ":" + entitledSkillId)));
+
+        List<String> readonlyResults = ardSearch(givenAsReadonly(), unique);
+        assertTrue(readonlyResults.stream()
+                .anyMatch(id -> id.contains(":" + groupId + ":" + publicSkillId)));
+        assertTrue(readonlyResults.stream()
+                .anyMatch(id -> id.contains(":" + groupId + ":" + entitledSkillId)));
+        assertFalse(readonlyResults.stream()
+                .anyMatch(id -> id.contains(":" + groupId + ":" + privateSkillId)));
+    }
+
+    private List<String> ardSearch(RequestSpecification spec, String text) {
+        return spec.contentType(ContentType.JSON)
+                .body("{\"query\": {\"text\": \"" + text + "\"}}")
+                .post("/.well-known/ard/search")
+                .then()
+                .statusCode(200)
+                .extract()
+                .jsonPath()
+                .getList("results.identifier", String.class);
+    }
+
+    private void createSkill(RegistryClient client, String groupId, String artifactId) {
+        String content = "---\nname: " + artifactId
+                + "\ndescription: A skill used by visibility tests.\nallowed-tools: Read\n---\n# Skill\n";
+
+        CreateArtifact createArtifact = new CreateArtifact();
+        createArtifact.setArtifactId(artifactId);
+        createArtifact.setArtifactType(ArtifactType.SKILL);
+
+        CreateVersion createVersion = new CreateVersion();
+        VersionContent versionContent = new VersionContent();
+        versionContent.setContent(content);
+        versionContent.setContentType(ContentTypes.TEXT_MARKDOWN);
+        createVersion.setContent(versionContent);
+        createArtifact.setFirstVersion(createVersion);
+
+        client.groups().byGroupId(groupId).artifacts().post(createArtifact);
     }
 
     // --- Helpers ---

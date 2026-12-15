@@ -6,10 +6,14 @@ import io.apicurio.registry.rest.client.models.CreateVersion;
 import io.apicurio.registry.rest.client.models.EditableArtifactMetaData;
 import io.apicurio.registry.rest.client.models.Labels;
 import io.apicurio.registry.rest.client.models.VersionContent;
+import io.apicurio.registry.rest.client.models.VersionState;
+import io.apicurio.registry.rest.client.models.WrappedVersionState;
 import io.apicurio.registry.types.ArtifactType;
 import io.apicurio.registry.types.ContentTypes;
 import io.apicurio.registry.utils.tests.TestUtils;
 
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
@@ -24,7 +28,9 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.startsWith;
 
@@ -321,6 +327,159 @@ public class WellKnownAiCatalogTest extends AbstractResourceTestBase {
                         notNullValue())
                 .body("entries.find { it.url.endsWith('" + groupId + "/" + agentId + "') }.tags",
                         hasItem("team=platform"));
+    }
+
+    private static String skillContent(String name, String tools, String license) {
+        return """
+                ---
+                name: %s
+                description: Extract text from PDF files.
+                license: %s
+                allowed-tools: %s
+                metadata:
+                  owner: docs
+                ---
+                # PDF processing
+
+                Use this skill when handling PDF files.
+                """.formatted(name, license, tools);
+    }
+
+    @Test
+    public void testGetAiCatalogSkillEntry() throws Exception {
+        String groupId = TestUtils.generateGroupId();
+        String skillId = "aicat-skill-" + TestUtils.generateArtifactId().replace("-", "");
+
+        createSkill(groupId, skillId, skillContent(skillId, "Bash(python3:*) Read", "Apache-2.0"));
+
+        givenAtRoot()
+                .when()
+                .contentType(ContentType.JSON)
+                .get("/.well-known/ai-catalog.json")
+                .then()
+                .statusCode(200)
+                .body("entries.find { it.identifier.endsWith(':" + groupId + ":" + skillId + "') }.type",
+                        equalTo("application/agent-skills+md"))
+                .body("entries.find { it.identifier.endsWith(':" + groupId + ":" + skillId + "') }.displayName",
+                        equalTo(skillId))
+                .body("entries.find { it.identifier.endsWith(':" + groupId + ":" + skillId + "') }.description",
+                        equalTo("Extract text from PDF files."))
+                .body("entries.find { it.identifier.endsWith(':" + groupId + ":" + skillId + "') }.capabilities",
+                        hasItems("Bash(python3:*)", "Read"))
+                .body("entries.find { it.identifier.endsWith(':" + groupId + ":" + skillId + "') }.tags",
+                        hasItem("license=Apache-2.0"))
+                .body("entries.find { it.identifier.endsWith(':" + groupId + ":" + skillId + "') }.url",
+                        endsWith("groups/" + groupId + "/artifacts/" + skillId
+                                + "/versions/branch=latest/content"));
+    }
+
+    @Test
+    public void testGetAiCatalogIncludesMultipleSkills() throws Exception {
+        String groupId = TestUtils.generateGroupId();
+        String unique = TestUtils.generateArtifactId().replace("-", "");
+        String firstId = "aicat-skill-a-" + unique;
+        String secondId = "aicat-skill-b-" + unique;
+
+        createSkill(groupId, firstId, skillContent(firstId, "Read", "Apache-2.0"));
+        createSkill(groupId, secondId, skillContent(secondId, "Write", "MIT"));
+
+        givenAtRoot()
+                .when()
+                .contentType(ContentType.JSON)
+                .get("/.well-known/ai-catalog.json")
+                .then()
+                .statusCode(200)
+                .body("entries.findAll { it.identifier.endsWith(':" + groupId + ":" + firstId + "') }",
+                        hasSize(1))
+                .body("entries.findAll { it.identifier.endsWith(':" + groupId + ":" + secondId + "') }",
+                        hasSize(1));
+    }
+
+    @Test
+    public void testSkillEntryUsesLatestEnabledVersion() throws Exception {
+        String groupId = TestUtils.generateGroupId();
+        String skillId = "aicat-skill-v-" + TestUtils.generateArtifactId().replace("-", "");
+
+        createSkill(groupId, skillId, skillContent(skillId, "Read", "Apache-2.0"));
+        createSkillVersion(groupId, skillId, skillContent(skillId, "Read Write", "Apache-2.0"));
+
+        givenAtRoot()
+                .when()
+                .contentType(ContentType.JSON)
+                .get("/.well-known/ai-catalog.json")
+                .then()
+                .statusCode(200)
+                .body("entries.find { it.identifier.endsWith(':" + groupId + ":" + skillId + "') }.capabilities",
+                        hasItems("Read", "Write"));
+
+        WrappedVersionState disabled = new WrappedVersionState();
+        disabled.setState(VersionState.DISABLED);
+        clientV3.groups().byGroupId(groupId).artifacts().byArtifactId(skillId).versions()
+                .byVersionExpression("2").state().put(disabled);
+
+        givenAtRoot()
+                .when()
+                .contentType(ContentType.JSON)
+                .get("/.well-known/ai-catalog.json")
+                .then()
+                .statusCode(200)
+                .body("entries.find { it.identifier.endsWith(':" + groupId + ":" + skillId + "') }.capabilities",
+                        not(hasItem("Write")))
+                .body("entries.find { it.identifier.endsWith(':" + groupId + ":" + skillId + "') }.capabilities",
+                        hasItem("Read"));
+    }
+
+    @Test
+    public void testSkillEntryUrlServesStoredContent() throws Exception {
+        String groupId = TestUtils.generateGroupId();
+        String skillId = "aicat-skill-url-" + TestUtils.generateArtifactId().replace("-", "");
+        createSkill(groupId, skillId, skillContent(skillId, "Read Write", "Apache-2.0"));
+
+        String url = givenAtRoot()
+                .when()
+                .contentType(ContentType.JSON)
+                .get("/.well-known/ai-catalog.json")
+                .then()
+                .statusCode(200)
+                .extract()
+                .jsonPath()
+                .getString("entries.find { it.identifier.endsWith(':" + groupId + ":" + skillId + "') }.url");
+
+        String stored = new String(clientV3.groups().byGroupId(groupId).artifacts().byArtifactId(skillId)
+                .versions().byVersionExpression("1").content().get().readAllBytes(), StandardCharsets.UTF_8);
+
+        givenAtRoot()
+                .when()
+                .get(URI.create(url).getRawPath())
+                .then()
+                .statusCode(200)
+                .body(equalTo(stored));
+    }
+
+    private void createSkill(String groupId, String artifactId, String content) {
+        CreateArtifact createArtifact = new CreateArtifact();
+        createArtifact.setArtifactId(artifactId);
+        createArtifact.setArtifactType(ArtifactType.SKILL);
+
+        CreateVersion createVersion = new CreateVersion();
+        VersionContent versionContent = new VersionContent();
+        versionContent.setContent(content);
+        versionContent.setContentType(ContentTypes.TEXT_MARKDOWN);
+        createVersion.setContent(versionContent);
+        createArtifact.setFirstVersion(createVersion);
+
+        clientV3.groups().byGroupId(groupId).artifacts().post(createArtifact);
+    }
+
+    private void createSkillVersion(String groupId, String artifactId, String content) {
+        CreateVersion createVersion = new CreateVersion();
+        VersionContent versionContent = new VersionContent();
+        versionContent.setContent(content);
+        versionContent.setContentType(ContentTypes.TEXT_MARKDOWN);
+        createVersion.setContent(versionContent);
+
+        clientV3.groups().byGroupId(groupId).artifacts().byArtifactId(artifactId).versions()
+                .post(createVersion);
     }
 
     private void createAgentCard(String groupId, String artifactId, String content) {

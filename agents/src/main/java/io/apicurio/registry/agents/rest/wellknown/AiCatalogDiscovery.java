@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.MissingNode;
 import io.apicurio.registry.agents.aicatalog.AiCatalogConfig;
 import io.apicurio.registry.agents.aicatalog.AiCatalogConstants;
 import io.apicurio.registry.agents.ard.ArdConfig;
+import io.apicurio.registry.agents.content.util.SkillDocument;
 import io.apicurio.registry.auth.ISearchAuthorizer;
 import io.apicurio.registry.cdi.Current;
 import io.apicurio.registry.model.GA;
@@ -90,7 +91,8 @@ public class AiCatalogDiscovery {
      * to validate {@code type} filter values.
      */
     private static final Set<String> RECOGNIZED_AI_CATALOG_TYPES = Set.of(
-            AiCatalogConstants.MEDIA_TYPE_AGENT_CARD, AiCatalogConstants.MEDIA_TYPE_MCP_SERVER_CARD);
+            AiCatalogConstants.MEDIA_TYPE_AGENT_CARD, AiCatalogConstants.MEDIA_TYPE_MCP_SERVER_CARD,
+            AiCatalogConstants.MEDIA_TYPE_SKILL);
 
     private static final String ARD_FILTER_CLAUSE_SEPARATOR = " AND ";
 
@@ -313,13 +315,14 @@ public class AiCatalogDiscovery {
     }
 
     /**
-     * Collects AI Catalog entries for all visible {@code AGENT_CARD} and {@code MCP_TOOL}
-     * artifacts, optionally narrowed by a partial-name text filter applied at the storage
-     * layer. Agent Card visibility labels are respected (this is the sole visibility-filtering
-     * implementation in this class, also backing {@code searchAgents}). MCP tool artifacts can
-     * still carry an {@code apicurio.agent.visibility} label, but it is not applied here: that
-     * discovery filter is agents-only by design. Tool entries are returned under the same
-     * authorization as {@code searchMcpTools} / {@code /apis/registry/v3/search}.
+     * Collects AI Catalog entries for all visible {@code AGENT_CARD}, {@code MCP_TOOL} and
+     * {@code SKILL} artifacts, optionally narrowed by a partial-name text filter applied at the
+     * storage layer. Agent Card and SKILL visibility labels are respected (this is the sole
+     * visibility-filtering implementation in this class, also backing {@code searchAgents}).
+     * MCP tool artifacts can still carry an {@code apicurio.agent.visibility} label, but it is
+     * not applied here: that discovery filter applies only to Agent Cards and SKILL artifacts.
+     * Tool entries are returned under the same authorization as {@code searchMcpTools} /
+     * {@code /apis/registry/v3/search}.
      */
     List<AiCatalogCandidate> collectAiCatalogCandidates(String baseUrl, String publisherDomain,
             String textFilter) {
@@ -350,6 +353,9 @@ public class AiCatalogDiscovery {
             candidates.add(buildToolCandidate(artifact, baseUrl, publisherDomain));
         }
 
+        candidates.addAll(collectSkillCandidates(baseUrl, publisherDomain, textFilter, publicOnly,
+                checkpoint));
+
         return candidates;
     }
 
@@ -370,15 +376,46 @@ public class AiCatalogDiscovery {
         ArtifactSearchResultsDto agentResults = searchAuthorizer.searchArtifacts(
                 agentFilters, OrderBy.createdOn, OrderDirection.desc, 0, MAX_VISIBILITY_FILTER_RESULTS, false);
         warnIfTruncated(agentResults);
-        List<SearchedArtifactDto> visibleAgents = publicOnly
-                ? agentVisibilityFilter.filterDtosToPublic(agentResults.getArtifacts())
-                : agentVisibilityFilter.filterDtosByVisibility(agentResults.getArtifacts());
-        for (SearchedArtifactDto artifact : visibleAgents) {
+        for (SearchedArtifactDto artifact : filterByVisibility(agentResults.getArtifacts(), publicOnly)) {
             checkpoint.run();
             candidates.add(buildAgentCandidate(artifact, baseUrl, publisherDomain));
         }
 
         return candidates;
+    }
+
+    /**
+     * SKILL candidates. Skills use the same visibility filter as Agent Cards, so a skill is
+     * listed only for callers allowed to see it.
+     */
+    private List<AiCatalogCandidate> collectSkillCandidates(String baseUrl, String publisherDomain,
+            String textFilter, boolean publicOnly, Runnable checkpoint) {
+        Set<SearchFilter> skillFilters = new HashSet<>();
+        skillFilters.add(SearchFilter.ofArtifactType(ArtifactType.SKILL));
+        if (!StringUtil.isEmpty(textFilter)) {
+            skillFilters.add(SearchFilter.ofPartialName(textFilter));
+        }
+        ArtifactSearchResultsDto skillResults = searchAuthorizer.searchArtifacts(
+                skillFilters, OrderBy.createdOn, OrderDirection.desc, 0, MAX_VISIBILITY_FILTER_RESULTS, false);
+        warnIfTruncated(skillResults);
+
+        List<AiCatalogCandidate> candidates = new ArrayList<>();
+        for (SearchedArtifactDto artifact : filterByVisibility(skillResults.getArtifacts(), publicOnly)) {
+            checkpoint.run();
+            candidates.add(buildSkillCandidate(artifact, baseUrl, publisherDomain));
+        }
+        return candidates;
+    }
+
+    /**
+     * Applies the shared discovery visibility rules. {@code publicOnly} keeps only entries whose
+     * effective visibility is public, whoever the caller is; otherwise the caller's identity,
+     * read access and ownership decide.
+     */
+    private List<SearchedArtifactDto> filterByVisibility(List<SearchedArtifactDto> artifacts,
+            boolean publicOnly) {
+        return publicOnly ? agentVisibilityFilter.filterDtosToPublic(artifacts)
+                : agentVisibilityFilter.filterDtosByVisibility(artifacts);
     }
 
     private AiCatalogCandidate buildAgentCandidate(SearchedArtifactDto artifact, String baseUrl,
@@ -402,7 +439,7 @@ public class AiCatalogDiscovery {
                 .tags(formatTags(artifact.getLabels()))
                 .representativeQueries(representativeQueries)
                 .build();
-        return new AiCatalogCandidate(entry, artifact.getLabels(), artifact, root);
+        return new AiCatalogCandidate(entry, artifact, root);
     }
 
     private AiCatalogCandidate buildToolCandidate(SearchedArtifactDto artifact, String baseUrl,
@@ -423,7 +460,53 @@ public class AiCatalogDiscovery {
                 .updatedAt(formatUpdatedAt(artifact))
                 .tags(formatTags(artifact.getLabels()))
                 .build();
-        return new AiCatalogCandidate(entry, artifact.getLabels(), artifact, root);
+        return new AiCatalogCandidate(entry, artifact, root);
+    }
+
+    /**
+     * A SKILL entry. The skill's {@code name} is the display name, its {@code allowed-tools}
+     * are the capabilities and its {@code license} is added to the tags, so both are available
+     * to the ARD {@code capabilities} and {@code tags} filters. ARD requires an entry to carry
+     * a {@code url} or {@code data}; until a dedicated skills discovery endpoint exists, the
+     * URL is the standard v3 content endpoint of the latest enabled version, which enforces the
+     * same read authorization as the catalog itself.
+     */
+    private AiCatalogCandidate buildSkillCandidate(SearchedArtifactDto artifact, String baseUrl,
+            String publisherDomain) {
+        SkillDocument skill = readLatestSkill(artifact);
+        String displayName = artifact.getName();
+        String description = artifact.getDescription();
+        List<String> capabilities = Collections.emptyList();
+        List<String> tags = formatTags(artifact.getLabels());
+        if (skill != null) {
+            String name = skill.getText(SkillDocument.NAME);
+            if (!StringUtil.isEmpty(name)) {
+                displayName = name;
+            }
+            if (StringUtil.isEmpty(description)) {
+                description = skill.getText(SkillDocument.DESCRIPTION);
+            }
+            capabilities = List.of(skill.getAllowedTools());
+            String license = skill.getText(SkillDocument.LICENSE);
+            if (!StringUtil.isEmpty(license)) {
+                tags = tags == null ? new ArrayList<>() : tags;
+                tags.add("license=" + license);
+            }
+        }
+        String groupSegment = groupIdSegment(artifact.getGroupId());
+
+        AiCatalogEntry entry = AiCatalogEntry.builder()
+                .identifier(buildAirIdentifier(publisherDomain, groupSegment, artifact.getArtifactId()))
+                .displayName(displayName)
+                .type(AiCatalogConstants.MEDIA_TYPE_SKILL)
+                .url(baseUrl + "/apis/registry/v3/groups/" + groupSegment + "/artifacts/"
+                        + artifact.getArtifactId() + "/versions/branch=latest/content")
+                .description(description)
+                .capabilities(capabilities)
+                .updatedAt(formatUpdatedAt(artifact))
+                .tags(tags)
+                .build();
+        return new AiCatalogCandidate(entry, artifact, MissingNode.getInstance());
     }
 
     /**
@@ -441,8 +524,8 @@ public class AiCatalogDiscovery {
     /**
      * Formats an artifact's labels as {@code key=value} strings for the
      * {@code AiCatalogEntry.tags} field, consistent with the exact-match form that
-     * {@link #matchesTag(Map, String)} accepts for the ARD {@code tags} filter. Returns an
-     * empty list if the artifact has no labels.
+     * {@link #matchesTag(AiCatalogEntry, String)} accepts for the ARD {@code tags} filter.
+     * Returns {@code null} if the artifact has no labels.
      */
     private List<String> formatTags(Map<String, String> labels) {
         if (labels == null || labels.isEmpty()) {
@@ -494,23 +577,40 @@ public class AiCatalogDiscovery {
     }
 
     /**
-     * Fetches and parses the latest version content for an artifact. Returns a
+     * Fetches and parses the latest enabled version content for an artifact. Returns a
      * {@link MissingNode} (rather than throwing) on any failure so callers can safely chain
      * {@code .path(...)} lookups without null-checking.
      */
     JsonNode readLatestContent(SearchedArtifactDto artifact) {
         try {
-            GA ga = new GA(artifact.getGroupId(), artifact.getArtifactId());
-            GAV gav = VersionExpressionParser.parse(ga, "branch=latest",
-                    (g, branchId) -> storage.getBranchTip(g, branchId, RetrievalBehavior.SKIP_DISABLED_LATEST));
-            StoredArtifactVersionDto stored = storage.getArtifactVersionContent(
-                    gav.getRawGroupIdWithNull(), gav.getRawArtifactId(), gav.getRawVersionId());
-            return mapper.readTree(stored.getContent().content());
+            return mapper.readTree(readLatestVersion(artifact).getContent().content());
         } catch (Exception e) {
             log.warn("Failed to parse content for {}/{}: {}",
                     artifact.getGroupId(), artifact.getArtifactId(), e.getMessage());
             return MissingNode.getInstance();
         }
+    }
+
+    /**
+     * Parses the latest enabled version of a SKILL artifact, or returns {@code null} when it
+     * cannot be read or is not a valid {@code SKILL.md}.
+     */
+    SkillDocument readLatestSkill(SearchedArtifactDto artifact) {
+        try {
+            return SkillDocument.parse(readLatestVersion(artifact).getContent().content());
+        } catch (Exception e) {
+            log.warn("Failed to parse SKILL.md for {}/{}: {}",
+                    artifact.getGroupId(), artifact.getArtifactId(), e.getMessage());
+            return null;
+        }
+    }
+
+    private StoredArtifactVersionDto readLatestVersion(SearchedArtifactDto artifact) {
+        GA ga = new GA(artifact.getGroupId(), artifact.getArtifactId());
+        GAV gav = VersionExpressionParser.parse(ga, "branch=latest",
+                (g, branchId) -> storage.getBranchTip(g, branchId, RetrievalBehavior.SKIP_DISABLED_LATEST));
+        return storage.getArtifactVersionContent(
+                gav.getRawGroupIdWithNull(), gav.getRawArtifactId(), gav.getRawVersionId());
     }
 
     private String textOrDefault(JsonNode root, String field, String fallback) {
@@ -639,7 +739,7 @@ public class AiCatalogDiscovery {
                 return values.stream().anyMatch(value -> candidate.entry.getCapabilities() != null
                         && candidate.entry.getCapabilities().contains(value));
             case "tags":
-                return values.stream().anyMatch(value -> matchesTag(candidate.labels, value));
+                return values.stream().anyMatch(value -> matchesTag(candidate.entry, value));
             default:
                 return false;
         }
@@ -659,21 +759,21 @@ public class AiCatalogDiscovery {
     }
 
     /**
-     * Matches a {@code tags} filter value against an artifact's labels. A value containing
-     * {@code "="} is matched as an exact {@code key=value} label match; otherwise the value
-     * is matched as a label-key presence check.
+     * Matches a {@code tags} filter value against the tags an entry advertises, which are its
+     * artifact labels plus any type-specific tags (a SKILL's license). A value containing
+     * {@code "="} is matched exactly; otherwise the value is matched as a tag-key presence
+     * check.
      */
-    private boolean matchesTag(Map<String, String> labels, String value) {
-        if (labels == null || labels.isEmpty()) {
+    private boolean matchesTag(AiCatalogEntry entry, String value) {
+        List<String> tags = entry.getTags();
+        if (tags == null || tags.isEmpty()) {
             return false;
         }
         int eq = value.indexOf('=');
         if (eq > 0) {
-            String labelKey = value.substring(0, eq);
-            String labelValue = value.substring(eq + 1);
-            return labelValue.equals(labels.get(labelKey));
+            return tags.contains(value);
         }
-        return labels.containsKey(value);
+        return tags.stream().anyMatch(tag -> tag.startsWith(value + "="));
     }
 
     /**
@@ -779,21 +879,17 @@ public class AiCatalogDiscovery {
     }
 
     /**
-     * A candidate AI Catalog entry paired with the originating artifact's labels, so ARD
-     * filters that inspect labels (e.g. {@code tags}) can be evaluated without a second
-     * storage round-trip.
+     * A candidate AI Catalog entry paired with the artifact it was built from, so callers can
+     * still inspect that artifact without a second storage round-trip.
      */
     static final class AiCatalogCandidate {
         final AiCatalogEntry entry;
-        final Map<String, String> labels;
         final SearchedArtifactDto artifact;
         /** The latest version's parsed content, read once, or a missing node if it could not be read. */
         final JsonNode content;
 
-        private AiCatalogCandidate(AiCatalogEntry entry, Map<String, String> labels,
-                SearchedArtifactDto artifact, JsonNode content) {
+        private AiCatalogCandidate(AiCatalogEntry entry, SearchedArtifactDto artifact, JsonNode content) {
             this.entry = entry;
-            this.labels = labels;
             this.artifact = artifact;
             this.content = content;
         }

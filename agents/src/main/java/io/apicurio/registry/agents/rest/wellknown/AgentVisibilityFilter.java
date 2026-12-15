@@ -18,7 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Applies the {@code apicurio.agent.visibility} rules to Agent Card search results.
+ * Applies the {@code apicurio.agent.visibility} rules to Agent Card and SKILL discovery results.
  */
 @ApplicationScoped
 public class AgentVisibilityFilter {

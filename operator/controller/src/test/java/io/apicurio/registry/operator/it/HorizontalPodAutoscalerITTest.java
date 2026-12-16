@@ -3,6 +3,7 @@ package io.apicurio.registry.operator.it;
 import io.apicurio.registry.operator.api.v1.ApicurioRegistry3;
 import io.apicurio.registry.operator.api.v1.spec.AutoscalingSpec;
 import io.apicurio.registry.operator.resource.ResourceFactory;
+import io.fabric8.kubernetes.api.model.EnvVarBuilder;
 import io.fabric8.kubernetes.api.model.autoscaling.v2.HorizontalPodAutoscaler;
 import io.quarkus.test.junit.QuarkusTest;
 import org.junit.jupiter.api.Tag;
@@ -10,8 +11,12 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.List;
+
 import static io.apicurio.registry.operator.Tags.FEATURE;
 import static io.apicurio.registry.operator.Tags.FEATURE_B;
+import static io.apicurio.registry.operator.api.v1.ContainerNames.REGISTRY_APP_CONTAINER_NAME;
+import static io.apicurio.registry.operator.resource.app.AppDeploymentResource.getContainerFromDeployment;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
@@ -52,6 +57,22 @@ public class HorizontalPodAutoscalerITTest extends ITBase {
             assertThat(hpa.getSpec().getMetrics().get(0).getResource().getName()).isEqualTo("cpu");
             assertThat(hpa.getSpec().getMetrics().get(0).getResource().getTarget()
                     .getAverageUtilization()).isEqualTo(70);
+        });
+
+        // Simulate an HPA write through /scale, then force a new Deployment apply.
+        var name = registry.getMetadata().getName();
+        var deployment = client.apps().deployments().inNamespace(namespace).withName(name + "-app-deployment");
+        deployment.scale(2);
+        var marker = new EnvVarBuilder().withName("RECONCILE_MARKER").withValue("updated").build();
+        client.resources(ApicurioRegistry3.class).inNamespace(namespace).withName(name).edit(r -> {
+            r.getSpec().getApp().setEnv(List.of(marker));
+            return r;
+        });
+
+        await().atMost(MEDIUM_DURATION).untilAsserted(() -> {
+            var updated = deployment.get();
+            assertThat(getContainerFromDeployment(updated, REGISTRY_APP_CONTAINER_NAME).getEnv()).contains(marker);
+            assertThat(updated.getSpec().getReplicas()).isEqualTo(2);
         });
     }
 

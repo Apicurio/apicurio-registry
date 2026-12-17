@@ -157,12 +157,7 @@ class UnreadableRecordTest {
         }
 
         @Override
-        protected boolean recoversFrom(RuntimeException failure) {
-            return true;
-        }
-
-        @Override
-        protected Map<String, Object> recover(String topic, byte[] data, RuntimeException failure) {
+        protected Map<String, Object> recoverDeserialization(String topic, byte[] data, RuntimeException failure) {
             byte dataByte = data[data.length - 1];
             if (dataByte == 0x7E || dataByte == 0x7F) {
                 IllegalStateException recoveryFailure = new IllegalStateException("Fallback parsing failed");

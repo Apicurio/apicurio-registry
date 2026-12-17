@@ -186,20 +186,37 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
 
                 result = readData(schema.getParsedSchema(), buffer, start, length);
             } catch (RuntimeException e) {
-                boolean decoding = schema != null;
-                if (recoversFrom(e)) {
-                    return recoverOrSkip(topic, data, artifactReference, span, e, decoding);
-                }
-                return skipOrThrow(topic, artifactReference, span, e,
-                        !decoding && isTransientRegistryFailure(e, true));
+                return recoverOrSkip(topic, data, artifactReference, span, e, schema != null);
             }
 
-            if (contractRulesEnabled) {
+            if (!contractRulesEnabled) {
+                return result;
+            }
+            try {
                 return executeContractRulesForRead(topic, data, artifactReference, schema, result);
+            } catch (RuntimeException e) {
+                // Never skipped: contract rule failures follow fail-on-error
+                return recoverDeserialization(topic, data, e);
             }
-
-            return result;
         });
+    }
+
+    /**
+     * Called when deserializing {@code data} in {@link #deserializeData(String, byte[])} failed, while the
+     * {@code serde.deserialize} span is still open. A subclass that can still produce a result, by
+     * falling back to another way of reading the payload, returns it here, and the span then ends
+     * successfully. Otherwise it rethrows, and the record is failed or skipped per
+     * {@link SerdeConfig#DESERIALIZER_ON_ERROR}.
+     * <p>
+     * The default implementation rethrows {@code error}.
+     *
+     * @param topic the topic the payload belongs to
+     * @param data the raw payload that failed to deserialize
+     * @param error the failure
+     * @return the recovered result
+     */
+    protected U recoverDeserialization(String topic, byte[] data, RuntimeException error) {
+        throw error;
     }
 
     protected abstract U readData(ParsedSchema<T> schema, ByteBuffer buffer, int start, int length);
@@ -262,17 +279,17 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
     }
 
     /**
-     * Runs the format's own recovery for a failure it accepted. If that fails too, the record is skipped
-     * only if neither failure is transient: the original failure is judged by the stage it came from
-     * (schema lookup or payload decoding), so a lookup I/O failure is not hidden by the recovery failure.
+     * Gives the format a chance to recover ({@link #recoverDeserialization}); if it cannot, fails or skips
+     * the record. The original failure is judged by the stage it came from (schema lookup or payload
+     * decoding), so a lookup I/O failure is not hidden by a failed recovery.
      */
     private U recoverOrSkip(String topic, byte[] data, ArtifactReference reference, Span span,
             RuntimeException failure, boolean decoding) {
         try {
-            return recover(topic, data, failure);
+            return recoverDeserialization(topic, data, failure);
         } catch (RuntimeException recoveryFailure) {
             boolean transientFailure = !decoding && isTransientRegistryFailure(failure, true)
-                    || isTransientRegistryFailure(recoveryFailure, false);
+                    || recoveryFailure != failure && isTransientRegistryFailure(recoveryFailure, false);
             return skipOrThrow(topic, reference, span, recoveryFailure, transientFailure);
         }
     }
@@ -283,22 +300,6 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
      */
     public U handleUnreadableRecord(String topic, RuntimeException failure) {
         return skipOrThrow(topic, null, null, failure, isTransientRegistryFailure(failure, false));
-    }
-
-    /**
-     * Whether the format recovers from {@code failure} itself (e.g. the Protobuf fallback). For such a
-     * failure, {@link #recover} is called before the record is failed or skipped.
-     */
-    protected boolean recoversFrom(RuntimeException failure) {
-        return false;
-    }
-
-    /**
-     * Recovers from a failure that {@link #recoversFrom} accepted, returning the record. Throws if it
-     * cannot recover; the record is then failed or skipped per on-error.
-     */
-    protected U recover(String topic, byte[] data, RuntimeException failure) {
-        throw failure;
     }
 
     /**

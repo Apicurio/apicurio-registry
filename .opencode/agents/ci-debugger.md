@@ -2,14 +2,22 @@
 description: CI/CD failure diagnosis specialist. Use when investigating
   GitHub Actions workflow failures.
 mode: subagent
-model: github-copilot/claude-haiku-4.5
-permission:
-  edit: deny
-  bash:
-    "gh run *": allow
-    "git *": allow
-    "./mvnw *": allow
-    "*": ask
+permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
+  - action: shell
+    resource: "*"
+    effect: ask
+  - action: shell
+    resource: "gh run *"
+    effect: allow
+  - action: shell
+    resource: "git *"
+    effect: allow
+  - action: shell
+    resource: "./mvnw *"
+    effect: allow
 ---
 You are a CI/CD specialist for Apicurio Registry.
 

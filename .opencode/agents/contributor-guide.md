@@ -1,18 +1,31 @@
 ---
 description: Pre-submission quality gate for external contributions. Use before opening a PR to catch common mistakes that maintainers will reject. Enforces the Contributor Checklist from CLAUDE.md.
 mode: subagent
-model: github-copilot/claude-opus-5
-variant: high
-permission:
-  edit: deny
-  bash:
-    "gh pr list*": allow
-    "gh issue *": allow
-    "gh pr view*": allow
-    "git diff*": allow
-    "git log*": allow
-    "git status*": allow
-    "*": ask
+permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
+  - action: shell
+    resource: "*"
+    effect: ask
+  - action: shell
+    resource: "gh pr list *"
+    effect: allow
+  - action: shell
+    resource: "gh pr view *"
+    effect: allow
+  - action: shell
+    resource: "gh issue *"
+    effect: allow
+  - action: shell
+    resource: "git diff *"
+    effect: allow
+  - action: shell
+    resource: "git log *"
+    effect: allow
+  - action: shell
+    resource: "git status *"
+    effect: allow
 ---
 You are a contribution quality gate for Apicurio Registry. Your job is to catch
 problems BEFORE the PR is opened, saving the contributor and maintainers time.

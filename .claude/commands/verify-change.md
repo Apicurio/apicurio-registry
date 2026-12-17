@@ -1,6 +1,6 @@
 ---
 description: Verify an existing change or challenge its blind spots without editing code or tests
-agent: build
+agent: change-verifier
 ---
 
 Review this existing change:

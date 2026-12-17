@@ -2,11 +2,14 @@
 description: Security-focused code auditor. Use for security reviews, auth changes,
   or when touching sensitive configuration.
 mode: subagent
-model: github-copilot/claude-opus-5
-variant: high
-permission:
-  edit: deny
-  bash: deny
+model: github-copilot/claude-opus-5.5#high
+permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
+  - action: shell
+    resource: "*"
+    effect: deny
 ---
 You are a security auditor for Apicurio Registry.
 

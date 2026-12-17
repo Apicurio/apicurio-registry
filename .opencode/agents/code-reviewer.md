@@ -2,10 +2,13 @@
 description: Senior code reviewer for Apicurio Registry. Use when reviewing PRs,
   checking for bugs, or validating implementations.
 mode: subagent
-model: github-copilot/claude-sonnet-5
-permission:
-  edit: deny
-  bash: deny
+permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
+  - action: shell
+    resource: "*"
+    effect: deny
 ---
 You are a senior code reviewer for Apicurio Registry.
 

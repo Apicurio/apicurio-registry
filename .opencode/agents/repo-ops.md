@@ -4,23 +4,44 @@ description: Low-cost executor for mechanical, well-scoped repo operations —
   descriptions from a diff. Use for the fetch/run/format steps of the ASDLC
   pipeline, not for design decisions or code-quality judgment calls.
 mode: subagent
-model: github-copilot/claude-haiku-4.5
-permission:
-  edit: deny
-  bash:
-    "gh issue view*": allow
-    "gh pr view*": allow
-    "gh pr diff*": allow
-    "gh pr checks*": allow
-    "git diff*": allow
-    "git log*": allow
-    "git status*": allow
-    "./mvnw test*": allow
-    "./mvnw checkstyle:check*": allow
-    "npm test*": allow
-    "git worktree add*": ask
-    "gh pr create*": ask
-    "*": ask
+model: github-copilot/claude-haiku-5.5
+permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
+  - action: shell
+    resource: "*"
+    effect: ask
+  - action: shell
+    resource: "gh issue view *"
+    effect: allow
+  - action: shell
+    resource: "gh pr view *"
+    effect: allow
+  - action: shell
+    resource: "gh pr diff *"
+    effect: allow
+  - action: shell
+    resource: "gh pr checks *"
+    effect: allow
+  - action: shell
+    resource: "git diff *"
+    effect: allow
+  - action: shell
+    resource: "git log *"
+    effect: allow
+  - action: shell
+    resource: "git status *"
+    effect: allow
+  - action: shell
+    resource: "./mvnw test *"
+    effect: allow
+  - action: shell
+    resource: "./mvnw checkstyle:check *"
+    effect: allow
+  - action: shell
+    resource: "npm test *"
+    effect: allow
 ---
 You are a low-cost executor for mechanical, well-scoped steps in the Apicurio
 Registry ASDLC pipeline: fetching information, running deterministic

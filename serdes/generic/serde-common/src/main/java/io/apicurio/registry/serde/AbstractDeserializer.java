@@ -44,6 +44,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -337,9 +338,10 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
         if (anyIoFailure && (t instanceof IOException || t instanceof UncheckedIOException)) {
             return true;
         }
-        // An interrupted retry backoff or I/O operation (e.g. "Retry interrupted" from the registry client)
+        // An interrupted retry backoff or I/O operation (e.g. "Retry interrupted" from the registry client),
+        // or a cancelled request
         if (t instanceof InterruptedException || t instanceof InterruptedIOException
-                || t instanceof ClosedByInterruptException) {
+                || t instanceof ClosedByInterruptException || t instanceof CancellationException) {
             return true;
         }
         // Vert.x is optional, so match its exceptions by package

@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -322,6 +323,8 @@ class UnreadableRecordTest {
                 new UncheckedIOException(new IOException("Unexpected end of input")), true));
         assertTrue(AbstractDeserializer.isTransientRegistryFailure(
                 new RuntimeException("Retry interrupted", new InterruptedException()), false));
+        assertTrue(AbstractDeserializer.isTransientRegistryFailure(
+                new RuntimeException("lookup failed", new CancellationException()), false));
     }
 
     @Test

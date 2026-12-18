@@ -84,6 +84,8 @@ endif::[]
 [role="_abstract"]
 When your Kafka cluster requires TLS encryption, you configure {registry} with the Kafka cluster CA certificate so that {registry} can verify the broker identity.
 
+{registry} offers post-quantum hybrid key exchange (`X25519MLKEM768`) on this connection. It is used only if the Kafka brokers support it too. For the broker requirements, see xref:getting-started/assembly-post-quantum-readiness.adoc#registry-pqc-outbound_{context}[Connections that {registry} opens].
+
 .Prerequisites
 * The Kafka cluster CA certificate is available as {kubernetes-with-article} Secret in PKCS12 format.
 ifdef::apicurio-registry[]

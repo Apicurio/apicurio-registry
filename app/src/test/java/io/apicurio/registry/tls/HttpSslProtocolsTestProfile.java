@@ -11,6 +11,8 @@ public class HttpSslProtocolsTestProfile implements QuarkusTestProfile {
     public Map<String, String> getConfigOverrides() {
         Map<String, String> props = new HashMap<>();
 
+        // Deliberately uses the legacy quarkus.http.ssl.certificate.* properties, so the apicurio.http.ssl.*
+        // aliases stay covered on that path. HttpSslTlsRegistryProtocolsTestProfile covers quarkus.tls.*.
         // Enable HTTPS with self-signed certificate using random available port
         props.put("quarkus.http.ssl-port", "0");
         props.put("quarkus.http.ssl.certificate.key-store-file", "tls/registry-keystore.jks");

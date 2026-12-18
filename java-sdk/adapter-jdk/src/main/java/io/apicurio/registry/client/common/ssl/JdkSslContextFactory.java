@@ -1,6 +1,7 @@
 package io.apicurio.registry.client.common.ssl;
 
 import io.apicurio.registry.client.common.RegistryClientOptions;
+import io.apicurio.registry.client.common.util.PemSupport;
 
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
@@ -9,26 +10,14 @@ import javax.net.ssl.SSLParameters;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
-import java.io.ByteArrayInputStream;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Paths;
-import java.security.KeyFactory;
 import java.security.KeyStore;
-import java.security.PrivateKey;
-import java.security.cert.Certificate;
-import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
-import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
 import java.util.logging.Logger;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Factory class for creating JDK SSLContext and SSLParameters from RegistryClientOptions.
@@ -37,14 +26,6 @@ import java.util.regex.Pattern;
 public class JdkSslContextFactory {
 
     private static final Logger log = Logger.getLogger(JdkSslContextFactory.class.getName());
-
-    private static final Pattern PEM_CERT_PATTERN = Pattern.compile(
-            "-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\\s]++)-----END CERTIFICATE-----");
-
-    private static final Pattern PKCS8_KEY_PATTERN = Pattern.compile(
-            "-----BEGIN PRIVATE KEY-----([A-Za-z0-9+/=\\s]++)-----END PRIVATE KEY-----");
-
-    private static final String[] KEY_ALGORITHMS = {"RSA", "EC", "DSA"};
 
     private JdkSslContextFactory() {
         // Prevent instantiation
@@ -147,11 +128,11 @@ public class JdkSslContextFactory {
         List<X509Certificate> certificates = new ArrayList<>();
 
         if (options.getPemCertContent() != null) {
-            certificates.addAll(parsePemCertificates(options.getPemCertContent()));
+            certificates.addAll(PemSupport.parseCertificates(options.getPemCertContent()));
         } else if (options.getPemCertPaths() != null) {
             for (String path : options.getPemCertPaths()) {
-                String content = readFile(path);
-                certificates.addAll(parsePemCertificates(content));
+                String content = PemSupport.readFile(path);
+                certificates.addAll(PemSupport.parseCertificates(content));
             }
         }
 
@@ -197,66 +178,11 @@ public class JdkSslContextFactory {
             certContent = options.getPemClientCertContent();
             keyContent = options.getPemClientKeyContent();
         } else {
-            certContent = readFile(options.getPemClientCertPath());
-            keyContent = readFile(options.getPemClientKeyPath());
+            certContent = PemSupport.readFile(options.getPemClientCertPath());
+            keyContent = PemSupport.readFile(options.getPemClientKeyPath());
         }
 
-        List<X509Certificate> certChain = parsePemCertificates(certContent);
-        if (certChain.isEmpty()) {
-            throw new IllegalArgumentException("No certificates found in PEM content");
-        }
-
-        PrivateKey privateKey = parsePemPrivateKey(keyContent);
-
-        KeyStore keyStore = KeyStore.getInstance(KeyStore.getDefaultType());
-        keyStore.load(null, null);
-
-        Certificate[] chain = certChain.toArray(new Certificate[0]);
-        keyStore.setKeyEntry("client", privateKey, new char[0], chain);
-
-        return keyStore;
-    }
-
-    static List<X509Certificate> parsePemCertificates(String pemContent) throws Exception {
-        List<X509Certificate> certificates = new ArrayList<>();
-        CertificateFactory cf = CertificateFactory.getInstance("X.509");
-
-        Matcher matcher = PEM_CERT_PATTERN.matcher(pemContent);
-        while (matcher.find()) {
-            String base64Cert = matcher.group(1).replaceAll("\\s", "");
-            byte[] certBytes = Base64.getDecoder().decode(base64Cert);
-            X509Certificate cert = (X509Certificate) cf.generateCertificate(
-                    new ByteArrayInputStream(certBytes));
-            certificates.add(cert);
-        }
-
-        return certificates;
-    }
-
-    static PrivateKey parsePemPrivateKey(String pemContent) throws Exception {
-        Matcher pkcs8Matcher = PKCS8_KEY_PATTERN.matcher(pemContent);
-        if (pkcs8Matcher.find()) {
-            String base64Key = pkcs8Matcher.group(1).replaceAll("\\s", "");
-            byte[] keyBytes = Base64.getDecoder().decode(base64Key);
-            PKCS8EncodedKeySpec keySpec = new PKCS8EncodedKeySpec(keyBytes);
-
-            // Try each supported algorithm until one works
-            for (String algorithm : KEY_ALGORITHMS) {
-                try {
-                    KeyFactory kf = KeyFactory.getInstance(algorithm);
-                    return kf.generatePrivate(keySpec);
-                } catch (Exception ignored) {
-                    // Try next algorithm
-                }
-            }
-            throw new IllegalArgumentException(
-                    "Failed to parse PKCS#8 private key with any supported algorithm (RSA, EC, DSA)");
-        }
-
-        throw new IllegalArgumentException(
-                "No valid PKCS#8 private key found. Expected '-----BEGIN PRIVATE KEY-----' format. " +
-                "If your key is in a different format, convert it using: " +
-                "openssl pkcs8 -topk8 -nocrypt -in your-key.pem -out your-key-pkcs8.pem");
+        return PemSupport.clientKeyStore(certContent, keyContent);
     }
 
     private static InputStream openResource(String path) throws IOException {
@@ -269,19 +195,6 @@ public class JdkSslContextFactory {
             return is;
         }
         return new FileInputStream(path);
-    }
-
-    private static String readFile(String path) throws IOException {
-        if (path.startsWith("classpath:")) {
-            String resourcePath = path.substring("classpath:".length());
-            try (InputStream is = JdkSslContextFactory.class.getClassLoader().getResourceAsStream(resourcePath)) {
-                if (is == null) {
-                    throw new IOException("Classpath resource not found: " + resourcePath);
-                }
-                return new String(is.readAllBytes(), StandardCharsets.UTF_8);
-            }
-        }
-        return Files.readString(Paths.get(path), StandardCharsets.UTF_8);
     }
 
     /**

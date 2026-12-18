@@ -124,13 +124,16 @@ jobs:
       - name: Test CI helper scripts
         run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
 
-      # Runs on every PR, not only ones touching a Dockerfile: console-plugin uses floating
-      # tags, so its JDK can change without a diff. Pulls three images (~1 min).
+      # Runs on every PR, not only ones touching a Dockerfile: the images install their JDK
+      # with dnf at build time, so the shipped version can change without a diff. Builds the
+      # root file system each production image ships (no application artifacts), see
+      # .github/scripts/image_rootfs.py, and reads the JDK version from it.
       - name: Check base image JDKs are fixed for CVE-2026-114938
         run: python3 .github/scripts/check_base_image_jdk.py --engine docker
 
-      # Same images (plus the UI's nginx): their runtime provides all of Registry's TLS key
-      # exchange, so a base image change must not drop post-quantum hybrid ML-KEM (#11597).
+      # Same root file systems (plus the UI's nginx): their runtime provides all of Registry's
+      # TLS key exchange, so an image change must not drop post-quantum hybrid ML-KEM (#11597).
+      # Reuses the root file systems built by the previous step from the build cache.
       - name: Check base images offer post-quantum TLS key exchange
         run: python3 .github/scripts/check_base_image_pqc.py --engine docker
 

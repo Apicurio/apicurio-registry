@@ -3,22 +3,7 @@ import io
 import subprocess
 import unittest
 
-from check_base_image_jdk import find_jdk_images, is_fixed, java_version, parse_java_version
-
-
-class FindJdkImagesTest(unittest.TestCase):
-
-    def test_returns_only_openjdk_from_lines(self):
-        text = (
-            "FROM registry.access.redhat.com/ubi9/nodejs-20:latest AS web\n"
-            "FROM --platform=linux/amd64 registry.access.redhat.com/ubi9/openjdk-21:latest AS java\n"
-            "  from registry.access.redhat.com/ubi10/openjdk-21-runtime@sha256:abc\n"
-            "# FROM registry.access.redhat.com/ubi9/openjdk-17-runtime:1.24\n"
-        )
-        self.assertEqual(
-            ["registry.access.redhat.com/ubi9/openjdk-21:latest",
-             "registry.access.redhat.com/ubi10/openjdk-21-runtime@sha256:abc"],
-            find_jdk_images(text))
+from check_base_image_jdk import is_fixed, java_version, parse_java_version
 
 
 class ParseJavaVersionTest(unittest.TestCase):
@@ -65,6 +50,18 @@ class JavaVersionTest(unittest.TestCase):
     def test_returns_version_on_success(self):
         run = self._runner(0, stderr='openjdk version "21.0.13.1" 2026-11-17 LTS\n')
         self.assertEqual((21, 0, 13, 1), java_version("docker", "img", run=run))
+
+    def test_runs_the_given_java_without_pulling(self):
+        calls = []
+
+        def run(cmd, **kwargs):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "", 'openjdk version "25.0.5.1" 2026-11-17 LTS\n')
+
+        self.assertEqual((25, 0, 5, 1),
+                         java_version("docker", "probe:1", "/usr/lib/jvm/java-25-openjdk/bin/java", run=run))
+        self.assertEqual(["docker", "run", "--rm", "--entrypoint",
+                          "/usr/lib/jvm/java-25-openjdk/bin/java", "probe:1", "-version"], calls[0])
 
     def test_failed_pull_prints_engine_output_and_returns_none(self):
         run = self._runner(125, stderr="Error response from daemon: manifest unknown\n")

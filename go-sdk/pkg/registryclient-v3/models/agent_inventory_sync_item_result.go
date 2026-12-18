@@ -17,9 +17,11 @@ type AgentInventorySyncItemResult struct {
 	artifactType *string
 	// The rule violations, when the item was rejected.
 	causes []RuleViolationCauseable
+	// Why writing the item failed, when the item is `FAILED`.
+	error *string
 	// The item's ID in the inventory source: `<namespace>/<name>` for Kubernetes resources, the resource name for Google Cloud Agent Registry.
 	externalId *string
-	// The outcome of a sync for one item.* `CREATED` - a new artifact was created* `UPDATED` - a new version was added to the artifact* `UNCHANGED` - the latest version already matches, or it is `DISABLED` and is left as it is* `REJECTED` - a rule rejected the item; nothing was stored* `MISSING` - the source no longer lists the item; the latest version was marked `DEPRECATED`* `NOT_MANAGED` - an artifact with this ID exists and was not created by this sync; it was not changed
+	// The outcome of a sync for one item.* `CREATED` - a new artifact was created* `UPDATED` - a new version was added to the artifact* `UNCHANGED` - the latest version already matches, or it is `DISABLED` and is left as it is* `REJECTED` - a rule rejected the item; nothing was stored* `FAILED` - writing the item failed; nothing was stored for it* `MISSING` - the source no longer lists the item; the latest version was marked `DEPRECATED`* `NOT_MANAGED` - an artifact with this ID exists and was not created by this sync; it was not changed
 	status *AgentInventorySyncStatus
 	// The result of importing tools from an MCP server.
 	toolImport McpToolImportResultable
@@ -66,6 +68,12 @@ func (m *AgentInventorySyncItemResult) GetCauses() []RuleViolationCauseable {
 	return m.causes
 }
 
+// GetError gets the error property value. Why writing the item failed, when the item is `FAILED`.
+// returns a *string when successful
+func (m *AgentInventorySyncItemResult) GetError() *string {
+	return m.error
+}
+
 // GetExternalId gets the externalId property value. The item's ID in the inventory source: `<namespace>/<name>` for Kubernetes resources, the resource name for Google Cloud Agent Registry.
 // returns a *string when successful
 func (m *AgentInventorySyncItemResult) GetExternalId() *string {
@@ -109,6 +117,16 @@ func (m *AgentInventorySyncItemResult) GetFieldDeserializers() map[string]func(i
 				}
 			}
 			m.SetCauses(res)
+		}
+		return nil
+	}
+	res["error"] = func(n i878a80d2330e89d26896388a3f487eef27b0a0e6c010c493bf80be1452208f91.ParseNode) error {
+		val, err := n.GetStringValue()
+		if err != nil {
+			return err
+		}
+		if val != nil {
+			m.SetError(val)
 		}
 		return nil
 	}
@@ -165,7 +183,7 @@ func (m *AgentInventorySyncItemResult) GetFieldDeserializers() map[string]func(i
 	return res
 }
 
-// GetStatus gets the status property value. The outcome of a sync for one item.* `CREATED` - a new artifact was created* `UPDATED` - a new version was added to the artifact* `UNCHANGED` - the latest version already matches, or it is `DISABLED` and is left as it is* `REJECTED` - a rule rejected the item; nothing was stored* `MISSING` - the source no longer lists the item; the latest version was marked `DEPRECATED`* `NOT_MANAGED` - an artifact with this ID exists and was not created by this sync; it was not changed
+// GetStatus gets the status property value. The outcome of a sync for one item.* `CREATED` - a new artifact was created* `UPDATED` - a new version was added to the artifact* `UNCHANGED` - the latest version already matches, or it is `DISABLED` and is left as it is* `REJECTED` - a rule rejected the item; nothing was stored* `FAILED` - writing the item failed; nothing was stored for it* `MISSING` - the source no longer lists the item; the latest version was marked `DEPRECATED`* `NOT_MANAGED` - an artifact with this ID exists and was not created by this sync; it was not changed
 // returns a *AgentInventorySyncStatus when successful
 func (m *AgentInventorySyncItemResult) GetStatus() *AgentInventorySyncStatus {
 	return m.status
@@ -211,6 +229,12 @@ func (m *AgentInventorySyncItemResult) Serialize(writer i878a80d2330e89d26896388
 			}
 		}
 		err := writer.WriteCollectionOfObjectValues("causes", cast)
+		if err != nil {
+			return err
+		}
+	}
+	{
+		err := writer.WriteStringValue("error", m.GetError())
 		if err != nil {
 			return err
 		}
@@ -275,12 +299,17 @@ func (m *AgentInventorySyncItemResult) SetCauses(value []RuleViolationCauseable)
 	m.causes = value
 }
 
+// SetError sets the error property value. Why writing the item failed, when the item is `FAILED`.
+func (m *AgentInventorySyncItemResult) SetError(value *string) {
+	m.error = value
+}
+
 // SetExternalId sets the externalId property value. The item's ID in the inventory source: `<namespace>/<name>` for Kubernetes resources, the resource name for Google Cloud Agent Registry.
 func (m *AgentInventorySyncItemResult) SetExternalId(value *string) {
 	m.externalId = value
 }
 
-// SetStatus sets the status property value. The outcome of a sync for one item.* `CREATED` - a new artifact was created* `UPDATED` - a new version was added to the artifact* `UNCHANGED` - the latest version already matches, or it is `DISABLED` and is left as it is* `REJECTED` - a rule rejected the item; nothing was stored* `MISSING` - the source no longer lists the item; the latest version was marked `DEPRECATED`* `NOT_MANAGED` - an artifact with this ID exists and was not created by this sync; it was not changed
+// SetStatus sets the status property value. The outcome of a sync for one item.* `CREATED` - a new artifact was created* `UPDATED` - a new version was added to the artifact* `UNCHANGED` - the latest version already matches, or it is `DISABLED` and is left as it is* `REJECTED` - a rule rejected the item; nothing was stored* `FAILED` - writing the item failed; nothing was stored for it* `MISSING` - the source no longer lists the item; the latest version was marked `DEPRECATED`* `NOT_MANAGED` - an artifact with this ID exists and was not created by this sync; it was not changed
 func (m *AgentInventorySyncItemResult) SetStatus(value *AgentInventorySyncStatus) {
 	m.status = value
 }
@@ -306,6 +335,7 @@ type AgentInventorySyncItemResultable interface {
 	GetArtifactId() *string
 	GetArtifactType() *string
 	GetCauses() []RuleViolationCauseable
+	GetError() *string
 	GetExternalId() *string
 	GetStatus() *AgentInventorySyncStatus
 	GetToolImport() McpToolImportResultable
@@ -314,6 +344,7 @@ type AgentInventorySyncItemResultable interface {
 	SetArtifactId(value *string)
 	SetArtifactType(value *string)
 	SetCauses(value []RuleViolationCauseable)
+	SetError(value *string)
 	SetExternalId(value *string)
 	SetStatus(value *AgentInventorySyncStatus)
 	SetToolImport(value McpToolImportResultable)

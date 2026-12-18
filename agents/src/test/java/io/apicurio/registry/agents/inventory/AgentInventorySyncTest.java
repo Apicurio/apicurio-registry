@@ -176,7 +176,7 @@ public class AgentInventorySyncTest extends AbstractResourceTestBase {
     void olderCustomResourceVersionIsUsedWhenTheNewestIsNotServed() {
         // Open Data Hub ships the MCPServer CRD with v1beta1 as its newest version.
         String group = TestUtils.generateGroupId();
-        kubernetes.expect().get().withPath("/apis/mcp.x-k8s.io/v1/namespaces/" + NS + "/mcpservers")
+        kubernetes.expect().get().withPath("/apis/mcp.x-k8s.io/v1/namespaces/" + NS + "/mcpservers?limit=6")
                 .andReturn(404, "{\"kind\":\"Status\",\"code\":404}").once();
         serve("mcp.x-k8s.io", "v1beta1", "mcpservers", NS,
                 mcpServer("weather", "1.0.0", "http://weather.team-a.svc:8080/mcp"));
@@ -187,7 +187,7 @@ public class AgentInventorySyncTest extends AbstractResourceTestBase {
     @Test
     void forbiddenListIsReportedAsASourceError() {
         String group = TestUtils.generateGroupId();
-        kubernetes.expect().get().withPath("/apis/mcp.x-k8s.io/v1/namespaces/" + NS + "/mcpservers")
+        kubernetes.expect().get().withPath("/apis/mcp.x-k8s.io/v1/namespaces/" + NS + "/mcpservers?limit=6")
                 .andReturn(403, "{\"kind\":\"Status\",\"code\":403}").once();
 
         sync(group, mcpServers()).statusCode(502)
@@ -597,6 +597,69 @@ public class AgentInventorySyncTest extends AbstractResourceTestBase {
         assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(8));
     }
 
+    @Test
+    void reserializedContentIsUnchangedAndReenablesWithoutNewVersion() {
+        String group = TestUtils.generateGroupId();
+        GoogleAgentRegistryStub google = GoogleAgentRegistryStub.get();
+        Map<String, Object> request = Map.of("source", "GOOGLE_AGENT_REGISTRY", "location", location);
+        String artifactId = "gcp-agent." + project + ".us-central1.billing";
+        String reorderedCard = """
+                {
+                  "skills" : [ { "tags" : [ "billing" ], "description" : "Billing", "name" : "Bill", "id" : "bill" } ],
+                  "defaultOutputModes" : [ "text" ], "defaultInputModes" : [ "text" ], "capabilities" : { },
+                  "supportedInterfaces" : [ { "protocolVersion" : "1.0", "protocolBinding" : "JSONRPC", "url" : "https://billing.example.com/a2a" } ],
+                  "version" : "2.0.0", "description" : "Answers billing questions", "name" : "Billing agent"
+                }""";
+        String envelope = "{\"agents\":[{\"name\":\"" + location + "/agents/billing\",\"agentId\":\"billing\","
+                + "\"displayName\":\"billing\",\"card\":{\"type\":\"A2A_AGENT_CARD\",\"content\":%s}}]}";
+
+        google.pages(location, "{\"agents\":[" + googleAgentWithCard("billing") + "]}");
+        sync(group, request).statusCode(200).body("items[0].status", equalTo("CREATED"))
+                .body("items[0].version", equalTo("1"));
+        google.pages(location, envelope.formatted(reorderedCard));
+        sync(group, request).statusCode(200).body("items[0].status", equalTo("UNCHANGED"))
+                .body("items[0].version", equalTo("1"));
+        google.pages(location, "{\"agents\":[]}");
+        sync(group, request).statusCode(200).body("items[0].status", equalTo("MISSING"));
+        google.pages(location, envelope.formatted(reorderedCard));
+        sync(group, request).statusCode(200).body("items[0].status", equalTo("UPDATED"))
+                .body("items[0].version", equalTo("1"));
+        assertEquals("ENABLED", state(group, artifactId));
+        given().get(registryV3ApiUrl + "/groups/" + group + "/artifacts/" + artifactId + "/versions").then()
+                .body("count", equalTo(1));
+    }
+
+    @Test
+    void kubernetesListPaginatesWithinLimitAndRefusesExcessOrLoopingContinueTokens() {
+        String group = TestUtils.generateGroupId();
+        String basePath = "/apis/mcp.x-k8s.io/v1/namespaces/" + NS + "/mcpservers";
+        kubernetes.expect().get().withPath(basePath + "?limit=6")
+                .andReturn(200, listJson("mcp.x-k8s.io", "v1", "p2", mcpServer("a", "1.0.0", null),
+                        mcpServer("b", "1.0.0", null), mcpServer("c", "1.0.0", null))).once();
+        kubernetes.expect().get().withPath(basePath + "?continue=p2&limit=3")
+                .andReturn(200, listJson("mcp.x-k8s.io", "v1", null, mcpServer("d", "1.0.0", null),
+                        mcpServer("e", "1.0.0", null))).once();
+        sync(group, mcpServers()).statusCode(200).body("items", hasSize(5));
+
+        String badGroup = TestUtils.generateGroupId();
+        kubernetes.expect().get().withPath(basePath + "?limit=6")
+                .andReturn(200, listJson("mcp.x-k8s.io", "v1", "p2", mcpServer("a", "1.0.0", null),
+                        mcpServer("b", "1.0.0", null), mcpServer("c", "1.0.0", null))).once();
+        kubernetes.expect().get().withPath(basePath + "?continue=p2&limit=3")
+                .andReturn(200, listJson("mcp.x-k8s.io", "v1", null, mcpServer("d", "1.0.0", null),
+                        mcpServer("e", "1.0.0", null), mcpServer("f", "1.0.0", null))).once();
+        sync(badGroup, mcpServers()).statusCode(502)
+                .body("title", equalTo("The namespace has more MCPServer resources than one sync accepts."));
+
+        kubernetes.expect().get().withPath(basePath + "?limit=6")
+                .andReturn(200, listJson("mcp.x-k8s.io", "v1", "p2", mcpServer("a", "1.0.0", null))).once();
+        kubernetes.expect().get().withPath(basePath + "?continue=p2&limit=5")
+                .andReturn(200, listJson("mcp.x-k8s.io", "v1", "p2", mcpServer("b", "1.0.0", null))).once();
+        sync(badGroup, mcpServers()).statusCode(502)
+                .body("title", equalTo("The MCPServer list from the cluster does not end."));
+        given().get(registryV3ApiUrl + "/search/artifacts?groupId=" + badGroup).then().body("count", equalTo(0));
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private ValidatableResponse sync(String group, Map<String, Object> request) {
@@ -620,10 +683,16 @@ public class AgentInventorySyncTest extends AbstractResourceTestBase {
 
     /** Answers the next list request for the resources with these items. */
     private void serve(String apiGroup, String version, String plural, String namespace, String... items) {
-        kubernetes.expect().get().withPath("/apis/" + apiGroup + "/" + version + "/namespaces/" + namespace + "/" + plural)
-                .andReturn(200, "{\"apiVersion\":\"" + apiGroup + "/" + version + "\",\"kind\":\"List\","
-                        + "\"metadata\":{},\"items\":[" + String.join(",", items) + "]}")
+        kubernetes.expect().get()
+                .withPath("/apis/" + apiGroup + "/" + version + "/namespaces/" + namespace + "/" + plural + "?limit=6")
+                .andReturn(200, listJson(apiGroup, version, null, items))
                 .once();
+    }
+
+    private static String listJson(String apiGroup, String version, String continueToken, String... items) {
+        String metadata = continueToken == null ? "{}" : "{\"continue\":\"" + continueToken + "\"}";
+        return "{\"apiVersion\":\"" + apiGroup + "/" + version + "\",\"kind\":\"List\","
+                + "\"metadata\":" + metadata + ",\"items\":[" + String.join(",", items) + "]}";
     }
 
     private static String mcpServer(String name, String version, String url) {

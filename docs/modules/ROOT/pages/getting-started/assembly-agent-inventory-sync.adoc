@@ -140,6 +140,9 @@ The headers are sent to the inventory source only. They are never stored, return
 |`REJECTED`
 |A rule rejected the item, and the causes list the violations. Nothing was stored.
 
+|`FAILED`
+|Writing or updating the item failed (for example after a concurrent write conflict), and the error field reports the reason. The remaining items continue to sync.
+
 |`MISSING`
 |An earlier sync of the same source and scope created the artifact, but the source no longer lists the item. The latest version is marked `DEPRECATED`. Nothing is deleted.
 

@@ -1,6 +1,7 @@
 package io.apicurio.registry.agents.inventory;
 
 import io.apicurio.registry.agents.OutboundHeaders;
+import io.apicurio.registry.content.TypedContent;
 import io.apicurio.registry.storage.dto.StoredArtifactVersionDto;
 import io.apicurio.registry.storage.dto.ArtifactReferenceDto;
 import io.apicurio.registry.rest.v3.beans.ArtifactReference;
@@ -38,7 +39,10 @@ import io.apicurio.registry.storage.dto.OrderBy;
 import io.apicurio.registry.storage.dto.OrderDirection;
 import io.apicurio.registry.storage.dto.SearchFilter;
 import io.apicurio.registry.storage.dto.SearchedArtifactDto;
+import io.apicurio.registry.storage.error.AlreadyExistsException;
+import io.apicurio.registry.storage.error.NotFoundException;
 import io.apicurio.registry.storage.error.ReadOnlyStorageException;
+import io.apicurio.registry.storage.impl.sql.RegistryStorageContentUtils;
 import io.apicurio.registry.types.ContentTypes;
 import io.apicurio.registry.types.VersionState;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -94,6 +98,9 @@ public class AgentInventorySyncService implements AgentInventorySyncHandler {
     @Inject
     ResourceAccessGuard accessGuard;
 
+    @Inject
+    RegistryStorageContentUtils contentUtils;
+
     @Override
     public AgentInventorySyncResult sync(String groupId, AgentInventorySyncRequest request) {
         if (!config.isEnabled()) {
@@ -138,12 +145,9 @@ public class AgentInventorySyncService implements AgentInventorySyncHandler {
                 // Listed, so not missing, but there is nothing to publish yet.
                 continue;
             }
-            AgentInventorySyncItemResult result = syncItem(groupId, request.getSource(), scope, item, dryRun,
+            AgentInventorySyncItemResult result = syncOne(groupId, request.getSource(), scope, item, dryRun,
                     disabled);
-            if (importTools && item.mcpUrl() != null && result.getStatus() != AgentInventorySyncStatus.REJECTED
-                    && result.getStatus() != AgentInventorySyncStatus.NOT_MANAGED
-                    && !disabled.contains(item.artifactId())
-                    && !(dryRun && result.getStatus() == AgentInventorySyncStatus.CREATED)) {
+            if (importTools && item.mcpUrl() != null && canImportTools(result, disabled, dryRun)) {
                 importTools(groupId, item, result, dryRun);
             }
             results.add(result);
@@ -164,6 +168,16 @@ public class AgentInventorySyncService implements AgentInventorySyncHandler {
             }
         }
         throw new ConflictException("The inventory source " + wanted + " is not available.");
+    }
+
+    /** Runs {@link #syncItem} isolating non-fatal failures as {@code FAILED} items. */
+    private AgentInventorySyncItemResult syncOne(String groupId, AgentInventorySource source, String scope,
+            InventoryItem item, boolean dryRun, Set<String> disabled) {
+        try {
+            return syncItem(groupId, source, scope, item, dryRun, disabled);
+        } catch (RuntimeException e) {
+            return failedResult(item.externalId(), item.artifactId(), item.artifactType(), e, "Syncing this item failed.");
+        }
     }
 
     /**
@@ -205,16 +219,8 @@ public class AgentInventorySyncService implements AgentInventorySyncHandler {
             // tools; a later tool import replaces them with what the server lists.
             references = tipContent.getReferences() == null ? List.of()
                     : tipContent.getReferences().stream().map(AgentInventorySyncService::reference).toList();
-            String stored = tipContent.getContent().content();
-            if (item.content().equals(stored)) {
-                result.setVersion(tipVersion);
-                // Listed again after it was reported missing: enable it again.
-                boolean reenabled = state == VersionState.DEPRECATED;
-                if (reenabled) {
-                    setLatestState(groupId, item.artifactId(), VersionState.ENABLED, dryRun);
-                }
-                result.setStatus(reenabled ? AgentInventorySyncStatus.UPDATED : AgentInventorySyncStatus.UNCHANGED);
-                return result;
+            if (sameContent(item, tipContent)) {
+                return completeMatch(groupId, item.artifactId(), tipVersion, state, dryRun, result);
             }
         }
 
@@ -248,6 +254,39 @@ public class AgentInventorySyncService implements AgentInventorySyncHandler {
         return result;
     }
 
+    /** Records an unchanged match and re-enables a {@code DEPRECATED} tip without creating a version. */
+    private AgentInventorySyncItemResult completeMatch(String groupId, String artifactId, String tipVersion,
+            VersionState state, boolean dryRun, AgentInventorySyncItemResult result) {
+        boolean reenabled = state == VersionState.DEPRECATED;
+        if (reenabled) {
+            setLatestState(groupId, artifactId, VersionState.ENABLED, dryRun);
+        }
+        result.setVersion(tipVersion);
+        result.setStatus(reenabled ? AgentInventorySyncStatus.UPDATED : AgentInventorySyncStatus.UNCHANGED);
+        return result;
+    }
+
+    /** Compares raw text first, falling back to canonicalized content for JSON formatting/key-order drift. */
+    private boolean sameContent(InventoryItem item, StoredArtifactVersionDto stored) {
+        if (stored == null || stored.getContent() == null || stored.getContent().content() == null) {
+            return false;
+        }
+        if (item.content().equals(stored.getContent().content())) {
+            return true;
+        }
+        if (contentUtils == null) {
+            return false;
+        }
+        String storedType = stored.getContentType() != null ? stored.getContentType()
+                : ContentTypes.APPLICATION_JSON;
+        // Inventory items (MCP_SERVER, AGENT_CARD) use self-contained JSON canonicalizers with no references.
+        TypedContent incoming = contentUtils.canonicalizeContent(item.artifactType(),
+                TypedContent.create(item.content(), ContentTypes.APPLICATION_JSON), Map.of());
+        TypedContent existing = contentUtils.canonicalizeContent(item.artifactType(),
+                TypedContent.create(stored.getContent(), storedType), Map.of());
+        return incoming.getContent().content().equals(existing.getContent().content());
+    }
+
     private void importTools(String groupId, InventoryItem item, AgentInventorySyncItemResult result,
             boolean dryRun) {
         McpToolImportRequest importRequest = new McpToolImportRequest();
@@ -255,15 +294,19 @@ public class AgentInventorySyncService implements AgentInventorySyncHandler {
         importRequest.setDryRun(dryRun);
         try {
             result.setToolImport(toolImport.get().importTools(groupId, item.artifactId(), importRequest));
-        } catch (WebApplicationException e) {
-            // The MCP import's messages are fixed sentences that never repeat the URL or the
-            // server's response, so they are safe to report.
-            result.setToolImportError(e.getMessage());
+        } catch (RuntimeException e) {
+            rethrowIfFatal(e);
+            String message = safeError(e, null);
+            if (message == null && e instanceof WebApplicationException && e.getCause() == null
+                    && e.getMessage() != null && !e.getMessage().isBlank()) {
+                message = e.getMessage();
+            }
+            result.setToolImportError(message != null ? message : "Importing tools from this MCP server failed.");
         }
     }
 
     /** An artifact an earlier sync of this source and scope created, which the source no longer lists. */
-    private record Missing(String artifactId, String artifactType, String externalId) {
+    private record Missing(String artifactId, String artifactType, String externalId, RuntimeException failure) {
     }
 
     /**
@@ -308,42 +351,121 @@ public class AgentInventorySyncService implements AgentInventorySyncHandler {
 
         List<Missing> missing = new ArrayList<>();
         for (SearchedArtifactDto artifact : candidates) {
-            if (listed.contains(artifact.getArtifactId())) {
-                continue;
+            if (!listed.contains(artifact.getArtifactId())) {
+                addMissingCandidate(groupId, source, scope, artifact, missing);
             }
+        }
+        return missing;
+    }
+
+    /** Resolves missing-candidate ownership while isolating non-fatal lookup errors per artifact. */
+    private void addMissingCandidate(String groupId, InventorySource source, String scope,
+            SearchedArtifactDto artifact, List<Missing> missing) {
+        try {
             // Search results may carry only some labels, so the artifact's own metadata decides.
             Map<String, String> labels = storage.getArtifactMetaData(raw(groupId), artifact.getArtifactId())
                     .getLabels();
             String externalId = labels == null ? null : labels.get(AgentInventoryLabels.EXTERNAL_ID);
             if (managedBy(labels, source.source(), scope, externalId)
                     && artifact.getArtifactId().equals(source.artifactId(scope, externalId))) {
-                missing.add(new Missing(artifact.getArtifactId(), artifact.getArtifactType(), externalId));
+                missing.add(new Missing(artifact.getArtifactId(), artifact.getArtifactType(), externalId, null));
             }
             // Otherwise its labels do not map back to this artifact, so the sync does not manage it.
+        } catch (NotFoundException ignored) {
+            // Deleted concurrently between search and metadata lookup: nothing left to deprecate.
+        } catch (RuntimeException e) {
+            rethrowIfFatal(e);
+            missing.add(new Missing(artifact.getArtifactId(), artifact.getArtifactType(), null, e));
         }
-        return missing;
     }
 
     /** Marks the latest version of each missing artifact {@code DEPRECATED}; nothing is deleted. */
     private List<AgentInventorySyncItemResult> markMissing(String groupId, List<Missing> missing, boolean dryRun) {
-        List<AgentInventorySyncItemResult> results = new ArrayList<>();
+        List<AgentInventorySyncItemResult> results = new ArrayList<>(missing.size());
         for (Missing artifact : missing) {
+            results.add(deprecateMissing(groupId, artifact, dryRun));
+        }
+        return results;
+    }
+
+    /** Deprecates one confirmed missing artifact or turns a non-fatal failure into {@code FAILED}. */
+    private AgentInventorySyncItemResult deprecateMissing(String groupId, Missing artifact, boolean dryRun) {
+        try {
+            if (artifact.failure() != null) {
+                throw artifact.failure();
+            }
+            GAV tip = storage.getBranchTip(new GA(raw(groupId), artifact.artifactId()), BranchId.LATEST,
+                    RetrievalBehavior.ALL_STATES);
+            if (storage.getArtifactVersionMetaData(raw(groupId), artifact.artifactId(), tip.getRawVersionId())
+                    .getState() == VersionState.ENABLED) {
+                setLatestState(groupId, artifact.artifactId(), VersionState.DEPRECATED, dryRun);
+            }
             AgentInventorySyncItemResult result = new AgentInventorySyncItemResult();
             result.setExternalId(artifact.externalId());
             result.setArtifactId(artifact.artifactId());
             result.setArtifactType(artifact.artifactType());
-            GAV tip = storage.getBranchTip(new GA(raw(groupId), artifact.artifactId()), BranchId.LATEST,
-                    RetrievalBehavior.ALL_STATES);
             result.setVersion(tip.getRawVersionId());
-            VersionState state = storage.getArtifactVersionMetaData(raw(groupId), artifact.artifactId(),
-                    tip.getRawVersionId()).getState();
-            if (state == VersionState.ENABLED) {
-                setLatestState(groupId, artifact.artifactId(), VersionState.DEPRECATED, dryRun);
-            }
             result.setStatus(AgentInventorySyncStatus.MISSING);
-            results.add(result);
+            return result;
+        } catch (RuntimeException e) {
+            return failedResult(artifact.externalId(), artifact.artifactId(), artifact.artifactType(), e,
+                    "Marking this missing item deprecated failed.");
         }
-        return results;
+    }
+
+    /** Returns whether tool import should run after the item's sync outcome. */
+    private static boolean canImportTools(AgentInventorySyncItemResult result, Set<String> disabled, boolean dryRun) {
+        AgentInventorySyncStatus status = result.getStatus();
+        if (status == AgentInventorySyncStatus.REJECTED || status == AgentInventorySyncStatus.FAILED
+                || status == AgentInventorySyncStatus.NOT_MANAGED) {
+            return false;
+        }
+        return !disabled.contains(result.getArtifactId()) && !(dryRun && status == AgentInventorySyncStatus.CREATED);
+    }
+
+    /** Builds a {@code FAILED} item result with a client-safe error after rethrowing fatal errors. */
+    private static AgentInventorySyncItemResult failedResult(String externalId, String artifactId,
+            String artifactType, RuntimeException error, String fallback) {
+        rethrowIfFatal(error);
+        AgentInventorySyncItemResult failed = new AgentInventorySyncItemResult();
+        failed.setExternalId(externalId);
+        failed.setArtifactId(artifactId);
+        failed.setArtifactType(artifactType);
+        failed.setStatus(AgentInventorySyncStatus.FAILED);
+        failed.setError(safeError(error, fallback));
+        return failed;
+    }
+
+    /** Rethrows read-only storage and 401/403 authorization failures found in the causal chain. */
+    private static void rethrowIfFatal(RuntimeException error) {
+        int depth = 0;
+        for (Throwable t = error; t != null && depth < 16; t = t.getCause(), depth++) {
+            boolean securityOrRo = t instanceof ReadOnlyStorageException
+                    || t instanceof io.quarkus.security.ForbiddenException
+                    || t instanceof io.quarkus.security.UnauthorizedException;
+            boolean httpAuth = t instanceof WebApplicationException wae && wae.getResponse() != null
+                    && (wae.getResponse().getStatus() == 401 || wae.getResponse().getStatus() == 403);
+            if (securityOrRo || httpAuth) {
+                throw error;
+            }
+        }
+    }
+
+    /** Maps known safe exception types in the causal chain to fixed sentences, or returns {@code fallback}. */
+    private static String safeError(Throwable error, String fallback) {
+        int depth = 0;
+        for (Throwable t = error; t != null && depth < 16; t = t.getCause(), depth++) {
+            if (t instanceof AlreadyExistsException) {
+                return "An artifact with this ID already exists.";
+            }
+            if (t instanceof NotFoundException) {
+                return "The artifact or version could not be found.";
+            }
+            if (t instanceof BadRequestException) {
+                return "The item content or metadata is invalid.";
+            }
+        }
+        return fallback;
     }
 
     private void setLatestState(String groupId, String artifactId, VersionState state, boolean dryRun) {

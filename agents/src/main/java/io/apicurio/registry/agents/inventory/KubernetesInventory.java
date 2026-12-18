@@ -4,14 +4,19 @@ import io.apicurio.registry.model.ArtifactId;
 import io.apicurio.registry.rest.ConflictException;
 import io.apicurio.registry.rest.v3.beans.AgentInventorySyncRequest;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
+import io.fabric8.kubernetes.api.model.GenericKubernetesResourceList;
+import io.fabric8.kubernetes.api.model.ListOptionsBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.fabric8.kubernetes.client.dsl.base.ResourceDefinitionContext;
 import jakarta.enterprise.inject.Instance;
 import jakarta.ws.rs.BadRequestException;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -72,13 +77,7 @@ final class KubernetesInventory {
             try {
                 ResourceDefinitionContext resource = new ResourceDefinitionContext.Builder().withGroup(group)
                         .withVersion(version).withKind(kind).withPlural(plural).withNamespaced(true).build();
-                List<GenericKubernetesResource> items = client.get().genericKubernetesResources(resource)
-                        .inNamespace(namespace).list().getItems();
-                if (items.size() > maxItems) {
-                    throw new InventorySourceException(
-                            "The namespace has more " + kind + " resources than one sync accepts.");
-                }
-                return items;
+                return listBounded(client.get(), resource, kind, namespace, maxItems);
             } catch (KubernetesClientException e) {
                 if (e.getCode() == 404) {
                     continue;
@@ -91,6 +90,44 @@ final class KubernetesInventory {
             }
         }
         throw new InventorySourceException("The cluster does not serve " + kind + " resources (" + group + ").");
+    }
+
+    /** Lists up to {@code maxItems} resources across Kubernetes {@code continue} pages. */
+    private static List<GenericKubernetesResource> listBounded(KubernetesClient client,
+            ResourceDefinitionContext resource, String kind, String namespace, int maxItems) {
+        int cap = Math.max(0, maxItems);
+        List<GenericKubernetesResource> items = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        String token = null;
+        do {
+            ListOptionsBuilder opts = new ListOptionsBuilder().withLimit((long) cap - items.size() + 1L);
+            if (token != null) {
+                opts.withContinue(token);
+            }
+            GenericKubernetesResourceList page = client.genericKubernetesResources(resource)
+                    .inNamespace(namespace).list(opts.build());
+            if (page != null && page.getItems() != null) {
+                items.addAll(page.getItems());
+            }
+            if (items.size() > cap) {
+                throw new InventorySourceException(
+                        "The namespace has more " + kind + " resources than one sync accepts.");
+            }
+            token = nextContinueToken(page, seen, kind);
+        } while (token != null);
+        return items;
+    }
+
+    /** Returns the next non-blank {@code continue} token, rejecting repeated tokens. */
+    private static String nextContinueToken(GenericKubernetesResourceList page, Set<String> seen, String kind) {
+        String token = page == null || page.getMetadata() == null ? null : page.getMetadata().getContinue();
+        if (token == null || token.isBlank()) {
+            return null;
+        }
+        if (!seen.add(token)) {
+            throw new InventorySourceException("The " + kind + " list from the cluster does not end.");
+        }
+        return token;
     }
 
     /**

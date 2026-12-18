@@ -7677,7 +7677,7 @@
         },
         "operationId": "syncAgentInventory",
         "summary": "Sync agents and MCP servers from an inventory source",
-        "description": "**Experimental.** Reads the agents or MCP servers that an inventory source knows about, and keeps one artifact per item in this group: `MCP_SERVER` artifacts for `MCPServer` resources in Kubernetes (`mcp.x-k8s.io`), `AGENT_CARD` artifacts for `AgentCard` resources in Kubernetes and for agents registered in Google Cloud Agent Registry.\n\nEach item is published like any other version: configured rules apply, and a rejected item is reported as `REJECTED` with the violations. An item whose content is unchanged is reported as `UNCHANGED`. An artifact that an earlier sync of the same source and scope created, but that the source no longer lists, is reported as `MISSING` and its latest version is marked `DEPRECATED`; nothing is deleted. An existing artifact that the sync did not create is never changed and is reported as `NOT_MANAGED`. For MCP servers, `importTools` also imports each server's tools, as `mcp-import` does. With `dryRun`, nothing is written and the same report is returned.\n\nKubernetes sources read only the namespaces in `apicurio.agent-inventory.kubernetes.namespaces`. Headers in the request are sent to the inventory source only; they are not stored, returned or logged.\n\nThis operation can fail for the following reasons:\n\n* The inventory feature or the source is disabled, or the storage is read-only (HTTP error `409`)\n* The request is invalid, for example a namespace that is not allowed (HTTP error `400`)\n* The inventory source could not be reached or sent an invalid response (HTTP error `502`)\n* A server error occurred (HTTP error `500`)\n"
+        "description": "**Experimental.** Reads the agents or MCP servers that an inventory source knows about, and keeps one artifact per item in this group: `MCP_SERVER` artifacts for `MCPServer` resources in Kubernetes (`mcp.x-k8s.io`), `AGENT_CARD` artifacts for `AgentCard` resources in Kubernetes and for agents registered in Google Cloud Agent Registry.\n\nEach item is published like any other version: configured rules apply, and a rejected item is reported as `REJECTED` with the violations. An item whose write or update fails unexpectedly is reported as `FAILED` with the reason in `error`, and the remaining items continue to sync. An item whose canonical content matches the latest version is reported as `UNCHANGED`. An artifact that an earlier sync of the same source and scope created, but that the source no longer lists, is reported as `MISSING` and its latest version is marked `DEPRECATED`; nothing is deleted. An existing artifact that the sync did not create is never changed and is reported as `NOT_MANAGED`. For MCP servers, `importTools` also imports each server's tools, as `mcp-import` does. With `dryRun`, nothing is written and the same report is returned.\n\nKubernetes sources read only the namespaces in `apicurio.agent-inventory.kubernetes.namespaces`. Headers in the request are sent to the inventory source only; they are not stored, returned or logged.\n\nThis operation can fail for the following reasons:\n\n* The inventory feature or the source is disabled, or the storage is read-only (HTTP error `409`)\n* The request is invalid, for example a namespace that is not allowed (HTTP error `400`)\n* The inventory source could not be reached or sent an invalid response (HTTP error `502`)\n* A server error occurred (HTTP error `500`)\n"
       },
       "parameters": [
         {
@@ -12013,12 +12013,13 @@
         "type": "string"
       },
       "AgentInventorySyncStatus": {
-        "description": "The outcome of a sync for one item.\n\n* `CREATED` - a new artifact was created\n* `UPDATED` - a new version was added to the artifact\n* `UNCHANGED` - the latest version already matches, or it is `DISABLED` and is left as it is\n* `REJECTED` - a rule rejected the item; nothing was stored\n* `MISSING` - the source no longer lists the item; the latest version was marked `DEPRECATED`\n* `NOT_MANAGED` - an artifact with this ID exists and was not created by this sync; it was not changed\n",
+        "description": "The outcome of a sync for one item.\n\n* `CREATED` - a new artifact was created\n* `UPDATED` - a new version was added to the artifact\n* `UNCHANGED` - the latest version already matches, or it is `DISABLED` and is left as it is\n* `REJECTED` - a rule rejected the item; nothing was stored\n* `FAILED` - writing the item failed; nothing was stored for it\n* `MISSING` - the source no longer lists the item; the latest version was marked `DEPRECATED`\n* `NOT_MANAGED` - an artifact with this ID exists and was not created by this sync; it was not changed\n",
         "enum": [
           "CREATED",
           "UPDATED",
           "UNCHANGED",
           "REJECTED",
+          "FAILED",
           "MISSING",
           "NOT_MANAGED"
         ],
@@ -12089,6 +12090,10 @@
             "items": {
               "$ref": "#/components/schemas/RuleViolationCause"
             }
+          },
+          "error": {
+            "description": "Why writing the item failed, when the item is `FAILED`.",
+            "type": "string"
           },
           "toolImport": {
             "$ref": "#/components/schemas/McpToolImportResult",

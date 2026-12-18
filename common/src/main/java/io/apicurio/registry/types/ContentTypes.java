@@ -9,6 +9,7 @@ public class ContentTypes {
     public static final String APPLICATION_GRAPHQL = "application/graphql";
     public static final String TEXT_PROMPT_TEMPLATE = "text/x-prompt-template";
     public static final String APPLICATION_THRIFT = "application/x-thrift";
+    public static final String TEXT_MARKDOWN = "text/markdown";
     public static final String APPLICATION_EMPTY = "application/vnd.apicurio.empty";
 
     public static boolean isEmptyContentType(String contentType) {
@@ -39,6 +40,7 @@ public class ContentTypes {
             case APPLICATION_GRAPHQL -> ".graphql";
             case APPLICATION_THRIFT -> ".thrift";
             case TEXT_PROMPT_TEMPLATE -> ".txt";
+            case TEXT_MARKDOWN -> ".md";
             case APPLICATION_EMPTY -> "";
             default -> ".bin";
         };

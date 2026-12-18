@@ -27,6 +27,7 @@ import static io.apicurio.registry.rest.v3.beans.EditableContractMetadata.Classi
 import static io.apicurio.registry.rest.v3.beans.EditableContractMetadata.Stage.DEV;
 
 import io.apicurio.registry.AbstractResourceTestBase;
+import io.apicurio.registry.storage.StorageEventType;
 import io.apicurio.registry.types.ArtifactType;
 import io.apicurio.registry.types.ContentTypes;
 import io.apicurio.registry.rest.v3.beans.ContractRule;
@@ -38,6 +39,8 @@ import io.apicurio.registry.rest.v3.beans.CreateVersion;
 import io.apicurio.registry.rest.v3.beans.VersionContent;
 import io.quarkus.test.junit.QuarkusTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Map;
 
@@ -54,6 +57,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @QuarkusTest
 public class DataContractsResourceTest extends AbstractResourceTestBase {
@@ -160,6 +164,53 @@ public class DataContractsResourceTest extends AbstractResourceTestBase {
                 .body("status", equalTo("STABLE"))
                 .body("ownerTeam", equalTo("team-beta"))
                 .body("classification", equalTo("CONFIDENTIAL"));
+    }
+
+    @Test
+    public void testUpdateContractMetadata_NullBody_Returns400() throws Exception {
+        String artifactId = "testUpdateContractMetadata_NullBody-" + UUID.randomUUID();
+        String content = resourceToString("openapi-empty.json");
+        createArtifact(GROUP, artifactId, ArtifactType.OPENAPI, content, ContentTypes.APPLICATION_JSON);
+
+        given().when()
+                .contentType(CT_JSON)
+                .pathParam("groupId", GROUP)
+                .pathParam("artifactId", artifactId)
+                .body("null")
+                .put("/registry/v3/groups/{groupId}/artifacts/{artifactId}/contract/metadata")
+                .then()
+                .statusCode(400)
+                .body("status", equalTo(400))
+                .body("name", equalTo("MissingRequiredParameterException"));
+    }
+
+    @Test
+    public void testUpdateContractMetadata_InvalidSupportContact_Returns409() throws Exception {
+        String artifactId = "testUpdateContractMetadata_InvalidContact-" + UUID.randomUUID();
+        String content = resourceToString("openapi-empty.json");
+        createArtifact(GROUP, artifactId, ArtifactType.OPENAPI, content, ContentTypes.APPLICATION_JSON);
+
+        // Invalid supportContact (not an email address) must be rejected before persistence
+        given().when()
+                .contentType(CT_JSON)
+                .pathParam("groupId", GROUP)
+                .pathParam("artifactId", artifactId)
+                .body("{\"status\":\"DRAFT\",\"supportContact\":\"plaintext\"}")
+                .put("/registry/v3/groups/{groupId}/artifacts/{artifactId}/contract/metadata")
+                .then()
+                .statusCode(409)
+                .body("status", equalTo(409))
+                .body("name", equalTo("InvalidContractMetadataException"))
+                .body("title", containsString("supportContact"));
+
+        // Verify the invalid value was NOT persisted
+        given().when()
+                .pathParam("groupId", GROUP)
+                .pathParam("artifactId", artifactId)
+                .get("/registry/v3/groups/{groupId}/artifacts/{artifactId}/contract/metadata")
+                .then()
+                .statusCode(200)
+                .body("supportContact", nullValue());
     }
 
     // -- Contract Ruleset Tests (Artifact-level) --
@@ -561,6 +612,21 @@ public class DataContractsResourceTest extends AbstractResourceTestBase {
     }
 
     // -- Status Transition Tests --
+
+    @Test
+    public void testStatusTransition_NullBody_Returns400() throws Exception {
+        String artifactId = "testStatusTransition_NullBody-" + UUID.randomUUID();
+        String content = resourceToString("openapi-empty.json");
+        createArtifact(GROUP, artifactId, ArtifactType.OPENAPI, content, ContentTypes.APPLICATION_JSON);
+
+        given().when().contentType(CT_JSON)
+                .pathParam("groupId", GROUP).pathParam("artifactId", artifactId)
+                .body("null")
+                .post("/registry/v3/groups/{groupId}/artifacts/{artifactId}/contract/status")
+                .then().statusCode(400)
+                .body("status", equalTo(400))
+                .body("name", equalTo("MissingRequiredParameterException"));
+    }
 
     @Test
     public void testStatusTransition_MissingStatus_Returns400() throws Exception {
@@ -1267,6 +1333,66 @@ public class DataContractsResourceTest extends AbstractResourceTestBase {
                 .body("count", notNullValue());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = { "bogus", "CREATEDON", "version", "globalId", "artifactId" })
+    public void testSearchContracts_UnsupportedOrderByReturns400(String orderby) {
+        given().when()
+                .queryParam("orderby", orderby)
+                .get("/registry/v3/search/contracts")
+                .then().statusCode(400)
+                .body("title", equalTo("Invalid 'orderby' value. Allowed values are: name, createdOn, modifiedOn."));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "name", "createdOn", "modifiedOn" })
+    public void testSearchContracts_SupportedOrderBy(String orderby) throws Exception {
+        String artifactId = "testSearch_OrderBy_" + orderby + "-" + UUID.randomUUID();
+        createArtifactWithContractMetadata(artifactId);
+
+        given().when()
+                .queryParam("orderby", orderby).queryParam("limit", 1000)
+                .get("/registry/v3/search/contracts")
+                .then().statusCode(200)
+                .body("artifacts.artifactId", hasItem(artifactId));
+    }
+
+    @Test
+    public void testSearchContracts_OrderByNameAppliesDirection() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        String first = "testSearch_OrderByName_A-" + suffix;
+        String second = "testSearch_OrderByName_B-" + suffix;
+        createArtifactWithContractMetadata(second);
+        createArtifactWithContractMetadata(first);
+
+        assertEquals(List.of(first, second), contractSearchOrder("asc", first, second));
+        assertEquals(List.of(second, first), contractSearchOrder("desc", first, second));
+    }
+
+    private void createArtifactWithContractMetadata(String artifactId) throws Exception {
+        createArtifact(GROUP, artifactId, ArtifactType.AVRO,
+                "{\"type\":\"record\",\"name\":\"R\",\"fields\":[{\"name\":\"x\",\"type\":\"int\"}]}",
+                ContentTypes.APPLICATION_JSON);
+        given().when().contentType(CT_JSON)
+                .pathParam("groupId", GROUP).pathParam("artifactId", artifactId)
+                .body(EditableContractMetadata.builder().status(EditableContractMetadata.Status.DRAFT).build())
+                .put("/registry/v3/groups/{groupId}/artifacts/{artifactId}/contract/metadata")
+                .then().statusCode(200);
+    }
+
+    /**
+     * Returns the given artifact IDs in the order {@code /search/contracts?orderby=name} lists them. Other
+     * tests share the registry, so the full result is filtered down to the IDs of interest.
+     */
+    private List<String> contractSearchOrder(String order, String... artifactIds) {
+        List<String> listed = given().when()
+                .queryParam("orderby", "name").queryParam("order", order).queryParam("limit", 1000)
+                .get("/registry/v3/search/contracts")
+                .then().statusCode(200)
+                .extract().jsonPath().getList("artifacts.artifactId", String.class);
+        List<String> wanted = List.of(artifactIds);
+        return listed.stream().filter(wanted::contains).toList();
+    }
+
     // ========== #7375 Global Rules Acceptance Criteria ==========
 
     @Test
@@ -1369,9 +1495,12 @@ public class DataContractsResourceTest extends AbstractResourceTestBase {
 
     @Test
     public void testContractEvents_StorageEventTypesExist() {
-        io.apicurio.registry.storage.StorageEventType.valueOf("CONTRACT_RULESET_CONFIGURED");
-        io.apicurio.registry.storage.StorageEventType.valueOf("CONTRACT_METADATA_UPDATED");
-        io.apicurio.registry.storage.StorageEventType.valueOf("CONTRACT_STATUS_CHANGED");
+        assertEquals("CONTRACT_RULESET_CONFIGURED",
+                StorageEventType.valueOf("CONTRACT_RULESET_CONFIGURED").name());
+        assertEquals("CONTRACT_METADATA_UPDATED",
+                StorageEventType.valueOf("CONTRACT_METADATA_UPDATED").name());
+        assertEquals("CONTRACT_STATUS_CHANGED",
+                StorageEventType.valueOf("CONTRACT_STATUS_CHANGED").name());
     }
 
     // ========== #7369 SerDes Acceptance Criteria (fail-on-error=false) ==========

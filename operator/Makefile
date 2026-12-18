@@ -27,6 +27,11 @@ IMAGE ?= $(IMAGE_REGISTRY)/$(IMAGE_NAME):$(IMAGE_TAG)
 ADDITIONAL_IMAGE ?= $(IMAGE_REGISTRY)/$(IMAGE_NAME):$(ADDITIONAL_IMAGE_TAG)
 
 IMAGE_PLATFORMS ?= linux/amd64,linux/arm64,linux/s390x,linux/ppc64le
+# Commit the image is built from, in its org.opencontainers.image.revision label.
+# Verify's publish guard reads it from latest-snapshot.
+IMAGE_REVISION ?= $(shell git rev-parse HEAD 2>/dev/null)
+# Build timestamp, in its org.opencontainers.image.created label.
+IMAGE_CREATED ?= $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
 
 OPERAND_IMAGE_TAG ?= latest-snapshot
 
@@ -42,16 +47,12 @@ NAMESPACE ?= default
 PACKAGE_NAME ?= apicurio-registry-3
 PACKAGE ?= $(PACKAGE_NAME).v$(LC_VERSION)
 
-PREVIOUS_PACKAGE_VERSION ?= 3.3.3
+PREVIOUS_PACKAGE_VERSION ?= 3.4.0
 PREVIOUS_PACKAGE ?= $(PACKAGE_NAME).v$(PREVIOUS_PACKAGE_VERSION)
 
 # Auto-derive channel from version (e.g., 3.2.1 -> 3.2.x, 3.3.0-snapshot -> 3.3.x)
 CHANNEL ?= $(shell echo "$(LC_VERSION)" | sed 's/\([0-9]*\.[0-9]*\)\..*/\1.x/')
 PREVIOUS_CHANNEL ?= $(shell echo "$(PREVIOUS_PACKAGE_VERSION)" | sed 's/\([0-9]*\.[0-9]*\)\..*/\1.x/')
-# The minor channel from the version before this release. Passed by CI when a cross-minor
-# release happens (e.g., OLD_PREVIOUS_CHANNEL=3.2.x when releasing 3.3.0 after 3.2.x).
-# Used by release-catalog-template-update to finalize the old minor channel.
-OLD_PREVIOUS_CHANNEL ?=
 
 # Pass ROLLING_CHANNEL=3.x from CI when releasing from main to include the rolling channel.
 # Maintenance branch releases omit it, so the bundle only goes in the minor channel.
@@ -63,6 +64,10 @@ else
   CHANNELS ?= $(CHANNEL)
   DEFAULT_CHANNEL ?= $(CHANNEL)
 endif
+
+# Comma-separated CSV names the bundle skips (spec.skips). Passed by CI for versions that would
+# otherwise have no upgrade path, see the release-operator workflow.
+SKIPS ?=
 
 BUNDLE_OPTS ?= --package $(PACKAGE_NAME) --version $(LC_VERSION) --channels=$(CHANNELS) --default-channel=$(DEFAULT_CHANNEL)
 BUNDLE_DIR ?= target/bundle/$(PACKAGE_NAME)/$(LC_VERSION)
@@ -136,6 +141,10 @@ export PLACEHOLDER_CATALOG_NAMESPACE := $(CATALOG_NAMESPACE)
 export PLACEHOLDER_CATALOG_IMAGE := $(CATALOG_IMAGE)
 
 export PLACEHOLDER_CHANNEL := $(DEFAULT_CHANNEL)
+# The catalog's package-level default channel is always the rolling channel (e.g. 3.x), even for
+# maintenance branch releases whose bundle is only in the minor channel. Otherwise the catalog
+# would point new installs at an older minor stream.
+export PLACEHOLDER_CATALOG_DEFAULT_CHANNEL := $(shell echo "$(LC_VERSION)" | sed 's/\([0-9]*\)\..*/\1.x/')
 
 
 ########## Help
@@ -216,6 +225,23 @@ define target_dir
 		fi; \
 		mkdir -p $(1); \
    	}
+endef
+
+
+# Registries (e.g. quay.io) occasionally return transient 5xx errors on push.
+# Retry a few times with a short backoff instead of failing the whole job.
+define docker_push_retry
+    @{ \
+		for i in 1 2 3; do \
+			docker push $(1) && break; \
+			if [ $$i -eq 3 ]; then \
+				echo "docker push $(1) failed after 3 attempts"; \
+				exit 1; \
+			fi; \
+			echo "docker push $(1) failed (attempt $$i/3), retrying..."; \
+			sleep 5; \
+		done; \
+	}
 endef
 
 
@@ -316,21 +342,35 @@ endif
 
 .PHONY: image-push
 image-push: ## TODO
-	docker push $(IMAGE)
+	$(call docker_push_retry,$(IMAGE))
 ifneq ($(ADDITIONAL_IMAGE),)
 ifneq ($(ADDITIONAL_IMAGE_TAG),)
-	docker push $(ADDITIONAL_IMAGE)
+	$(call docker_push_retry,$(ADDITIONAL_IMAGE))
 endif
 endif
 
 
 .PHONY: image-buildx-push
 image-buildx-push: ## Build and push a multi-arch operator image
-	docker buildx build --push -f controller/src/main/docker/Dockerfile.jvm \
-		--platform $(IMAGE_PLATFORMS) \
-		-t $(IMAGE) \
-		$(if $(and $(ADDITIONAL_IMAGE),$(ADDITIONAL_IMAGE_TAG)),-t $(ADDITIONAL_IMAGE),) \
-		controller/target
+	@{ \
+		for i in 1 2 3; do \
+			docker buildx build --push -f controller/src/main/docker/Dockerfile.jvm \
+				--platform $(IMAGE_PLATFORMS) \
+				$(if $(IMAGE_REVISION),--label org.opencontainers.image.revision=$(IMAGE_REVISION),) \
+				--label org.opencontainers.image.source=https://github.com/Apicurio/apicurio-registry \
+				--label org.opencontainers.image.version=$(VERSION) \
+				--label org.opencontainers.image.created=$(IMAGE_CREATED) \
+				-t $(IMAGE) \
+				$(if $(and $(ADDITIONAL_IMAGE),$(ADDITIONAL_IMAGE_TAG)),-t $(ADDITIONAL_IMAGE),) \
+				controller/target && break; \
+			if [ $$i -eq 3 ]; then \
+				echo "docker buildx build --push failed after 3 attempts"; \
+				exit 1; \
+			fi; \
+			echo "docker buildx build --push failed (attempt $$i/3), retrying..."; \
+			sleep 5; \
+		done; \
+	}
 
 
 .PHONY: image
@@ -407,6 +447,9 @@ bundle-build: install-operator-sdk install-yq ## Generate bundle metadata
 	sed -i '\|^# .*$$|d' $(BUNDLE_DIR)/bundle.Dockerfile
 	sed -i '\|^LABEL operators\.operatorframework.io\.metrics\..*$$|d' $(BUNDLE_DIR)/bundle.Dockerfile
 	sed -i 's|^FROM scratch$$|FROM scratch\n\nLABEL com.redhat.openshift.versions=v4.12|g' $(BUNDLE_DIR)/bundle.Dockerfile
+ifneq ($(SKIPS),)
+	SKIPS="$(SKIPS)" $(YQ) '.spec.skips = (strenv(SKIPS) | split(","))' -i $(BUNDLE_DIR)/manifests/$(PACKAGE_NAME).clusterserviceversion.yaml
+endif
 	# Validate
 	$(OPERATOR_SDK) bundle validate $(BUNDLE_DIR)
 
@@ -423,10 +466,10 @@ endif
 
 .PHONY: bundle-image-push
 bundle-image-push: ## TODO
-	docker push $(BUNDLE_IMAGE)
+	$(call docker_push_retry,$(BUNDLE_IMAGE))
 ifneq ($(ADDITIONAL_BUNDLE_IMAGE),)
 ifneq ($(ADDITIONAL_BUNDLE_TAG),)
-	docker push $(ADDITIONAL_BUNDLE_IMAGE)
+	$(call docker_push_retry,$(ADDITIONAL_BUNDLE_IMAGE))
 endif
 endif
 
@@ -435,14 +478,22 @@ endif
 bundle: bundle-build bundle-image-build bundle-image-push ## TODO
 
 
+# Extra flags for `opm alpha render-template basic`, which pulls the bundle image to read its
+# metadata while rendering the catalog. CI sets this to `--use-http` for a local, plain-HTTP
+# test registry (localhost:5000); left empty, opm pulls over HTTPS as normal, which is what the
+# real publish to IMAGE_REGISTRY (quay.io) needs.
+OPM_RENDER_OPTS ?=
+
 .PHONY: catalog-build
-catalog-build: install-opm ## TODO
+catalog-build: install-opm install-yq ## TODO
 	$(call target_dir,$(CATALOG_TARGET_DIR))
 	# Create catalog.yaml
 	mkdir -p $(CATALOG_TARGET_DIR)/configs
-	cat $(CATALOG_DIR)/catalog.template.yaml | envsubst >$(CATALOG_TARGET_DIR)/catalog.yaml
+	cp $(CATALOG_DIR)/catalog.template.yaml $(CATALOG_TARGET_DIR)/catalog.template.yaml
+	YQ=$(YQ) bash scripts/catalog-channels.sh $(CATALOG_TARGET_DIR)/catalog.template.yaml $(CHANNEL)
+	cat $(CATALOG_TARGET_DIR)/catalog.template.yaml | envsubst >$(CATALOG_TARGET_DIR)/catalog.yaml
 	# Build
-	cd $(CATALOG_TARGET_DIR) && $(OPM) alpha render-template basic catalog.yaml --output=yaml >configs/index.yaml
+	cd $(CATALOG_TARGET_DIR) && $(OPM) alpha render-template basic catalog.yaml --output=yaml $(OPM_RENDER_OPTS) >configs/index.yaml
 	cd $(CATALOG_TARGET_DIR) && $(OPM) generate dockerfile configs
 	# Workaround for Docker error: FromAsCasing: 'as' and 'FROM' keywords' casing do not match (line 3)
 	sed -i 's|^FROM \(.*\) as builder$$|FROM \1 AS builder|g' $(CATALOG_TARGET_DIR)/configs.Dockerfile
@@ -460,10 +511,10 @@ endif
 
 .PHONY: catalog-image-push
 catalog-image-push: ## TODO
-	docker push $(CATALOG_IMAGE)
+	$(call docker_push_retry,$(CATALOG_IMAGE))
 ifneq ($(ADDITIONAL_CATALOG_IMAGE),)
 ifneq ($(ADDITIONAL_CATALOG_IMAGE_TAG),)
-	docker push $(ADDITIONAL_CATALOG_IMAGE)
+	$(call docker_push_retry,$(ADDITIONAL_CATALOG_IMAGE))
 endif
 endif
 
@@ -533,29 +584,10 @@ endif
 
 .PHONY: release-catalog-template-update
 release-catalog-template-update: install-yq
-	# Update 3.x rolling channel: replace placeholder with released version, add new placeholder
-	$(YQ) '(.entries[] | select(.schema == "olm.channel") | select(.name == "3.x") | .entries[] | select(.name == "$${PLACEHOLDER_PACKAGE}")).name = "$(PREVIOUS_PACKAGE)"' -i $(CATALOG_DIR)/catalog.template.yaml
-	$(YQ) '(.entries[] | select(.schema == "olm.channel") | select(.name == "3.x") | .entries) |= [{"name": "$${PLACEHOLDER_PACKAGE}", "replaces": "$(PREVIOUS_PACKAGE)"}] + .' -i $(CATALOG_DIR)/catalog.template.yaml
-	# Finalize old minor channel if this is a cross-minor release.
-	# OLD_PREVIOUS_CHANNEL is passed by CI when the previous release was on a different minor.
-ifdef OLD_PREVIOUS_CHANNEL
-	@echo "Finalizing old $(OLD_PREVIOUS_CHANNEL) channel: replacing placeholder with last entry"
-	$(YQ) 'del(.entries[] | select(.schema == "olm.channel") | select(.name == "$(OLD_PREVIOUS_CHANNEL)") | .entries[] | select(.name == "$${PLACEHOLDER_PACKAGE}"))' -i $(CATALOG_DIR)/catalog.template.yaml
-endif
-	# Update minor-version channel (CHANNEL and PREVIOUS_CHANNEL are always the same minor here)
-	@if $(YQ) -e '(.entries[] | select(.schema == "olm.channel") | select(.name == "$(CHANNEL)"))' $(CATALOG_DIR)/catalog.template.yaml > /dev/null 2>&1; then \
-		echo "Updating existing $(CHANNEL) channel: replacing placeholder with $(PREVIOUS_PACKAGE)"; \
-		$(YQ) '(.entries[] | select(.schema == "olm.channel") | select(.name == "$(CHANNEL)") | .entries[] | select(.name == "$${PLACEHOLDER_PACKAGE}")).name = "$(PREVIOUS_PACKAGE)"' -i $(CATALOG_DIR)/catalog.template.yaml; \
-		echo "Adding new placeholder to $(CHANNEL) channel"; \
-		$(YQ) '(.entries[] | select(.schema == "olm.channel") | select(.name == "$(CHANNEL)") | .entries) |= [{"name": "$${PLACEHOLDER_PACKAGE}", "replaces": "$(PREVIOUS_PACKAGE)"}] + .' -i $(CATALOG_DIR)/catalog.template.yaml; \
-	else \
-		echo "Creating new $(CHANNEL) channel with $(PREVIOUS_PACKAGE)"; \
-		$(YQ) '.entries |= . + [{"schema": "olm.channel", "package": "$${PLACEHOLDER_PACKAGE_NAME}", "name": "$(CHANNEL)", "entries": [{"name": "$${PLACEHOLDER_PACKAGE}", "replaces": "$(PREVIOUS_PACKAGE)"}, {"name": "$(PREVIOUS_PACKAGE)"}]}]' -i $(CATALOG_DIR)/catalog.template.yaml; \
-	fi
+	# PREVIOUS_CHANNEL describes the release; CHANNEL describes the next development version.
+	YQ=$(YQ) bash scripts/catalog-channels.sh $(CATALOG_DIR)/catalog.template.yaml $(CHANNEL) $(PREVIOUS_PACKAGE) $(PREVIOUS_CHANNEL) $(PREVIOUS_BUNDLE_IMAGE)
 	# Update defaultChannel to the current channel
-	$(YQ) '(.entries[] | select(.schema == "olm.package")).defaultChannel = "$${PLACEHOLDER_CHANNEL}"' -i $(CATALOG_DIR)/catalog.template.yaml
-	# Add bundle image for the released version
-	$(YQ) '.entries |= . + [{"schema": "olm.bundle", "image": "$(PREVIOUS_BUNDLE_IMAGE)"}]' -i $(CATALOG_DIR)/catalog.template.yaml
+	$(YQ) '(.entries[] | select(.schema == "olm.package")).defaultChannel = "$${PLACEHOLDER_CATALOG_DEFAULT_CHANNEL}"' -i $(CATALOG_DIR)/catalog.template.yaml
 
 
 .PHONY: dev

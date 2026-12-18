@@ -193,10 +193,28 @@ public class ReadOnlyRegistryStorageDecorator extends RegistryStorageDecoratorBa
         delegate.mergeArtifactLabels(groupId, artifactId, prefix, labels);
     }
 
+    public void mergeArtifactLabels(String groupId, String artifactId, String prefix,
+            Map<String, String> labels, Map<String, String> expected) throws RegistryStorageException {
+        checkReadOnly();
+        delegate.mergeArtifactLabels(groupId, artifactId, prefix, labels, expected);
+    }
+
     public void updateContractMetadata(String groupId, String artifactId, String prefix,
             Map<String, String> labels) throws RegistryStorageException {
         checkReadOnly();
         delegate.updateContractMetadata(groupId, artifactId, prefix, labels);
+    }
+
+    public void updateContractMetadata(String groupId, String artifactId, String prefix,
+            Map<String, String> labels, Map<String, String> expected) throws RegistryStorageException {
+        checkReadOnly();
+        delegate.updateContractMetadata(groupId, artifactId, prefix, labels, expected);
+    }
+
+    public void compareAndSetArtifactLabels(String groupId, String artifactId, Map<String, String> expected,
+            Map<String, String> labels) throws RegistryStorageException {
+        checkReadOnly();
+        delegate.compareAndSetArtifactLabels(groupId, artifactId, expected, labels);
     }
 
     public void transitionContractStatus(String groupId, String artifactId, String fromStatus,
@@ -246,6 +264,12 @@ public class ReadOnlyRegistryStorageDecorator extends RegistryStorageDecoratorBa
             VersionState newState, boolean dryRun) {
         checkReadOnly();
         delegate.updateArtifactVersionState(groupId, artifactId, version, newState, dryRun);
+    }
+
+    public void updateArtifactVersionStates(String groupId, String artifactId, List<String> versions,
+            VersionState newState, String labelPrefix, Map<String, String> labels) {
+        checkReadOnly();
+        delegate.updateArtifactVersionStates(groupId, artifactId, versions, newState, labelPrefix, labels);
     }
 
     public void createGlobalRule(RuleType rule, RuleConfigurationDto config)
@@ -312,6 +336,21 @@ public class ReadOnlyRegistryStorageDecorator extends RegistryStorageDecoratorBa
     public void updateRoleMapping(String principalId, String role) throws RegistryStorageException {
         checkReadOnly();
         delegate.updateRoleMapping(principalId, role);
+    }
+
+    public void createPeer(PeerDto peer) throws RegistryStorageException {
+        checkReadOnly();
+        delegate.createPeer(peer);
+    }
+
+    public void updatePeer(PeerDto peer) throws RegistryStorageException {
+        checkReadOnly();
+        delegate.updatePeer(peer);
+    }
+
+    public void deletePeer(String peerId) throws RegistryStorageException {
+        checkReadOnly();
+        delegate.deletePeer(peerId);
     }
 
     public void deleteAllUserData() throws RegistryStorageException {
@@ -501,10 +540,5 @@ public class ReadOnlyRegistryStorageDecorator extends RegistryStorageDecoratorBa
     public String createEvent(OutboxEvent event) {
         checkReadOnly();
         return delegate.createEvent(event);
-    }
-
-    public ContentWrapperDto getContentByReference(ArtifactReferenceDto reference) {
-        checkReadOnly();
-        return delegate.getContentByReference(reference);
     }
 }

@@ -1,8 +1,9 @@
 name: PR Validation
 
-# Validates submission quality (issue link, DCO sign-off) and flags duplicate
-# PRs. Independent of the lifecycle state machine: this runs on every PR
-# regardless of lifecycle state, and a red check here never blocks /accept.
+# Validates submission quality (issue link, DCO sign-off, milestone, unchanged
+# database upgrade scripts) and flags
+# duplicate PRs. Independent of the lifecycle state machine: this runs on every
+# PR regardless of lifecycle state.
 #
 # pull_request_target rather than pull_request: the job has to add a label and
 # post a comment, and a pull_request run from a fork gets a read-only token, so
@@ -15,8 +16,11 @@ on:
     # milestoned/demilestoned matter because the milestone check is the one
     # blocking check the PR author cannot clear: without them the check would
     # stay red until an unrelated push after a maintainer sets the milestone.
+    # Revalidation when a linked issue's milestone/state changes runs in
+    # pr-lifecycle.yml (revalidate job) so that issues-only job does not appear
+    # as a skipped check on every PR.
     types: [opened, reopened, synchronize, edited, milestoned, demilestoned]
-    branches: [main]
+    branches: [main, '3.4.x', '3.3.x']
 
 permissions:
   contents: read
@@ -33,13 +37,19 @@ jobs:
     runs-on: ubuntu-latest
     if: github.repository_owner == 'Apicurio'
     steps:
-      # No ref: is given, so this checks out the base branch, never the PR head.
+      # The default branch's current head, never the PR head. Not the event's
+      # own commit (the default when no ref is given): a re-run replays the
+      # original event, and re-runs are how a milestone set on a linked issue,
+      # or /retry, reaches this check (revalidateForIssue). Each should run
+      # the validator as it is now, not as it was when the PR last changed.
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
-          node-version: 24.20.0
+          ref: ${{ github.event.repository.default_branch }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24.24.0
 
       - name: Run unit tests
         run: node --test .github/scripts/pr-validation.test.js

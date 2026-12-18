@@ -55,7 +55,11 @@ The following table lists the available well-known endpoints.
 
 |`/.well-known/mcp-tools/\{groupId}/\{artifactId}/compatible`
 |GET
-|Returns the registered MCP tool definitions whose `inputSchema` accepts every property that the specified tool declares in its `outputSchema`. Accepts an optional `version` query parameter and supports pagination with `offset` and `limit` parameters.
+|Returns the registered MCP tool definitions that can receive the structured output of the specified tool as their input. Accepts an optional `version` query parameter and supports pagination with `offset` and `limit` parameters.
+
+|`/.well-known/mcp-tools/\{groupId}/\{artifactId}/compatibility`
+|GET
+|Returns the verdict of comparing the structured output of the specified tool with the input of each registered MCP tool definition, with the reasons and limitations that decide it. Accepts optional `version` and `verdict` query parameters and supports pagination with `offset` and `limit` parameters.
 
 |`/.well-known/schemas/\{type}/\{version}`
 |GET
@@ -63,7 +67,12 @@ The following table lists the available well-known endpoints.
 
 |`/.well-known/ai-catalog.json`
 |GET
+ifndef::service-registry-downstream[]
 |Returns an AI Catalog document (see xref:getting-started/assembly-ai-catalog-ard.adoc[AI Catalog and ARD discovery]) projecting registered `AGENT_CARD` and `MCP_TOOL` artifacts.
+endif::[]
+ifdef::service-registry-downstream[]
+|Returns an AI Catalog document projecting registered `AGENT_CARD` and `MCP_TOOL` artifacts.
+endif::[]
 
 |`/.well-known/ard.json`
 |GET
@@ -72,13 +81,24 @@ The following table lists the available well-known endpoints.
 
 The `/.well-known/agent.json` endpoint returns the {registry} instance agent card, which represents the registry itself as an A2A agent. This endpoint requires no authentication.
 
-The `/.well-known/agents` and `/.well-known/agents/\{groupId}/\{artifactId}` endpoints operate on agent cards that you store in {registry} as `AGENT_CARD` artifacts. The search endpoint requires no authentication. When OIDC or basic authentication is enabled, the search endpoint returns only the agent cards that the caller has permission to view, based on the `apicurio.agent.visibility` label. The `/.well-known/agents/\{groupId}/\{artifactId}` endpoint requires read-level authorization.
+The `/.well-known/agents` and `/.well-known/agents/\{groupId}/\{artifactId}` endpoints operate on agent cards that you store in {registry} as `AGENT_CARD` artifacts. The search endpoint requires no authentication. When any authentication mechanism is enabled, the search endpoint returns only the agent cards that the caller has permission to view, based on the `apicurio.agent.visibility` label. The `/.well-known/agents/\{groupId}/\{artifactId}` endpoint requires read-level authorization.
 
-The `/.well-known/mcp-tools`, `/.well-known/mcp-tools/\{groupId}/\{artifactId}`, and `/.well-known/mcp-tools/\{groupId}/\{artifactId}/compatible` endpoints operate on MCP tool definitions that you store in {registry} as `MCP_TOOL` artifacts. These endpoints require read-level authorization and are available only when MCP tools support is enabled.
+The `/.well-known/mcp-tools`, `/.well-known/mcp-tools/\{groupId}/\{artifactId}`, `/.well-known/mcp-tools/\{groupId}/\{artifactId}/compatible`, and `/.well-known/mcp-tools/\{groupId}/\{artifactId}/compatibility` endpoints operate on MCP tool definitions that you store in {registry} as `MCP_TOOL` artifacts. These endpoints require read-level authorization and are available only when MCP tools support is enabled. {registry} also serves them under `/apis/registry/v3/well-known/mcp-tools`, which is where the generated SDK clients call them. Unlike `/.well-known/agents`, these endpoints are not filtered by the `apicurio.agent.visibility` label: they return every MCP tool definition the caller is authorized to see.
+ifndef::service-registry-downstream[]
+See xref:getting-started/assembly-mcp-tool-features.adoc#mcp-tool-visibility_{context}[MCP tool visibility] for details.
+endif::[]
+ifdef::service-registry-downstream[]
+See xref:mcp-tool-visibility_{context}[MCP tool visibility] for details.
+endif::[]
+
+The `/.well-known/mcp-tools/\{groupId}/\{artifactId}/compatible` endpoint returns the MCP tools that can take the output of the specified tool as their input, and the `/.well-known/mcp-tools/\{groupId}/\{artifactId}/compatibility` endpoint returns every compared tool with its verdict and the reasons and limitations that decide it. For their parameters, how tools are compared, and the known limitations of the comparison, see xref:getting-started/assembly-mcp-tool-features.adoc#mcp-well-known-endpoints_{context}[Well-known endpoints] and xref:getting-started/assembly-mcp-tool-features.adoc#mcp-cross-tool-compatibility_{context}[Cross-tool compatibility] in the MCP tool features.
 
 The `/.well-known/schemas/\{type}/\{version}` endpoint serves built-in JSON schemas that you can use for IDE autocompletion and validation of `PROMPT_TEMPLATE`, `MODEL_SCHEMA`, and `MCP_TOOL` artifacts. This endpoint requires no authentication.
 
-The `/.well-known/ai-catalog.json` and `/.well-known/ard.json` endpoints require read-level authorization when authentication is enabled. Anonymous clients can read them only if anonymous read access is enabled. {registry} filters agent card entries by the same visibility labels as `/.well-known/agents`. See xref:getting-started/assembly-ai-catalog-ard.adoc[AI Catalog and ARD discovery] for the full ARD search API.
+The `/.well-known/ai-catalog.json` and `/.well-known/ard.json` endpoints require read-level authorization when authentication is enabled. Anonymous clients can read them only if anonymous read access is enabled. {registry} filters agent card entries by the same visibility labels as `/.well-known/agents`, but does not filter MCP tool entries by visibility.
+ifndef::service-registry-downstream[]
+See xref:getting-started/assembly-ai-catalog-ard.adoc[AI Catalog and ARD discovery] for the full ARD search API.
+endif::[]
 
 [role="_additional-resources"]
 .Additional resources
@@ -155,6 +175,15 @@ MCP tool discovery:: You can search for registered MCP tool definitions by name 
 $ curl "http://localhost:8080/.well-known/mcp-tools?name=search&parameter=query"
 ----
 
+Compatible tool discovery:: You can find the registered MCP tools that can take the output of a tool as their input, to chain one tool after another. {registry} compares the `outputSchema` of the tool with the `inputSchema` of each other MCP tool:
++
+[source,bash]
+----
+$ curl "http://localhost:8080/.well-known/mcp-tools/orders/get-order/compatible"
+----
++
+For a walkthrough, see xref:getting-started/assembly-mcp-tool-features.adoc#mcp-finding-compatible-tools_{context}[Finding the tools that can take the output of a tool].
+
 // con-multi-agent-orchestration-patterns
 [id="multi-agent-orchestration-patterns_{context}"]
 == Multi-agent orchestration patterns
@@ -179,27 +208,14 @@ Use a sequential pipeline in the following situations:
 * You need to accumulate context across a multi-step workflow
 * Agent outputs serve as inputs to subsequent agents
 
-The `examples/a2a-real-world-integration` example in the {registry} repository shows context chaining with four agents that process a customer complaint:
+For example, a pipeline that handles a customer complaint can run four agents in turn:
 
 . **Sentiment agent**: analyzes the original message and produces a sentiment score
 . **Issue analyzer**: receives the original message and the sentiment output, then identifies specific issues
 . **Response generator**: receives the original message, sentiment, and analysis, then generates a response
 . **Translation agent**: receives the generated response and translates it
 
-Each step stores its output under a context key. Subsequent steps reference previous outputs by using `+{{variable}}+` template placeholders. A `WorkflowContext` object tracks the original message and all agent outputs:
-
-[source,java]
-----
-WorkflowContext context = new WorkflowContext();
-context.originalMessage = customerMessage;
-
-// After each step completes:
-context.agentOutputs.put("sentiment", sentimentResult);
-context.agentOutputs.put("analysis", analysisResult);
-
-// Build prompt for the next step:
-String prompt = context.buildPrompt("Original: {{original}}\nSentiment: {{sentiment}}");
-----
+The orchestrator stores each step's output under a key, and builds the next agent's input from the original message and the earlier outputs. The `agent-registry` example in the {registry} repository runs a pipeline of this kind, in which the orchestrator discovers each agent in {registry} by role: link:https://github.com/Apicurio/apicurio-registry/tree/main/examples/agent-registry[agent-registry example].
 
 // con-parallel-fan-out
 [id="parallel-fan-out_{context}"]
@@ -251,7 +267,7 @@ When you build multi-agent workflows, you must handle agent unavailability, vers
 
 |A2A support is disabled
 |404
-|Verify that `apicurio.a2a.enabled` is set to `true` in the {registry} configuration.
+|Verify that `apicurio.agents.enabled` or `apicurio.a2a.enabled` is set to `true` in the {registry} configuration, and that `apicurio.a2a.enabled` is not set to `false`.
 
 |Agent card not found
 |404
@@ -354,6 +370,20 @@ Follow semantic versioning for agent cards:
 |`agent_card:tag:<value>`
 |Each value in the `tags` array within each skill (deduplicated across skills)
 |===
+
+[NOTE]
+====
+Artifact-level structured content search is supported by `sql`, `kafkasql`, `gitops`, and `kubernetesops`. The index follows the latest published, non-disabled branch tip. Draft writes do not replace published entries; publication, disable/restore, deletion and imported versions/branches refresh the index transactionally.
+
+Import populates the index without requiring re-upload. OpenAPI/AsyncAPI YAML is normalized to JSON before extraction. Full `type:kind:value`, partial `kind:value`, and plain `value` filters use case-insensitive exact value matching; SQL wildcard characters in partial kinds are treated literally. Blank components are rejected. Negated structure filters require a positive artifact-type constraint to avoid matching unrelated artifact families. Elasticsearch full-text/version-level search remains a separate feature.
+
+Values are indexed using a SHA-256 equality key over the full lowercased value, not a truncated prefix. Long skill IDs sharing their first 256 characters therefore remain distinct. Live indexing, upgrade backfill and lookup use the same encoding; original values remain in artifact content. Empty or whitespace-only `skill`, `capability`, `inputMode`, and `outputMode` parameters return HTTP 400. Capability suffixes must be `:true` or `:false`.
+====
+
+[NOTE]
+====
+Database upgrade 110 backfills existing published content for built-in types with structured extractors, skipping no-op extractors. It follows the published branch tip, with a latest-published-version fallback when imported branch metadata is absent. Progress is logged every 500 artifacts. Plan for a one-time startup cost proportional to eligible content. Extraction errors are logged and counted; SQL failures abort the transaction instead of claiming a successful partially aborted write. Custom provider backfill requires a separately registered provider available to the upgrader.
+====
 
 Design your agent cards with consistent skill IDs and capability names across your organization. With consistent naming, discovery queries return accurate results. For example, use `translation` rather than `translate` or `translator` as the skill ID across all translation agents.
 

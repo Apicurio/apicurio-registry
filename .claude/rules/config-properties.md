@@ -13,6 +13,7 @@
 | `.url`                       | `String` (URL)         | `apicurio.a2a.agent.url`                                     |
 | `.kind`, `.type`             | `String` (enum-like)   | `apicurio.storage.kind`, `apicurio.auth.admin-override.type` |
 | `.seconds`                   | `Integer` (duration)   | `apicurio.auth.token.expiration.seconds`                     |
+| `.duration`                  | `Duration` (ISO-8601)  | `apicurio.polling-storage.stale-after-duration`               |
 | `.password`, `.username`     | `String` (credential)  | `apicurio.storage.sql.password`                              |
 | `.topic`                     | `String` (Kafka topic) | `apicurio.kafkasql.topic`                                    |
 | `.name`                      | `String` (identifier)  | `apicurio.a2a.agent.name`                                    |
@@ -20,6 +21,10 @@
 | `.dir`, `.path`, `.location` | `String` (filesystem)  | `apicurio.gitops.repo.dir`                                   |
 | `.max-size`, `.min-size`     | `Integer` (limit)      | `apicurio.storage.metrics.cache.max-size`                    |
 | `.level`                     | `String` (log level)   | `apicurio.log.level`                                         |
+
+A property already named `*-period` from before this convention (e.g. `apicurio.polling-storage.poll-period`) is not renamed retroactively — that would need the deprecation lifecycle below for no real benefit. Use `.duration` for new properties.
+
+Don't let "duration" already appear elsewhere in the property name (e.g. avoid `apicurio.example.duration.timeout`) — the suffix is meant to say the type on its own; contributors should name the property without the word and add `.duration` only as the suffix, not use it as an exception to skip the suffix.
 
 ## Default Values
 
@@ -75,6 +80,22 @@ public Supplier<Boolean> setting;
 ```
 
 Dynamic properties need a `.dynamic.allow` entry in `application.properties`.
+
+## Deprecated Properties Lifecycle
+
+Deprecated configuration properties follow a warning-first two-phase deprecation lifecycle managed by `DeprecatedPropertiesCheck`:
+
+1. **Phase 1 (Deprecated property configured)**:
+   - At startup, setting a deprecated property logs a `WARN`:
+     `Property 'apicurio.example.old' is deprecated since 3.1.0 and will be removed in 4.0.0. Use 'apicurio.example.new' instead.`
+   - Application startup continues and the property remains functional.
+   - If both old and replacement properties are set, the replacement property takes precedence with a `WARN`:
+     `Both 'apicurio.example.old' (deprecated since 3.1.0) and 'apicurio.example.new' are configured. 'apicurio.example.new' will take precedence.`
+
+2. **Phase 2 (Removed property configured)**:
+   - When a property is marked as removed in a major release, configuring the old property produces an `ERROR`:
+     `Property 'apicurio.example.old' was removed in 4.0.0. Use 'apicurio.example.new' instead.`
+   - Application startup hard-fails with an `IllegalStateException`.
 
 ## Doc Generation
 

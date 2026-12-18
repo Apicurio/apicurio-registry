@@ -1,0 +1,7 @@
+$type: registry-v1
+registryId: test
+globalRules: []
+properties: []
+peers:
+  - peerId: insecure-peer
+    url: http://insecure.example.com

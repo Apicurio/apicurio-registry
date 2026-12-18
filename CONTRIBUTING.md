@@ -39,7 +39,7 @@ See [SECURITY.md](SECURITY.md) for details.
 
 For general questions and development discussions, use the
 [cncf-apicurio-registry-dev@lists.cncf.io](mailto:cncf-apicurio-registry-dev@lists.cncf.io) mailing list
-or the [#apicurio channel](https://cloud-native.slack.com/archives/C0BDWTC1DTM) on CNCF Slack.
+or the [#apicurio-registry channel](https://cloud-native.slack.com/archives/C0BDWTC1DTM) on CNCF Slack.
 
 ## Getting started and where to ask
 
@@ -67,6 +67,15 @@ git config --global user.email your.email@example.com
 If you use different computers to contribute, please make sure the name is the same on all your computers.
 
 We may use this information to acknowledge your contributions!
+
+### Choosing what to work on
+
+We encourage you to work on the parts of Apicurio Registry you find interesting. Before you report an issue, or start working on one, make sure it fits the project's priorities and direction:
+
+- **Bug fixes and minor issues** that the maintainers already know about don't need any discussion first. Claim the issue and go ahead.
+- **Larger features and significant changes in behaviour** should be discussed with the maintainers before you write any code. Describe what you want to do in the issue and wait for a maintainer to agree. This makes sure that your effort isn't spent on something the project considers low priority, or on a feature that doesn't fit the project's requirements or direction and so can't be merged.
+
+If you're not sure which of these applies, ask in the issue.
 
 ### Claiming an issue
 
@@ -105,10 +114,10 @@ CI runs in two tiers:
    gives you rapid feedback while iterating.
 2. **Full verification** (`Verify` workflow): the complete suite — build, unit
    tests, CLI, SDKs, console plugin, integration tests, extra tests, operator
-   tests, and the Verification Gate (the single required check for merging). It
-   runs immediately for maintainers and other trusted authors (e.g. Renovate), or
-   once your PR has an approving review otherwise — not gated by any label a
-   maintainer has to apply. It also always runs on every push to `main`. If it
+   tests. Its result is reported as the Verification Gate status (the single
+   required check for merging). It runs immediately for maintainers and other
+   trusted authors (e.g. Renovate), or once your PR has an approving review
+   otherwise — not gated by any label a maintainer has to apply. It also always runs on every push to `main`. If it
    fails, the PR reverts to `lifecycle/ready-for-review` and `lifecycle/tested` is
    cleared so it's clear a fresh fast-gate pass and review are needed again.
 
@@ -150,6 +159,25 @@ Integration tests are opt-in and are documented in the
 CI runs the full storage matrix as the pre-merge gate, so running every variant
 locally is not required.
 
+### Compatibility and upgrade impact
+
+Users upgrade a running Registry, with their data, configuration, clients and extensions. Before
+opening a PR, consider what your change means for them. Read the
+[developer compatibility guide](docs/dev/compatibility.md) when your change touches any of:
+
+- the REST API or the serdes, including responses that clients already receive
+- operator CRD fields
+- configuration properties or their defaults
+- database upgrades
+- Java interfaces that are implemented outside Registry, such as artifact type providers
+- experimental features, and the coupling between the operator and Registry
+
+If users who upgrade will notice the change, add an entry to the upgrade page of the version it
+ships in, for example
+[Upgrading to 3.4.0](docs/modules/ROOT/pages/getting-started/assembly-upgrading-to-3-4.adoc), in the
+same PR. Say what changed, who is affected, and what to do. A change that only adds something
+opt-in doesn't need an entry.
+
 ### Customizing Registry supported ArtifactTypes
 
 The artifact types supported by a registry instance can be configured at deployment time, without
@@ -170,27 +198,34 @@ documentation and the [custom-artifact-types example](examples/custom-artifact-t
 
 Apicurio Registry uses [Semantic Versioning](https://semver.org/) with a clear split between minor and patch releases:
 
-| Release type | Contains | Example |
+| Release type | Contains | Cadence |
 |--------------|----------|---------|
-| **Minor** (3.3.0 → 3.4.0) | New features, enhancements, bug fixes | Scheduled development milestones |
-| **Patch** (3.3.0 → 3.3.1) | CVE / security fixes only | Dependency upgrades, security patches |
+| **Minor** (3.4.0 → 3.5.0) | New features, enhancements, bug fixes | One per quarter |
+| **LTS minor** (3.3, then 3.7) | A minor release with long-term support | About one per year |
+| **Patch** (3.3.4 → 3.3.5) | CVE / security fixes and bug fixes, no features | As needed |
 
 ### Support window
 
-We maintain the **latest two minor versions** with security patches. Once a new minor is released, the oldest supported minor reaches end-of-life.
+- **LTS versions** are supported until six months after the next LTS version is released (about 18 months). **3.3 is the current LTS version**; the next is 3.7.
+- **Other minor versions** (3.4, 3.5, 3.6) are supported until the next minor version is released.
+- 3.2 and earlier are no longer supported.
+
+See the [versioning and support policy](docs/modules/ROOT/pages/getting-started/assembly-versioning-support-policy.adoc) for the user-facing version.
 
 ### Branch strategy
 
 | Branch | Purpose |
 |--------|---------|
 | `main` | Active development — next minor release |
-| `3.3.x` | Maintenance branch for 3.3 patch releases (created when 3.4.0 development starts) |
+| `3.3.x` | LTS maintenance branch for 3.3 patch releases, maintained until six months after 3.7.0 |
+| `3.4.x` | Maintenance branch for 3.4 patch releases, maintained until 3.5.0 is released |
+
+When a minor version is released, its maintenance branch is created and `main` moves to the next minor. A non-LTS maintenance branch is retired when the next minor is released; an LTS branch is retired six months after the next LTS release.
 
 ### Where to target your PR
 
 - **Features and bug fixes** → target `main`
-- **CVE / security backports for N-1** → target the maintenance branch (e.g., `3.3.x`), cherry-picked from the fix on `main`
-- Bug fix backports are **not** accepted on maintenance branches — patches are strictly CVE-only
+- **CVEs and bug fixes** are backported to the supported maintenance branches (e.g., `3.3.x` and `3.4.x`) after the fix lands on `main`. Maintainers decide which bug fixes to backport, and mark them with the `backport/<branch>` label (for example `backport/3.3.x`), which opens the backport PR automatically. If you think your fix should be backported, say so in the PR description.
 
 ## The small print
 

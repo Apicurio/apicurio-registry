@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import com.fasterxml.jackson.databind.exc.ValueInstantiationException;
 import io.apicurio.registry.rest.v3.beans.ContractStatusTransition;
-import io.apicurio.registry.services.http.CoreRegistryExceptionMapperService;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.BadRequestException;
@@ -13,33 +12,42 @@ import jakarta.ws.rs.ext.ExceptionMapper;
 import jakarta.ws.rs.ext.Provider;
 
 /**
- * Intentionally handles JsonMappingException globally so malformed JSON
- * responses use the consistent ProblemDetails format across the API.
+ * Intentionally handles JsonMappingException globally so malformed JSON is converted once. The
+ * resulting error is delegated to {@link RegistryExceptionMapper} so each API surface preserves
+ * its response contract.
  */
 @Provider
 @ApplicationScoped
 public class JacksonJsonMappingExceptionMapper implements ExceptionMapper<JsonMappingException> {
 
     @Inject
-    CoreRegistryExceptionMapperService coreMapper;
+    RegistryExceptionMapper registryExceptionMapper;
 
     @Override
     public Response toResponse(JsonMappingException exception) {
         String actualValue = extractInvalidStatusValue(exception);
 
         if (actualValue != null) {
-            return coreMapper.mapException(new InvalidParameterValueException("status", "valid status enum value", actualValue));
+            return map(new InvalidParameterValueException("status", "valid status enum value", actualValue));
         }
 
         String message = exception.getOriginalMessage();
 
         if (message != null && !message.contains("io.apicurio")) {
-            return coreMapper.mapException(new BadRequestException(message));
+            return map(new BadRequestException(message));
         }
 
-        return coreMapper.mapException(
+        return map(
             new BadRequestException("Not able to deserialize data provided.")
         );
+    }
+
+    /**
+     * This mapper is selected by exception type, so delegate explicitly to the registry mapper to
+     * preserve API-surface-specific error responses.
+     */
+    private Response map(Throwable t) {
+        return registryExceptionMapper.toResponse(t);
     }
 
     /**

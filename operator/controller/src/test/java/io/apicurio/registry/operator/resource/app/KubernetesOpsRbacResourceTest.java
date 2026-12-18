@@ -1,6 +1,7 @@
 package io.apicurio.registry.operator.resource.app;
 
 import io.apicurio.registry.operator.api.v1.ApicurioRegistry3;
+import io.apicurio.registry.operator.feat.KubernetesOps;
 import io.apicurio.registry.operator.resource.ResourceFactory;
 import org.junit.jupiter.api.Test;
 
@@ -35,12 +36,13 @@ public class KubernetesOpsRbacResourceTest {
     }
 
     @Test
-    void testRoleDesiredCustomNamespace() {
+    void testRoleDesiredCrossNamespacePinnedToPrimaryNamespace() {
         var registry = loadCR("k8s/examples/kubernetesops/example-custom-namespace.yaml");
         var resource = new AppRoleResource();
         var role = resource.desired(registry, null);
 
-        assertThat(role.getMetadata().getNamespace()).isEqualTo("configmaps-ns");
+        assertThat(role.getMetadata().getNamespace()).isEqualTo("test-ns");
+        assertThat(KubernetesOps.isEnabled(registry)).isFalse();
     }
 
     @Test
@@ -61,13 +63,14 @@ public class KubernetesOpsRbacResourceTest {
     }
 
     @Test
-    void testRoleBindingDesiredCustomNamespace() {
+    void testRoleBindingDesiredCrossNamespacePinnedToPrimaryNamespace() {
         var registry = loadCR("k8s/examples/kubernetesops/example-custom-namespace.yaml");
         var resource = new AppRoleBindingResource();
         var roleBinding = resource.desired(registry, null);
 
-        assertThat(roleBinding.getMetadata().getNamespace()).isEqualTo("configmaps-ns");
+        assertThat(roleBinding.getMetadata().getNamespace()).isEqualTo("test-ns");
         assertThat(roleBinding.getSubjects().get(0).getNamespace()).isEqualTo("test-ns");
+        assertThat(KubernetesOps.isEnabled(registry)).isFalse();
     }
 
     private ApicurioRegistry3 loadCR(String path) {

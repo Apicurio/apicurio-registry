@@ -345,6 +345,7 @@ public class GenerateAllConfigPartial {
         // TODO: include all the relevant jars, to be determined
         // Extract configuration from Jandex
         extractConfigurations(baseDir + "/../app/target/apicurio-registry-app-" + currentVersion + ".jar", allConfiguration);
+        extractConfigurations(baseDir + "/../agents/target/apicurio-registry-agents-" + currentVersion + ".jar", allConfiguration);
 
         // TODO
         // How to handle dynamic RegistryProperties -> we can scan but the configuration is dynamic after it ...
@@ -375,7 +376,9 @@ public class GenerateAllConfigPartial {
                                 opt.experimental
                         ));
             } else {
-                if (key.startsWith("apicurio.")) {
+                if (key.endsWith(".dynamic.allow")) {
+                    // Per-property switches for dynamic config, governed by apicurio.config.dynamic.allow-all
+                } else if (key.startsWith("apicurio.")) {
                     allConfiguration.put(key,
                             new Option(
                                     key,

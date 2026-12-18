@@ -39,7 +39,8 @@ public interface Handle extends Closeable {
      * <li>If the callback returns but marked the handle for rollback (e.g. a dry run), only its work is
      * rolled back, and the status is restored.</li>
      * <li>If the callback throws an {@link Error}, or the savepoint cannot be set, released or rolled back
-     * to, the whole transaction is marked for rollback.</li>
+     * to, the whole transaction is marked for rollback. Once a savepoint has been lost this way, no
+     * enclosing savepoint clears that status.</li>
      * </ul>
      *
      * @param callback the work to run under the savepoint

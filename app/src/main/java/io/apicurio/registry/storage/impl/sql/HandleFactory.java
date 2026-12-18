@@ -43,10 +43,11 @@ public interface HandleFactory {
      * together.</li>
      * <li>A unit inside another unit is one call of the outer unit: it runs under a savepoint, and its own
      * calls run under savepoints too.</li>
-     * <li>The unit is the outermost transaction, so a deadlock escaping the work makes the whole work run
-     * again on a new transaction, like any outermost {@link #withHandle(HandleCallback)} call. The work must
-     * therefore have no side effects other than its handle calls. If the work catches a failure whose
-     * savepoint could not be rolled back to, the unit fails and is not retried.</li>
+     * <li>A deadlock in a call inside the unit rolls back the whole unit, even if the work catches it, and
+     * the whole work runs again on a new transaction, like any outermost
+     * {@link #withHandle(HandleCallback)} call (a bounded number of times). The work must therefore have no
+     * side effects other than its handle calls. If the work catches another failure whose savepoint could
+     * not be rolled back to, the unit fails and is not retried.</li>
      * </ul>
      * Outside units, handle calls behave as before. The work must stay on the calling thread.
      */

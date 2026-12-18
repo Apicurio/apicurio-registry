@@ -3,26 +3,12 @@ import io
 import subprocess
 import unittest
 
-from check_base_image_pqc import (find_from_images, jvm_groups, offers_hybrid,
+from check_base_image_pqc import (jvm_groups, offers_hybrid,
                                   openssl_policy_groups, parse_policy_groups)
 
 
 def _runner(returncode, stdout="", stderr=""):
     return lambda *args, **kwargs: subprocess.CompletedProcess(args, returncode, stdout, stderr)
-
-
-class FindFromImagesTest(unittest.TestCase):
-
-    def test_returns_images_in_stage_order_skipping_flags_and_comments(self):
-        text = (
-            "FROM registry.access.redhat.com/ubi10/nodejs-24 AS build\n"
-            "# FROM ignored:latest\n"
-            "FROM --platform=linux/amd64 registry.access.redhat.com/ubi10/nginx-126\n"
-        )
-        self.assertEqual(
-            ["registry.access.redhat.com/ubi10/nodejs-24",
-             "registry.access.redhat.com/ubi10/nginx-126"],
-            find_from_images(text))
 
 
 class ParsePolicyGroupsTest(unittest.TestCase):

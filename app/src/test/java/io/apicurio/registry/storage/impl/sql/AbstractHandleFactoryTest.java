@@ -472,26 +472,72 @@ class AbstractHandleFactoryTest {
         doThrow(new SQLException("savepoint does not exist")).when(connection).rollback(savepoint);
         AbstractHandleFactory factory = factory(dataSource);
         AtomicInteger attempts = new AtomicInteger();
+        IllegalStateException failure = new IllegalStateException("not found");
         HandleCallback<Void, RuntimeException> failingCall = handle -> {
-            throw new RuntimeSqlException(new SQLTransactionRollbackException(
-                    "Deadlock found when trying to get lock; try restarting transaction", "40001", 1213));
+            throw failure;
         };
 
         RegistryStorageException thrown = assertThrows(RegistryStorageException.class,
                 () -> factory.inUnitOfWork(() -> {
                     attempts.incrementAndGet();
-                    assertThrows(RuntimeSqlException.class, () -> factory.withHandle(failingCall));
+                    assertThrows(IllegalStateException.class, () -> factory.withHandle(failingCall));
                     return "done";
                 }));
 
         assertEquals("The transaction was rolled back after a failed statement could not be undone on its own.",
                 thrown.getMessage());
-        // The work caught the deadlock, so the unit is not retried.
+        assertSame(failure, thrown.getCause());
+        // Not a deadlock, so the unit is not retried.
         assertEquals(1, attempts.get());
         verify(dataSource, times(1)).getConnection();
         verify(connection).rollback();
         verify(connection, never()).commit();
         verify(connection).close();
+    }
+
+    @Test
+    void caughtDeadlockInsideAUnitOfWorkRollsBackTheUnitAndRunsTheWholeWorkAgain() throws Exception {
+        AgroalDataSource dataSource = mock(AgroalDataSource.class);
+        Connection firstConnection = mock(Connection.class);
+        Connection secondConnection = mock(Connection.class);
+        Savepoint savepoint = mock(Savepoint.class);
+        when(dataSource.getConnection()).thenReturn(firstConnection, secondConnection);
+        // Rolling back to the savepoint reports no error, as on SQL Server after a deadlock (the whole
+        // transaction is already gone) or on PostgreSQL.
+        when(firstConnection.setSavepoint()).thenReturn(savepoint);
+        when(secondConnection.setSavepoint()).thenReturn(savepoint);
+        AbstractHandleFactory factory = factory(dataSource);
+        AtomicInteger workRuns = new AtomicInteger();
+
+        String result = factory.inUnitOfWork(() -> {
+            int run = workRuns.incrementAndGet();
+            factory.withHandle((HandleCallback<Void, RuntimeException>) handle -> null);
+            try {
+                factory.withHandle((HandleCallback<Void, RuntimeException>) handle -> {
+                    if (run == 1) {
+                        throw new RuntimeSqlException(new SQLException(
+                                "Transaction was deadlocked on lock resources with another process and has been "
+                                        + "chosen as the deadlock victim. Rerun the transaction.",
+                                "40001", 1205));
+                    }
+                    return null;
+                });
+            } catch (RuntimeSqlException e) {
+                // Handled like an expected failure by the work: the unit must still not commit.
+                return "ignored the deadlock";
+            }
+            return "committed";
+        });
+
+        assertEquals("committed", result);
+        assertEquals(2, workRuns.get());
+        verify(firstConnection).rollback(savepoint);
+        verify(firstConnection).rollback();
+        verify(firstConnection, never()).commit();
+        verify(firstConnection).close();
+        verify(secondConnection).commit();
+        verify(secondConnection, never()).rollback();
+        verify(secondConnection).close();
     }
 
     @Test

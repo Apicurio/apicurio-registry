@@ -127,10 +127,11 @@ public interface RegistryStorage extends DynamicConfigStorage {
      * continue. Units can be nested; a nested unit behaves like one storage call of the enclosing unit.
      * Outside units, storage calls behave as before.
      * <p>
-     * A deadlock that escapes the work makes the whole unit run again, as any SQL transaction does, a
-     * bounded number of times. So the work can run more than once, and must not have side effects other
-     * than its storage calls. The side effects of the storage decorators (search index events, metrics)
-     * still happen when each call returns, not when the unit commits.
+     * A deadlock inside the unit rolls back the whole unit, even if the work catches it, and the whole unit
+     * runs again, as any SQL transaction does, a bounded number of times. So the work can run more than
+     * once, and must not have side effects other than its storage calls. The side effects of the storage
+     * decorators (search index events, metrics) still happen when each call returns, not when the unit
+     * commits.
      * <p>
      * Other storage variants run the work as is, with no atomicity across its writes: KafkaSQL (each write
      * is its own journal message), and the read-only GitOps and KubernetesOps storages.

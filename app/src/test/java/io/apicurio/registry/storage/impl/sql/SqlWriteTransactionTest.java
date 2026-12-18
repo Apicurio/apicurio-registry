@@ -35,6 +35,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -203,15 +204,30 @@ public class SqlWriteTransactionTest {
     @Test
     void unitOfWorkCommitsAllWritesTogether() throws Exception {
         String groupId = uniqueId("uow-commit");
+        ExecutorService reader = Executors.newSingleThreadExecutor();
+        try {
+            Future<Boolean> readDuringUnit = storage.inUnitOfWork(() -> {
+                create(groupId, "a1", avro(groupId + "a1"), false);
+                create(groupId, "a2", avro(groupId + "a2"), false);
+                // Another connection must not see the writes before the unit commits.
+                Future<Boolean> read = reader
+                        .submit(inRequestContext(() -> storage.isArtifactExists(groupId, "a1")));
+                if (readCommittedTakesSharedLocks()) {
+                    // The read waits for the unit's locks, so it cannot finish while the unit is open.
+                    assertThrows(TimeoutException.class, () -> read.get(2, TimeUnit.SECONDS));
+                } else {
+                    assertFalse(await(read));
+                }
+                return read;
+            });
+            // Once the unit has committed, the waiting read (if any) sees its writes.
+            if (readCommittedTakesSharedLocks()) {
+                assertTrue(await(readDuringUnit));
+            }
+        } finally {
+            reader.shutdownNow();
+        }
 
-        boolean visibleInsideUnit = storage.inUnitOfWork(() -> {
-            create(groupId, "a1", avro(groupId + "a1"), false);
-            create(groupId, "a2", avro(groupId + "a2"), false);
-            // Another connection must not see the writes before the unit commits.
-            return onOtherThread(() -> storage.isArtifactExists(groupId, "a1"));
-        });
-
-        assertFalse(visibleInsideUnit);
         assertTrue(onOtherThread(() -> storage.isArtifactExists(groupId, "a1")));
         assertTrue(onOtherThread(() -> storage.isArtifactExists(groupId, "a2")));
     }
@@ -341,12 +357,24 @@ public class SqlWriteTransactionTest {
             return null;
         }));
 
-        assertEquals(Collections.nCopies(THREADS, null), outcomes);
-        assertEquals(1L, (long) onOtherThread(() -> storage.countArtifactVersions(groupId, artifactId)));
+        int committed = 0;
         for (int i = 0; i < THREADS; i++) {
             int index = i;
-            assertTrue(onOtherThread(() -> storage.isArtifactExists(groupId, "own" + index)));
+            boolean exists = onOtherThread(() -> storage.isArtifactExists(groupId, "own" + index));
+            Throwable outcome = outcomes.get(i);
+            if (outcome == null) {
+                committed++;
+                assertTrue(exists, "unit " + i + " committed but its write is missing");
+            } else {
+                // Only with locking reads: each unit holds its locks across both creates, and the units can
+                // keep deadlocking for longer than the bounded retry. Such a unit must fail as a whole.
+                assertTrue(readCommittedTakesSharedLocks() && AbstractHandleFactory.isDeadlock(outcome),
+                        "unit " + i + " failed with " + outcome);
+                assertFalse(exists, "unit " + i + " failed but its write was committed");
+            }
         }
+        assertTrue(committed >= 1, "outcomes: " + outcomes);
+        assertEquals(1L, (long) onOtherThread(() -> storage.countArtifactVersions(groupId, artifactId)));
     }
 
     private static DynamicConfigPropertyDto readOnlyMode(String value) {
@@ -357,24 +385,42 @@ public class SqlWriteTransactionTest {
     }
 
     /**
+     * True when READ COMMITTED reads take shared locks and wait for uncommitted writes (SQL Server without
+     * READ_COMMITTED_SNAPSHOT), rather than reading the last committed version.
+     */
+    protected boolean readCommittedTakesSharedLocks() {
+        return false;
+    }
+
+    /**
      * Runs the call on another thread, which uses its own connection, in a request context.
      */
     protected static <T> T onOtherThread(Callable<T> call) {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
-            return executor.submit(() -> {
-                ManagedContext requestContext = Arc.container().requestContext();
-                requestContext.activate();
-                try {
-                    return call.call();
-                } finally {
-                    requestContext.terminate();
-                }
-            }).get(60, TimeUnit.SECONDS);
-        } catch (Exception e) {
-            throw new IllegalStateException("The call on the other thread failed", e);
+            return await(executor.submit(inRequestContext(call)));
         } finally {
             executor.shutdownNow();
+        }
+    }
+
+    private static <T> Callable<T> inRequestContext(Callable<T> call) {
+        return () -> {
+            ManagedContext requestContext = Arc.container().requestContext();
+            requestContext.activate();
+            try {
+                return call.call();
+            } finally {
+                requestContext.terminate();
+            }
+        };
+    }
+
+    private static <T> T await(Future<T> future) {
+        try {
+            return future.get(60, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException("The call on the other thread failed", e);
         }
     }
 

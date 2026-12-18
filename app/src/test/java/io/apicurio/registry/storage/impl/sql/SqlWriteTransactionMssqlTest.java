@@ -15,4 +15,12 @@ import org.junit.jupiter.api.condition.OS;
 @Typed(SqlWriteTransactionMssqlTest.class)
 @DisabledOnOs(OS.MAC)
 public class SqlWriteTransactionMssqlTest extends SqlWriteTransactionTest {
+
+    /**
+     * The test container, like a default SQL Server database, does not enable READ_COMMITTED_SNAPSHOT.
+     */
+    @Override
+    protected boolean readCommittedTakesSharedLocks() {
+        return true;
+    }
 }

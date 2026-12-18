@@ -98,6 +98,7 @@ public abstract class AbstractHandleFactory implements HandleFactory {
             // or throw some sort of exception.
             result = savepointScoped ? state.handle.inSavepoint(callback) : callback.withHandle(state.handle);
         } catch (SQLException e) {
+            markSavepointLostOnDeadlock(state, savepointScoped, e);
             // If a SQL exception is thrown, set the handle to rollback, unless the savepoint already
             // rolled back the call's changes.
             if (state.handle != null && !savepointScoped) {
@@ -108,6 +109,7 @@ public abstract class AbstractHandleFactory implements HandleFactory {
             RegistryStorageException wrapped = new RegistryStorageException(e);
             callbackFailure = wrapped;
         } catch (Exception e) {
+            markSavepointLostOnDeadlock(state, savepointScoped, e);
             // If any other exception is thrown, also set the handle to rollback. The callback did not
             // finish, so its work must not be committed (a savepoint-scoped call has been undone already).
             if (state.handle != null && !savepointScoped) {
@@ -142,6 +144,18 @@ public abstract class AbstractHandleFactory implements HandleFactory {
             throw failure;
         }
         return result;
+    }
+
+    /**
+     * A deadlock in a call made directly inside a unit of work cannot be undone by the call's savepoint:
+     * MySQL and SQL Server have already rolled back the whole transaction (and SQL Server reports no error
+     * when rolling back to the lost savepoint), and on PostgreSQL the unit must be retried as a whole like
+     * any deadlocked transaction. The unit is therefore rolled back even if the work catches the exception.
+     */
+    private static void markSavepointLostOnDeadlock(LocalState state, boolean savepointScoped, Exception e) {
+        if (savepointScoped && state.handle != null && isDeadlock(e)) {
+            state.handle.markSavepointLost(e);
+        }
     }
 
     /**
@@ -234,9 +248,11 @@ public abstract class AbstractHandleFactory implements HandleFactory {
                     if (state.handle.isSavepointLost()) {
                         // A failure inside a unit of work was caught, but the database could not undo
                         // only that call, so the unit's work has been rolled back: report it.
+                        // A deadlock as the cause makes the outermost call retry the whole unit.
                         transactionFailure = new RegistryStorageException(
                                 "The transaction was rolled back after a failed statement could not be "
-                                        + "undone on its own.");
+                                        + "undone on its own.",
+                                state.handle.getSavepointLostCause());
                     }
                 } else {
                     log.trace("Commit: {} #{}", state.handle.getConnection(),

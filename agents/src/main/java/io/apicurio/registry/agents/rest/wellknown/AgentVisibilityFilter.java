@@ -19,6 +19,9 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Applies the {@code apicurio.agent.visibility} rules to Agent Card and SKILL discovery results.
+ * <p>
+ * This filters discovery listings only. It does not guard an entry's content URL: fetching that
+ * URL requires the artifact's Read permission, which the v3 content endpoint checks on its own.
  */
 @ApplicationScoped
 public class AgentVisibilityFilter {

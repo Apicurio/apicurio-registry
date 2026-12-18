@@ -427,7 +427,7 @@ public class WellKnownArdTest extends AbstractResourceTestBase {
     }
 
     @Test
-    public void testArdSearchFindsSkillByTypeAndCapability() throws Exception {
+    public void testArdSearchFindsSkillByTypeAndTags() throws Exception {
         String groupId = TestUtils.generateGroupId();
         String unique = TestUtils.generateArtifactId().replace("-", "");
         String skillId = "ard-skill-" + unique;
@@ -444,14 +444,29 @@ public class WellKnownArdTest extends AbstractResourceTestBase {
                 .statusCode(200)
                 .body("results", hasSize(1))
                 .body("results[0].type", equalTo("application/agent-skills+md"))
-                .body("results[0].capabilities", hasItems("Read", "Write"))
+                // allowed-tools are permissions of the skill, not agent capabilities.
+                .body("results[0].capabilities", hasSize(0))
+                .body("results[0].tags", containsInAnyOrder("allowed-tool=Read", "allowed-tool=Write",
+                        "skill.license=Apache-2.0"))
                 .body("results[0].identifier", containsString(":" + groupId + ":" + skillId));
 
+        // A capabilities filter does not match a skill: its capabilities are empty.
         givenAtRoot()
                 .when()
                 .contentType(ContentType.JSON)
                 .body("{\"query\": {\"text\": \"" + unique + "\", \"filter\": "
                         + "{\"capabilities\": [\"Write\"]}}}")
+                .post("/.well-known/ard/search")
+                .then()
+                .statusCode(200)
+                .body("results", hasSize(0));
+
+        // Each allowed tool is its own tag.
+        givenAtRoot()
+                .when()
+                .contentType(ContentType.JSON)
+                .body("{\"query\": {\"text\": \"" + unique + "\", \"filter\": "
+                        + "{\"tags\": [\"allowed-tool=Write\"]}}}")
                 .post("/.well-known/ard/search")
                 .then()
                 .statusCode(200)
@@ -463,7 +478,7 @@ public class WellKnownArdTest extends AbstractResourceTestBase {
                 .when()
                 .contentType(ContentType.JSON)
                 .body("{\"query\": {\"text\": \"" + unique + "\", \"filter\": "
-                        + "{\"tags\": [\"license=Apache-2.0\"]}}}")
+                        + "{\"tags\": [\"skill.license=Apache-2.0\"]}}}")
                 .post("/.well-known/ard/search")
                 .then()
                 .statusCode(200)

@@ -11,6 +11,8 @@ import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
 import io.quarkus.test.junit.mockito.InjectSpy;
 import jakarta.inject.Inject;
+import java.util.List;
+import java.util.Set;
 import org.eclipse.microprofile.config.ConfigProvider;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -18,6 +20,7 @@ import org.mockito.Mockito;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.equalTo;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -45,6 +48,17 @@ public class AgentSearchCandidatesTest extends AbstractResourceTestBase {
     private static final String MCP_TOOL = """
             {"name": "lookup", "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}}}
             """;
+
+    private static String skillContent(String name) {
+        return """
+                ---
+                name: %s
+                description: A skill
+                allowed-tools: Read
+                ---
+                # Skill
+                """.formatted(name);
+    }
 
     @InjectSpy
     AiCatalogDiscovery aiCatalogDiscovery;
@@ -77,6 +91,32 @@ public class AgentSearchCandidatesTest extends AbstractResourceTestBase {
         verify(counting, times(1)).getBranchTip(argThat(ga -> "skilled".equals(ga.getRawArtifactId())), any(), any());
         verify(aiCatalogDiscovery, times(1)).collectAgentCandidates(anyString(), any(), any(), any(), anyBoolean(), any());
         verify(aiCatalogDiscovery, never()).collectAiCatalogCandidates(any(), any(), any(), any(), anyBoolean(), any());
+    }
+
+    @Test
+    void typeFilterThatCannotMatchSkillsSkipsSkillCollection() throws Exception {
+        String group = TestUtils.generateGroupId();
+        String unique = TestUtils.generateArtifactId().replace("-", "");
+        String skillId = "skill-" + unique;
+        createArtifact(group, skillId, ArtifactType.SKILL, skillContent(skillId),
+                ContentTypes.TEXT_MARKDOWN);
+
+        AiCatalogDiscovery catalog = ClientProxy.unwrap(aiCatalogDiscovery);
+        String baseUrl = "http://localhost:8080";
+        String publisherDomain = "localhost";
+
+        // A type filter that can only match Agent Cards does not collect the SKILL candidate.
+        List<AiCatalogDiscovery.AiCatalogCandidate> agentOnly = catalog.collectAiCatalogCandidates(
+                baseUrl, publisherDomain, unique, Set.of(), false, () -> {
+                }, List.of("application/a2a-agent-card+json"));
+        assertTrue(agentOnly.isEmpty());
+
+        // Without a type filter the skill is collected, so the assertion above is meaningful.
+        List<AiCatalogDiscovery.AiCatalogCandidate> unfiltered = catalog.collectAiCatalogCandidates(
+                baseUrl, publisherDomain, unique, Set.of(), false, () -> {
+                });
+        assertTrue(unfiltered.stream()
+                .anyMatch(candidate -> "application/agent-skills+md".equals(candidate.entry.getType())));
     }
 
     private void search() {

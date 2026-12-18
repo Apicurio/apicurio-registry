@@ -189,7 +189,8 @@ public class AiCatalogDiscovery {
         String publisherDomain = wellKnownRequestSupport.resolvePublisherDomain();
 
         List<AiCatalogCandidate> matched = new ArrayList<>();
-        for (AiCatalogCandidate candidate : collectAiCatalogCandidates(baseUrl, publisherDomain, query.getText())) {
+        for (AiCatalogCandidate candidate : collectFilteredCandidates(baseUrl, publisherDomain,
+                query.getText(), filters)) {
             if (matchesFilters(candidate, filters)) {
                 matched.add(candidate);
             }
@@ -229,7 +230,8 @@ public class AiCatalogDiscovery {
         String publisherDomain = wellKnownRequestSupport.resolvePublisherDomain();
 
         List<AiCatalogCandidate> matched = new ArrayList<>();
-        for (AiCatalogCandidate candidate : collectAiCatalogCandidates(baseUrl, publisherDomain, null)) {
+        for (AiCatalogCandidate candidate : collectFilteredCandidates(baseUrl, publisherDomain, null,
+                filters)) {
             if (matchesFilters(candidate, filters)) {
                 matched.add(candidate);
             }
@@ -286,7 +288,8 @@ public class AiCatalogDiscovery {
         }
 
         List<AiCatalogCandidate> matched = new ArrayList<>();
-        for (AiCatalogCandidate candidate : collectAiCatalogCandidates(baseUrl, publisherDomain, textFilter)) {
+        for (AiCatalogCandidate candidate : collectFilteredCandidates(baseUrl, publisherDomain, textFilter,
+                filters)) {
             if (matchesFilters(candidate, filters)) {
                 matched.add(candidate);
             }
@@ -321,6 +324,8 @@ public class AiCatalogDiscovery {
      * visibility-filtering implementation in this class, also backing {@code searchAgents}).
      * MCP tool artifacts can still carry an {@code apicurio.agent.visibility} label, but it is
      * not applied here: that discovery filter applies only to Agent Cards and SKILL artifacts.
+     * The label filters this listing only; an entry's content URL is authorized separately by
+     * the artifact's Read permission.
      * Tool entries are returned under the same authorization as {@code searchMcpTools} /
      * {@code /apis/registry/v3/search}.
      */
@@ -337,6 +342,19 @@ public class AiCatalogDiscovery {
 
     List<AiCatalogCandidate> collectAiCatalogCandidates(String baseUrl, String publisherDomain,
             String textFilter, Set<SearchFilter> structureFilters, boolean publicOnly, Runnable checkpoint) {
+        return collectAiCatalogCandidates(baseUrl, publisherDomain, textFilter, structureFilters, publicOnly,
+                checkpoint, null);
+    }
+
+    /**
+     * Collects the candidates for an ARD request. {@code typeFilter} holds the request's
+     * {@code type} filter values, if any: when none of them can match a SKILL entry, skill
+     * candidates are not collected, because searching and reading every SKILL artifact only
+     * to discard it afterwards is wasted work.
+     */
+    List<AiCatalogCandidate> collectAiCatalogCandidates(String baseUrl, String publisherDomain,
+            String textFilter, Set<SearchFilter> structureFilters, boolean publicOnly, Runnable checkpoint,
+            List<String> typeFilter) {
         List<AiCatalogCandidate> candidates = collectAgentCandidates(baseUrl, publisherDomain, textFilter,
                 structureFilters, publicOnly, checkpoint);
 
@@ -353,10 +371,32 @@ public class AiCatalogDiscovery {
             candidates.add(buildToolCandidate(artifact, baseUrl, publisherDomain));
         }
 
-        candidates.addAll(collectSkillCandidates(baseUrl, publisherDomain, textFilter, publicOnly,
-                checkpoint));
+        if (matchesTypeFilter(typeFilter, AiCatalogConstants.MEDIA_TYPE_SKILL)) {
+            candidates.addAll(collectSkillCandidates(baseUrl, publisherDomain, textFilter, publicOnly,
+                    checkpoint));
+        }
 
         return candidates;
+    }
+
+    /**
+     * Whether an entry of {@code mediaType} can match an ARD {@code type} filter. An absent or
+     * empty filter matches every entry, and a value matches when the entry type contains it,
+     * mirroring the {@code type} case of {@link #matchesFilterKey}.
+     */
+    private static boolean matchesTypeFilter(List<String> typeFilter, String mediaType) {
+        return typeFilter == null || typeFilter.isEmpty()
+                || typeFilter.stream().anyMatch(mediaType::contains);
+    }
+
+    /**
+     * Collects the candidates for an ARD request, skipping skill collection when the request's
+     * {@code type} filter cannot match a skill.
+     */
+    private List<AiCatalogCandidate> collectFilteredCandidates(String baseUrl, String publisherDomain,
+            String textFilter, Map<String, List<String>> filters) {
+        return collectAiCatalogCandidates(baseUrl, publisherDomain, textFilter, Set.of(), false,
+                NO_CHECKPOINT, filters.get("type"));
     }
 
     /**
@@ -386,7 +426,8 @@ public class AiCatalogDiscovery {
 
     /**
      * SKILL candidates. Skills use the same visibility filter as Agent Cards, so a skill is
-     * listed only for callers allowed to see it.
+     * listed only for callers allowed to see it. That filter applies to this listing only: the
+     * entry's content URL is protected by the artifact's Read permission.
      */
     private List<AiCatalogCandidate> collectSkillCandidates(String baseUrl, String publisherDomain,
             String textFilter, boolean publicOnly, Runnable checkpoint) {
@@ -464,12 +505,15 @@ public class AiCatalogDiscovery {
     }
 
     /**
-     * A SKILL entry. The skill's {@code name} is the display name, its {@code allowed-tools}
-     * are the capabilities and its {@code license} is added to the tags, so both are available
-     * to the ARD {@code capabilities} and {@code tags} filters. ARD requires an entry to carry
-     * a {@code url} or {@code data}; until a dedicated skills discovery endpoint exists, the
-     * URL is the standard v3 content endpoint of the latest enabled version, which enforces the
-     * same read authorization as the catalog itself.
+     * A SKILL entry. The skill's {@code name} is the display name, each {@code allowed-tools}
+     * token becomes an {@code allowed-tool=<token>} tag and its {@code license} becomes a
+     * {@code skill.license=<value>} tag, so tools and license are available to the ARD
+     * {@code tags} filter. {@code capabilities} stays empty: for an Agent Card it lists what
+     * the agent offers, whereas {@code allowed-tools} lists what a skill is allowed to call.
+     * ARD requires an entry to carry a {@code url} or {@code data}; until a dedicated skills
+     * discovery endpoint exists, the URL is the standard v3 content endpoint of the latest
+     * enabled version. That endpoint is protected by the artifact's Read permission, not by
+     * {@code apicurio.agent.visibility}, which only filters discovery listings.
      */
     private AiCatalogCandidate buildSkillCandidate(SearchedArtifactDto artifact, String baseUrl,
             String publisherDomain) {
@@ -486,12 +530,7 @@ public class AiCatalogDiscovery {
             if (StringUtil.isEmpty(description)) {
                 description = skill.getText(SkillDocument.DESCRIPTION);
             }
-            capabilities = List.of(skill.getAllowedTools());
-            String license = skill.getText(SkillDocument.LICENSE);
-            if (!StringUtil.isEmpty(license)) {
-                tags = tags == null ? new ArrayList<>() : tags;
-                tags.add("license=" + license);
-            }
+            tags = addSkillTags(tags, skill);
         }
         String groupSegment = groupIdSegment(artifact.getGroupId());
 
@@ -507,6 +546,29 @@ public class AiCatalogDiscovery {
                 .tags(tags)
                 .build();
         return new AiCatalogCandidate(entry, artifact, MissingNode.getInstance());
+    }
+
+    /**
+     * Adds the tags derived from a SKILL.md frontmatter: one {@code allowed-tool=<token>} per
+     * allowed tool and {@code skill.license=<value>} when a license is declared. The
+     * {@code skill.} prefix keeps the license distinct from a user-defined {@code license}
+     * artifact label, which is published as {@code license=<value>}.
+     */
+    private List<String> addSkillTags(List<String> tags, SkillDocument skill) {
+        List<String> added = new ArrayList<>();
+        for (String tool : skill.getAllowedTools()) {
+            added.add("allowed-tool=" + tool);
+        }
+        String license = skill.getText(SkillDocument.LICENSE);
+        if (!StringUtil.isEmpty(license)) {
+            added.add("skill.license=" + license);
+        }
+        if (added.isEmpty()) {
+            return tags;
+        }
+        List<String> result = tags == null ? new ArrayList<>() : tags;
+        result.addAll(added);
+        return result;
     }
 
     /**
@@ -593,11 +655,19 @@ public class AiCatalogDiscovery {
 
     /**
      * Parses the latest enabled version of a SKILL artifact, or returns {@code null} when it
-     * cannot be read or is not a valid {@code SKILL.md}.
+     * cannot be read, is not a valid {@code SKILL.md}, or its frontmatter uses YAML anchors or
+     * aliases. Anchored and aliased fields hold anchor names instead of the written values, so
+     * such a document is treated like an unparsable one and none of its frontmatter is used.
      */
     SkillDocument readLatestSkill(SearchedArtifactDto artifact) {
         try {
-            return SkillDocument.parse(readLatestVersion(artifact).getContent().content());
+            SkillDocument skill = SkillDocument.parse(readLatestVersion(artifact).getContent().content());
+            if (!skill.getAnchorFields().isEmpty()) {
+                log.warn("Ignoring SKILL.md frontmatter with YAML anchors or aliases for {}/{}: {}",
+                        artifact.getGroupId(), artifact.getArtifactId(), skill.getAnchorFields());
+                return null;
+            }
+            return skill;
         } catch (Exception e) {
             log.warn("Failed to parse SKILL.md for {}/{}: {}",
                     artifact.getGroupId(), artifact.getArtifactId(), e.getMessage());
@@ -872,7 +942,7 @@ public class AiCatalogDiscovery {
 
     private void warnIfTruncated(ArtifactSearchResultsDto results) {
         if (results.getCount() >= MAX_VISIBILITY_FILTER_RESULTS) {
-            log.warn("Agent visibility filtering may be incomplete: total agent count ({}) "
+            log.warn("Agent, tool, or skill discovery may be incomplete: the matching entry count ({}) "
                     + "reached the in-memory limit of {}. Results beyond this limit are not included.",
                     results.getCount(), MAX_VISIBILITY_FILTER_RESULTS);
         }

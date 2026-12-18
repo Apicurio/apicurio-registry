@@ -23,14 +23,17 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -378,10 +381,13 @@ public class A2AAuthTest extends AbstractResourceTestBase {
                 .then()
                 .statusCode(200)
                 .body("items.identifier", hasItem(containsString(":" + groupId + ":" + publicSkillId)))
+                .body("items.identifier",
+                        hasItem(containsString(":" + groupId + ":" + entitledSkillId)))
                 .body("items.identifier", not(hasItem(containsString(":" + groupId + ":" + privateSkillId))));
 
         // ARD search applies the same visibility filter.
         List<String> developerResults = ardSearch(givenAsDeveloper(), unique);
+        assertEquals(3, developerResults.size());
         assertTrue(developerResults.stream()
                 .anyMatch(id -> id.contains(":" + groupId + ":" + privateSkillId)));
         assertTrue(developerResults.stream()
@@ -390,12 +396,77 @@ public class A2AAuthTest extends AbstractResourceTestBase {
                 .anyMatch(id -> id.contains(":" + groupId + ":" + entitledSkillId)));
 
         List<String> readonlyResults = ardSearch(givenAsReadonly(), unique);
+        assertEquals(2, readonlyResults.size());
         assertTrue(readonlyResults.stream()
                 .anyMatch(id -> id.contains(":" + groupId + ":" + publicSkillId)));
         assertTrue(readonlyResults.stream()
                 .anyMatch(id -> id.contains(":" + groupId + ":" + entitledSkillId)));
         assertFalse(readonlyResults.stream()
                 .anyMatch(id -> id.contains(":" + groupId + ":" + privateSkillId)));
+    }
+
+    @Test
+    public void testSkillContentUrlIsProtectedByArtifactReadAccess() throws Exception {
+        String groupId = TestUtils.generateGroupId();
+        String artifactId = "skill-content-auth-test";
+        createSkill(adminClient(), groupId, artifactId);
+
+        String path = "/apis/registry/v3/groups/" + groupId + "/artifacts/" + artifactId
+                + "/versions/branch=latest/content";
+        String stored = new String(adminClient().groups().byGroupId(groupId).artifacts()
+                .byArtifactId(artifactId).versions().byVersionExpression("1").content().get()
+                .readAllBytes(), StandardCharsets.UTF_8);
+
+        // A reader with Read access gets the exact stored body.
+        givenAsReadonly().when().get(path).then().statusCode(200).body(equalTo(stored));
+
+        // A user without any registry role has no Read access, so the content is denied.
+        givenAtRoot().auth().preemptive().basic(NO_ROLE_USERNAME, NO_ROLE_PASSWORD)
+                .when().get(path).then().statusCode(403);
+
+        // Visibility filters discovery, it does not guard the content URL: a public skill
+        // stays unreadable for a user without Read permission.
+        setVisibility(adminClient(), groupId, artifactId, "public");
+        givenAtRoot().auth().preemptive().basic(NO_ROLE_USERNAME, NO_ROLE_PASSWORD)
+                .when().get(path).then().statusCode(403);
+    }
+
+    @Test
+    public void testEntitledSkillHiddenFromUserWithoutReadAccess() throws Exception {
+        String groupId = TestUtils.generateGroupId();
+        String artifactId = "entitled-skill-no-role-test";
+        createSkill(adminClient(), groupId, artifactId);
+
+        // The user without a registry role cannot read the skill through the regular API...
+        givenAtRoot().auth().preemptive().basic(NO_ROLE_USERNAME, NO_ROLE_PASSWORD)
+                .when()
+                .get("/apis/registry/v3/groups/" + groupId + "/artifacts/" + artifactId)
+                .then()
+                .statusCode(403);
+
+        // ...and the AI Catalog and ARD endpoints themselves require Read access, so they
+        // reject that user rather than list the entitled skill. The shared visibility filter's
+        // no-read case is covered directly by AgentVisibilityFilterTest.
+        givenAtRoot().auth().preemptive().basic(NO_ROLE_USERNAME, NO_ROLE_PASSWORD)
+                .when()
+                .get("/.well-known/ai-catalog.json")
+                .then()
+                .statusCode(403);
+        givenAtRoot().auth().preemptive().basic(NO_ROLE_USERNAME, NO_ROLE_PASSWORD)
+                .when()
+                .contentType(ContentType.JSON)
+                .body("{\"query\": {\"text\": \"" + artifactId + "\"}}")
+                .post("/.well-known/ard/search")
+                .then()
+                .statusCode(403);
+
+        // A reader with Read access sees the entitled skill.
+        givenAsReadonly()
+                .when()
+                .get("/.well-known/ai-catalog.json")
+                .then()
+                .statusCode(200)
+                .body("entries.identifier", hasItem(containsString(":" + groupId + ":" + artifactId)));
     }
 
     private List<String> ardSearch(RequestSpecification spec, String text) {

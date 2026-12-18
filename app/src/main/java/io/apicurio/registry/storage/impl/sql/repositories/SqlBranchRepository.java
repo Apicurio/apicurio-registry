@@ -142,13 +142,22 @@ public class SqlBranchRepository {
      * Get branch metadata.
      */
     public BranchMetaDataDto getBranchMetaData(GA ga, BranchId branchId) {
-        return handles.withHandle(handle -> {
-            Optional<BranchMetaDataDto> res = handle.createQuery(sqlStatements.selectBranch())
-                    .bind(0, ga.getRawGroupId()).bind(1, ga.getRawArtifactId())
-                    .bind(2, branchId.getRawBranchId()).map(BranchMetaDataDtoMapper.instance).findOne();
-            return res.orElseThrow(() -> new BranchNotFoundException(ga.getRawGroupIdWithDefaultString(),
-                    ga.getRawArtifactId(), branchId.getRawBranchId()));
-        });
+        return handles.withHandle(handle -> findBranchRaw(handle, ga, branchId)
+                .orElseThrow(() -> new BranchNotFoundException(ga.getRawGroupIdWithDefaultString(),
+                        ga.getRawArtifactId(), branchId.getRawBranchId())));
+    }
+
+    /**
+     * Check whether a branch exists using an existing handle.
+     */
+    public boolean isBranchExistsRaw(Handle handle, GA ga, BranchId branchId) {
+        return findBranchRaw(handle, ga, branchId).isPresent();
+    }
+
+    private Optional<BranchMetaDataDto> findBranchRaw(Handle handle, GA ga, BranchId branchId) {
+        return handle.createQuery(sqlStatements.selectBranch())
+                .bind(0, ga.getRawGroupId()).bind(1, ga.getRawArtifactId())
+                .bind(2, branchId.getRawBranchId()).map(BranchMetaDataDtoMapper.instance).findOne();
     }
 
     /**
@@ -582,18 +591,30 @@ public class SqlBranchRepository {
             if (!artifactRepository.isArtifactExistsRaw(handle, entity.groupId, entity.artifactId)) {
                 throw new ArtifactNotFoundException(ga.getRawGroupIdWithDefaultString(), ga.getRawArtifactId());
             }
+            if (isBranchExistsRaw(handle, ga, branchId)) {
+                throw new BranchAlreadyExistsException(ga.getRawGroupIdWithDefaultString(),
+                        ga.getRawArtifactId(), branchId.getRawBranchId());
+            }
 
-            handle.createUpdate(sqlStatements.importBranch())
-                    .bind(0, ga.getRawGroupId())
-                    .bind(1, ga.getRawArtifactId())
-                    .bind(2, branchId.getRawBranchId())
-                    .bind(3, entity.description)
-                    .bind(4, entity.systemDefined)
-                    .bind(5, entity.owner)
-                    .bind(6, new Date(entity.createdOn))
-                    .bind(7, entity.modifiedBy)
-                    .bind(8, new Date(entity.modifiedOn))
-                    .execute();
+            try {
+                handle.createUpdate(sqlStatements.importBranch())
+                        .bind(0, ga.getRawGroupId())
+                        .bind(1, ga.getRawArtifactId())
+                        .bind(2, branchId.getRawBranchId())
+                        .bind(3, entity.description)
+                        .bind(4, entity.systemDefined)
+                        .bind(5, entity.owner)
+                        .bind(6, new Date(entity.createdOn))
+                        .bind(7, entity.modifiedBy)
+                        .bind(8, new Date(entity.modifiedOn))
+                        .execute();
+            } catch (Exception ex) {
+                if (sqlStatements.isPrimaryKeyViolation(ex)) {
+                    throw new BranchAlreadyExistsException(ga.getRawGroupIdWithDefaultString(),
+                            ga.getRawArtifactId(), branchId.getRawBranchId());
+                }
+                throw ex;
+            }
 
             // Append each of the versions onto the branch
             if (entity.versions != null) {

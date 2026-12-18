@@ -7,7 +7,15 @@ import io.apicurio.registry.storage.RegistryStorage;
 import io.apicurio.registry.cdi.Current;
 import io.apicurio.registry.storage.dto.ArtifactVersionMetaDataDto;
 import io.apicurio.registry.storage.dto.ContentWrapperDto;
+import io.apicurio.registry.storage.error.BranchAlreadyExistsException;
+import io.apicurio.registry.storage.impl.sql.jdb.Handle;
+import io.apicurio.registry.storage.impl.sql.jdb.HandleAction;
+import io.apicurio.registry.storage.impl.sql.jdb.HandleCallback;
+import io.apicurio.registry.storage.impl.sql.jdb.MappedQuery;
+import io.apicurio.registry.storage.impl.sql.jdb.Query;
 import io.apicurio.registry.storage.impl.sql.jdb.RuntimeSqlException;
+import io.apicurio.registry.storage.impl.sql.repositories.SqlArtifactRepository;
+import io.apicurio.registry.storage.impl.sql.repositories.SqlBranchRepository;
 import io.apicurio.registry.storage.impl.sql.repositories.SqlSequenceRepository;
 import io.apicurio.registry.storage.impl.sql.upgrader.DuplicateVersionOrderUpgrader;
 import io.apicurio.registry.types.ArtifactType;
@@ -15,19 +23,24 @@ import io.apicurio.registry.types.ContentTypes;
 import io.apicurio.registry.types.VersionState;
 import io.apicurio.registry.utils.impexp.v3.ArtifactEntity;
 import io.apicurio.registry.utils.impexp.v3.ArtifactVersionEntity;
+import io.apicurio.registry.utils.impexp.v3.BranchEntity;
 import io.apicurio.registry.utils.tests.TestUtils;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -499,5 +512,102 @@ public class DefaultRegistryStorageTest extends AbstractRegistryStorageTest {
         assertGreater(lastGlobalId, sequences.nextGlobalId());
         assertGreater(lastContentId, sequences.nextContentId());
         assertGreater(lastCommentId, sequences.nextCommentId());
+    }
+
+    /**
+     * Simulates a check/insert race against the live SQL database: {@code isBranchExistsRaw}
+     * misses while {@code latest} already exists, proving the real JDBC driver's primary-key
+     * violation on {@code INSERT INTO branches} matches {@link SqlStatements#isPrimaryKeyViolation}
+     * and becomes {@link BranchAlreadyExistsException} across every dialect (H2, PostgreSQL, MySQL, MSSQL).
+     */
+    @Test
+    public void testImportBranchPrimaryKeyRaceFallbackWithRealDialect() {
+        String groupId = TestUtils.generateGroupId();
+        String artifactId = TestUtils.generateArtifactId();
+        long now = System.currentTimeMillis();
+        createFirstVersion(groupId, artifactId);
+        try {
+            SqlBranchRepository racingBranches = newRacingBranchRepository();
+            BranchEntity duplicateLatest = BranchEntity.builder()
+                    .groupId(groupId)
+                    .artifactId(artifactId)
+                    .branchId("latest")
+                    .systemDefined(true)
+                    .createdOn(now)
+                    .modifiedOn(now)
+                    .build();
+
+            BranchAlreadyExistsException ex = Assertions.assertThrows(BranchAlreadyExistsException.class,
+                    () -> racingBranches.importBranch(duplicateLatest));
+            Assertions.assertEquals(groupId, ex.getGroupId());
+            Assertions.assertEquals(artifactId, ex.getArtifactId());
+            Assertions.assertEquals("latest", ex.getBranchId());
+        } finally {
+            storage.deleteArtifact(groupId, artifactId);
+            if (storage.isGroupExists(groupId)) {
+                storage.deleteGroup(groupId);
+            }
+        }
+    }
+
+    private SqlBranchRepository newRacingBranchRepository() {
+        HandleFactory raceHandles = new HandleFactory() {
+            @Override
+            public <R, X extends Exception> R withHandle(HandleCallback<R, X> callback) throws X {
+                return handles.withHandle(realHandle -> callback.withHandle(wrapMissingBranch(realHandle)));
+            }
+
+            @Override
+            public <R, X extends Exception> R withHandleNoException(HandleCallback<R, X> callback) {
+                return handles.withHandleNoException(
+                        (HandleCallback<R, X>) realHandle -> callback.withHandle(wrapMissingBranch(realHandle)));
+            }
+
+            @Override
+            public <X extends Exception> void withHandleNoException(HandleAction<X> callback) {
+                handles.withHandleNoException(
+                        (HandleAction<X>) realHandle -> callback.withHandle(wrapMissingBranch(realHandle)));
+            }
+        };
+        Logger logger = LoggerFactory.getLogger(DefaultRegistryStorageTest.class);
+        SqlArtifactRepository artifacts = new SqlArtifactRepository(raceHandles, sqlStatements, logger,
+                null, null, null, null);
+        return new SqlBranchRepository(raceHandles, sqlStatements, logger, null, artifacts, null, null);
+    }
+
+    private Handle wrapMissingBranch(Handle realHandle) {
+        return (Handle) Proxy.newProxyInstance(
+                Handle.class.getClassLoader(),
+                new Class<?>[] {Handle.class},
+                (proxy, method, args) -> {
+                    if ("createQuery".equals(method.getName()) && args != null && args.length == 1
+                            && sqlStatements.selectBranch().equals(args[0])) {
+                        return emptyBranchQuery();
+                    }
+                    try {
+                        return method.invoke(realHandle, args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+    }
+
+    private static Query emptyBranchQuery() {
+        MappedQuery<?> mapped = (MappedQuery<?>) Proxy.newProxyInstance(
+                MappedQuery.class.getClassLoader(),
+                new Class<?>[] {MappedQuery.class},
+                (proxy, method, args) -> "findOne".equals(method.getName()) ? Optional.empty() : null);
+        return (Query) Proxy.newProxyInstance(
+                Query.class.getClassLoader(),
+                new Class<?>[] {Query.class},
+                (proxy, method, args) -> {
+                    if ("map".equals(method.getName()) || "mapTo".equals(method.getName())) {
+                        return mapped;
+                    }
+                    if ("bind".equals(method.getName()) || "setFetchSize".equals(method.getName())) {
+                        return proxy;
+                    }
+                    return null;
+                });
     }
 }

@@ -248,7 +248,7 @@
     <!-- JSON Schema Validator -->
     <json-sKema.version>0.33.0</json-sKema.version>
     <!-- TODO unification -->
-    <org.json.version>20250517</org.json.version>
+    <org.json.version>20260814</org.json.version>
     <jackson-datatype-json-org.version>${jackson2.version}</jackson-datatype-json-org.version>
     <jackson-dataformat-yaml.version>${jackson2.version}</jackson-dataformat-yaml.version>
 

@@ -43,6 +43,7 @@ RUN dnf install -y --installroot /mnt/rootfs --releasever 10 \
     && rpm -r /mnt/rootfs -qa --qf '%{NAME}\n' \
         alsa-lib cups-libs cups-filesystem avahi-libs dbus-libs systemd-libs \
         libevent gnutls libidn2 libunistring lksctp-tools \
+        pam-libs audit-libs libcap-ng libeconf \
         | xargs -r rpm -r /mnt/rootfs --erase --nodeps \
     && dnf clean all --installroot /mnt/rootfs \
     && rm -rf /mnt/rootfs/var/cache/* /mnt/rootfs/var/log/dnf* /mnt/rootfs/var/log/yum* \

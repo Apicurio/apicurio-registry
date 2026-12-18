@@ -323,6 +323,32 @@ public class WellKnownAiCatalogTest extends AbstractResourceTestBase {
                         hasItem("team=platform"));
     }
 
+    @Test
+    public void testGetAiCatalogIncludesSkill() throws Exception {
+        String groupId = TestUtils.generateGroupId();
+        String skillId = "aicat-skill-" + TestUtils.generateArtifactId().replace("-", "");
+
+        createSkill(groupId, skillId, """
+                ---
+                name: pdf-processing
+                description: Extract text and tables from PDF documents.
+                ---
+                # PDF Processing
+                """);
+
+        givenAtRoot()
+                .when()
+                .contentType(ContentType.JSON)
+                .get("/.well-known/ai-catalog.json")
+                .then()
+                .statusCode(200)
+                .body("entries.find { it.identifier.endsWith(':" + groupId + ":" + skillId + "') }.type",
+                        equalTo("application/agent-skills+md"))
+                .body("entries.find { it.identifier.endsWith(':" + groupId + ":" + skillId + "') }.url",
+                        endsWith("/apis/registry/v3/groups/" + groupId + "/artifacts/" + skillId
+                                + "/versions/branch=latest/content"));
+    }
+
     private void createAgentCard(String groupId, String artifactId, String content) {
         CreateArtifact createArtifact = new CreateArtifact();
         createArtifact.setArtifactId(artifactId);
@@ -347,6 +373,21 @@ public class WellKnownAiCatalogTest extends AbstractResourceTestBase {
         VersionContent versionContent = new VersionContent();
         versionContent.setContent(content);
         versionContent.setContentType(ContentTypes.APPLICATION_JSON);
+        createVersion.setContent(versionContent);
+        createArtifact.setFirstVersion(createVersion);
+
+        clientV3.groups().byGroupId(groupId).artifacts().post(createArtifact);
+    }
+
+    private void createSkill(String groupId, String artifactId, String content) {
+        CreateArtifact createArtifact = new CreateArtifact();
+        createArtifact.setArtifactId(artifactId);
+        createArtifact.setArtifactType(ArtifactType.SKILL);
+
+        CreateVersion createVersion = new CreateVersion();
+        VersionContent versionContent = new VersionContent();
+        versionContent.setContent(content);
+        versionContent.setContentType("text/markdown");
         createVersion.setContent(versionContent);
         createArtifact.setFirstVersion(createVersion);
 

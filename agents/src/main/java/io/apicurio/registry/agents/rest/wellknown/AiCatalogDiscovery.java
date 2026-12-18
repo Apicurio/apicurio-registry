@@ -90,7 +90,8 @@ public class AiCatalogDiscovery {
      * to validate {@code type} filter values.
      */
     private static final Set<String> RECOGNIZED_AI_CATALOG_TYPES = Set.of(
-            AiCatalogConstants.MEDIA_TYPE_AGENT_CARD, AiCatalogConstants.MEDIA_TYPE_MCP_SERVER_CARD);
+            AiCatalogConstants.MEDIA_TYPE_AGENT_CARD, AiCatalogConstants.MEDIA_TYPE_MCP_SERVER_CARD,
+            AiCatalogConstants.MEDIA_TYPE_AGENT_SKILL);
 
     private static final String ARD_FILTER_CLAUSE_SEPARATOR = " AND ";
 
@@ -350,6 +351,26 @@ public class AiCatalogDiscovery {
             candidates.add(buildToolCandidate(artifact, baseUrl, publisherDomain));
         }
 
+        Set<SearchFilter> skillFilters = new HashSet<>();
+        skillFilters.addAll(structureFilters);
+        skillFilters.add(SearchFilter.ofArtifactType(ArtifactType.SKILL));
+        if (!StringUtil.isEmpty(textFilter)) {
+            skillFilters.add(SearchFilter.ofPartialName(textFilter));
+        }
+        ArtifactSearchResultsDto skillResults = searchAuthorizer.searchArtifacts(
+                skillFilters, OrderBy.createdOn, OrderDirection.desc, 0, MAX_VISIBILITY_FILTER_RESULTS, false);
+        warnIfTruncated(skillResults);
+        List<SearchedArtifactDto> visibleSkills = publicOnly
+                ? agentVisibilityFilter.filterDtosToPublic(skillResults.getArtifacts())
+                : agentVisibilityFilter.filterDtosByVisibility(skillResults.getArtifacts());
+        for (SearchedArtifactDto artifact : visibleSkills) {
+            checkpoint.run();
+            AiCatalogCandidate skillCandidate = buildSkillCandidate(artifact, baseUrl, publisherDomain);
+            if (skillCandidate != null) {
+                candidates.add(skillCandidate);
+            }
+        }
+
         return candidates;
     }
 
@@ -424,6 +445,43 @@ public class AiCatalogDiscovery {
                 .tags(formatTags(artifact.getLabels()))
                 .build();
         return new AiCatalogCandidate(entry, artifact.getLabels(), artifact, root);
+    }
+
+    private AiCatalogCandidate buildSkillCandidate(SearchedArtifactDto artifact, String baseUrl,
+            String publisherDomain) {
+        String latestVersion = resolveLatestEnabledVersion(artifact);
+        if (latestVersion == null) {
+            return null;
+        }
+        String groupSegment = groupIdSegment(artifact.getGroupId());
+        String displayName = !StringUtil.isEmpty(artifact.getName()) ? artifact.getName() : artifact.getArtifactId();
+
+        AiCatalogEntry entry = AiCatalogEntry.builder()
+                .identifier(buildAirIdentifier(publisherDomain, groupSegment, artifact.getArtifactId()))
+                .displayName(displayName)
+                .type(AiCatalogConstants.MEDIA_TYPE_AGENT_SKILL)
+                .url(baseUrl + "/apis/registry/v3/groups/" + groupSegment + "/artifacts/"
+                        + artifact.getArtifactId() + "/versions/branch=latest/content")
+                .description(artifact.getDescription())
+                .capabilities(Collections.emptyList())
+                .version(latestVersion)
+                .updatedAt(formatUpdatedAt(artifact))
+                .tags(formatTags(artifact.getLabels()))
+                .build();
+        return new AiCatalogCandidate(entry, artifact.getLabels(), artifact, MissingNode.getInstance());
+    }
+
+    private String resolveLatestEnabledVersion(SearchedArtifactDto artifact) {
+        try {
+            GA ga = new GA(artifact.getGroupId(), artifact.getArtifactId());
+            GAV gav = VersionExpressionParser.parse(ga, "branch=latest",
+                    (g, branchId) -> storage.getBranchTip(g, branchId, RetrievalBehavior.SKIP_DISABLED_LATEST));
+            return gav.getRawVersionId();
+        } catch (Exception e) {
+            log.debug("No enabled latest version for SKILL {}/{}: {}",
+                    artifact.getGroupId(), artifact.getArtifactId(), e.getMessage());
+            return null;
+        }
     }
 
     /**

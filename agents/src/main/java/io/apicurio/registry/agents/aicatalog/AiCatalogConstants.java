@@ -21,6 +21,11 @@ public final class AiCatalogConstants {
     public static final String MEDIA_TYPE_MCP_SERVER_CARD = "application/mcp-server-card+json";
 
     /**
+     * Media type reported for AI Catalog entries backed by a {@code SKILL} artifact.
+     */
+    public static final String MEDIA_TYPE_AGENT_SKILL = "application/agent-skills+md";
+
+    /**
      * IANA media type used for the self-describing entry that advertises this registry's own
      * ARD search API. Per the ARD specification (&sect;5.3), a conforming client discovers a
      * registry's search base URL by looking for a catalog entry whose {@code type} is this

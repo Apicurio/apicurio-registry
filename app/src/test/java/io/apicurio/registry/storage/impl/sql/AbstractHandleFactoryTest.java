@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.SQLTransactionRollbackException;
+import java.sql.Savepoint;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -435,6 +436,171 @@ class AbstractHandleFactoryTest {
         verify(firstConnection).close();
         verify(secondConnection).commit();
         verify(secondConnection).close();
+    }
+
+    @Test
+    void caughtFailureOfACallInsideAUnitOfWorkRollsBackToItsSavepointAndCommitsTheUnit() throws Exception {
+        AgroalDataSource dataSource = mock(AgroalDataSource.class);
+        Connection connection = mock(Connection.class);
+        Savepoint savepoint = mock(Savepoint.class);
+        when(dataSource.getConnection()).thenReturn(connection);
+        when(connection.setSavepoint()).thenReturn(savepoint);
+        AbstractHandleFactory factory = factory(dataSource);
+        HandleCallback<Void, RuntimeException> failingCall = handle -> {
+            throw new IllegalStateException("not found");
+        };
+
+        String result = factory.inUnitOfWork(() -> {
+            assertThrows(IllegalStateException.class, () -> factory.withHandle(failingCall));
+            return "done";
+        });
+
+        assertEquals("done", result);
+        verify(connection).rollback(savepoint);
+        verify(connection).commit();
+        verify(connection, never()).rollback();
+        verify(connection).close();
+    }
+
+    @Test
+    void unitOfWorkFailsWhenACaughtFailureCouldNotBeRolledBackToItsSavepoint() throws Exception {
+        AgroalDataSource dataSource = mock(AgroalDataSource.class);
+        Connection connection = mock(Connection.class);
+        Savepoint savepoint = mock(Savepoint.class);
+        when(dataSource.getConnection()).thenReturn(connection);
+        when(connection.setSavepoint()).thenReturn(savepoint);
+        doThrow(new SQLException("savepoint does not exist")).when(connection).rollback(savepoint);
+        AbstractHandleFactory factory = factory(dataSource);
+        AtomicInteger attempts = new AtomicInteger();
+        IllegalStateException failure = new IllegalStateException("not found");
+        HandleCallback<Void, RuntimeException> failingCall = handle -> {
+            throw failure;
+        };
+
+        RegistryStorageException thrown = assertThrows(RegistryStorageException.class,
+                () -> factory.inUnitOfWork(() -> {
+                    attempts.incrementAndGet();
+                    assertThrows(IllegalStateException.class, () -> factory.withHandle(failingCall));
+                    return "done";
+                }));
+
+        assertEquals("The transaction was rolled back after a failed statement could not be undone on its own.",
+                thrown.getMessage());
+        assertSame(failure, thrown.getCause());
+        // Not a deadlock, so the unit is not retried.
+        assertEquals(1, attempts.get());
+        verify(dataSource, times(1)).getConnection();
+        verify(connection).rollback();
+        verify(connection, never()).commit();
+        verify(connection).close();
+    }
+
+    @Test
+    void caughtDeadlockInsideAUnitOfWorkRollsBackTheUnitAndRunsTheWholeWorkAgain() throws Exception {
+        AgroalDataSource dataSource = mock(AgroalDataSource.class);
+        Connection firstConnection = mock(Connection.class);
+        Connection secondConnection = mock(Connection.class);
+        Savepoint savepoint = mock(Savepoint.class);
+        when(dataSource.getConnection()).thenReturn(firstConnection, secondConnection);
+        // Rolling back to the savepoint reports no error, as on SQL Server after a deadlock (the whole
+        // transaction is already gone) or on PostgreSQL.
+        when(firstConnection.setSavepoint()).thenReturn(savepoint);
+        when(secondConnection.setSavepoint()).thenReturn(savepoint);
+        AbstractHandleFactory factory = factory(dataSource);
+        AtomicInteger workRuns = new AtomicInteger();
+
+        String result = factory.inUnitOfWork(() -> {
+            int run = workRuns.incrementAndGet();
+            factory.withHandle((HandleCallback<Void, RuntimeException>) handle -> null);
+            try {
+                factory.withHandle((HandleCallback<Void, RuntimeException>) handle -> {
+                    if (run == 1) {
+                        throw new RuntimeSqlException(new SQLException(
+                                "Transaction was deadlocked on lock resources with another process and has been "
+                                        + "chosen as the deadlock victim. Rerun the transaction.",
+                                "40001", 1205));
+                    }
+                    return null;
+                });
+            } catch (RuntimeSqlException e) {
+                // Handled like an expected failure by the work: the unit must still not commit.
+                return "ignored the deadlock";
+            }
+            return "committed";
+        });
+
+        assertEquals("committed", result);
+        assertEquals(2, workRuns.get());
+        verify(firstConnection).rollback(savepoint);
+        verify(firstConnection).rollback();
+        verify(firstConnection, never()).commit();
+        verify(firstConnection).close();
+        verify(secondConnection).commit();
+        verify(secondConnection, never()).rollback();
+        verify(secondConnection).close();
+    }
+
+    @Test
+    void deadlockEscapingAUnitOfWorkRunsTheWholeWorkAgain() throws Exception {
+        AgroalDataSource dataSource = mock(AgroalDataSource.class);
+        Connection firstConnection = mock(Connection.class);
+        Connection secondConnection = mock(Connection.class);
+        Savepoint savepoint = mock(Savepoint.class);
+        when(dataSource.getConnection()).thenReturn(firstConnection, secondConnection);
+        when(firstConnection.setSavepoint()).thenReturn(savepoint);
+        when(secondConnection.setSavepoint()).thenReturn(savepoint);
+        // InnoDB rolls back the whole transaction on deadlock, so the savepoint is gone.
+        doThrow(new SQLException("savepoint does not exist")).when(firstConnection).rollback(savepoint);
+        AbstractHandleFactory factory = factory(dataSource);
+        AtomicInteger workRuns = new AtomicInteger();
+        AtomicInteger calls = new AtomicInteger();
+
+        String result = factory.inUnitOfWork(() -> {
+            int run = workRuns.incrementAndGet();
+            factory.withHandle((HandleCallback<Void, RuntimeException>) handle -> {
+                calls.incrementAndGet();
+                return null;
+            });
+            return factory.withHandle((HandleCallback<String, RuntimeException>) handle -> {
+                calls.incrementAndGet();
+                if (run == 1) {
+                    throw new RuntimeSqlException(new SQLTransactionRollbackException(
+                            "Deadlock found when trying to get lock; try restarting transaction", "40001",
+                            1213));
+                }
+                return "committed";
+            });
+        });
+
+        assertEquals("committed", result);
+        assertEquals(2, workRuns.get());
+        assertEquals(4, calls.get());
+        verify(firstConnection).rollback();
+        verify(firstConnection, never()).commit();
+        verify(firstConnection).close();
+        verify(secondConnection).commit();
+        verify(secondConnection, never()).rollback();
+        verify(secondConnection).close();
+    }
+
+    @Test
+    void callsOutsideUnitsOfWorkUseNoSavepoints() throws Exception {
+        AgroalDataSource dataSource = mock(AgroalDataSource.class);
+        Connection connection = mock(Connection.class);
+        when(dataSource.getConnection()).thenReturn(connection);
+        AbstractHandleFactory factory = factory(dataSource);
+        HandleCallback<Void, RuntimeException> failingCall = handle -> {
+            throw new IllegalStateException("not found");
+        };
+
+        factory.withHandleNoException(handle -> {
+            assertThrows(IllegalStateException.class, () -> factory.withHandle(failingCall));
+        });
+
+        // Unchanged behaviour: a failed nested call rolls back the whole transaction.
+        verify(connection, never()).setSavepoint();
+        verify(connection).rollback();
+        verify(connection, never()).commit();
     }
 
     private AbstractHandleFactory factory(AgroalDataSource dataSource) {

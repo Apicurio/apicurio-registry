@@ -33,7 +33,9 @@ a|Includes all the assemblies and content modules required for Antora:
   * Modules (concept, procedure, and reference): `modules/ROOT/partials`  
   * Images: `modules/ROOT/assets/images`
   * Downloads: `modules/ROOT/assets/attachments`
-  * Navigation: `modules/ROOT/nav.adoc`
+  * Navigation: `modules/ROOT/nav.adoc` (generated from the tables in `job-map/`)
+  * Landing pages: `modules/<category>/pages/<slug>.adoc` (one per entry, generated)
+  * Start-page list: `modules/ROOT/partials/home-list.adoc` (generated)
 | `rest-api`
 |Build Apicurio Registry REST API documentation from source code.   
 | `antora.yaml`
@@ -62,7 +64,7 @@ The Apicurio REST API documentation is also published in the user documentation 
 * Create a procedure module to describe the steps on how to use your new feature, for example: `modules/ROOT/partials/getting-started/proc-configuring-my-new-feature.adoc`  
 * Create a reference module to describe any optional configuration for your new feature, for example: `modules/ROOT/partials/getting-started/ref-my-new-feature-environment-variables.adoc`  
 * Create an assembly to group all the information about your new feature, for example: `modules/ROOT/pages/getting-started/assembly-using-my-new-feature.adoc`  
-* Add an entry for your assembly file to `modules/ROOT/nav.adoc` to display a link for your assembly in the documentation navigation. 
+* Add a row for the page and a row for each of its sections that has an id to `job-map/sections.csv`, then run `node docs/job-map/job-map.js` to include your page in the documentation navigation. See `job-map/README.md` for the column descriptions and examples.
 
 For examples of how to structure your content, see the existing content in the `modules/ROOT` directory. 
 

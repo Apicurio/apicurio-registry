@@ -77,9 +77,9 @@ stays in step with the code.
    `modifiedOn` timestamp) or travel through the KafkaSQL journal (`SetConfigProperty1Message`,
    `DeleteConfigProperty1Message`) into each replica's local database.
    `RegistryStorageConfigCache`, a storage decorator, caches lookups (including misses), clears the
-   cache on a local set or delete, and every `apicurio.config.refresh.every` asks storage for rows
-   modified since the last refresh and clears the whole cache if there are any. The first run only
-   records the baseline time.
+   cache on a local set or delete, and every `apicurio.config.refresh.every` compares cached lookups
+   with the current stored overrides. A changed value, a new override for a cached miss, or a
+   missing override clears the whole cache. An empty cache skips the storage query.
 9. **Startup guards.** `ExperimentalFeaturesConfig` runs before storage starts and refuses to start if
    an `@Info(experimental = true)` boolean, or `apicurio.storage.kind=gitops|kubernetesops`, is on
    without the gate. `DeprecatedPropertiesCheck` warns on deprecated names and fails on removed ones.
@@ -101,8 +101,8 @@ that a change is seen by other replicas only when their cache refreshes.
 
 | Variant | Behaviour |
 |---|---|
-| SQL | Rows in `config`; other replicas see a set on their next refresh, not a delete (limitation 1) |
-| KafkaSQL | Set and delete go through the journal and each replica applies both to its local database; its cache sees a set on the next refresh, not a delete (limitation 1) |
+| SQL | Other replicas see sets and resets on their next refresh of the `config` table |
+| KafkaSQL | Each replica sees sets and resets on the next refresh after applying the journal entries to its local database |
 | GitOps, KubernetesOps | Read-only: the admin API write is refused; properties come from the data source (`AbstractPollingDataSourceManager`) |
 
 In read-only mode (`apicurio.storage.read-only.enabled`, [ADR-0017](0017-operational-guardrails.md)),
@@ -137,14 +137,11 @@ instance by `GET /apis/registry/v3/admin/config/properties`.
 
 ## Limitations and open work
 
-1. Resetting a property (`DELETE`) clears the cache only on the replica that served it; the refresh
-   finds changed rows, not deleted ones, so other replicas keep the old value until their cache is
-   next cleared (a restart, or any other detected config change)
-   ([#11308](https://github.com/Apicurio/apicurio-registry/issues/11308)). A workaround is to set the
-   wanted value explicitly instead of resetting; that leaves a stored override, not the deployed value.
-2. Propagation is eventual: normally within `apicurio.config.refresh.every` (1 minute by default).
-   A change to an already cached value made before a replica's first refresh is missed until its
-   cache is next cleared.
+1. Each refresh of a non-empty cache reads all stored overrides in a single query. This lets a
+   replica detect resets without keeping tombstones for deleted rows
+   ([#11308](https://github.com/Apicurio/apicurio-registry/issues/11308)).
+2. Propagation is eventual. Other replicas normally see changes within
+   `apicurio.config.refresh.every` (1 minute by default) after the change reaches their storage.
 3. Runtime settings are not included in a registry export; they persist across restarts only on
    persistent storage.
 4. `@Dynamic.requires` and `@Info.dependsOn` are separate mechanisms; `dependsOn` and `seeAlso` are
@@ -173,9 +170,9 @@ instance by `GET /apis/registry/v3/admin/config/properties`.
 - **Benefits:** one mechanism for every source; operational toggles change without a restart and
   survive restarts on persistent storage; one property sets the default for which properties may
   change; the reference follows the code.
-- **Costs:** two annotations per property and an extra allow entry for dynamic ones; changes reach
-  other replicas with a delay, and resets not at all (#11308); a stored value silently overrides the
-  deployed environment until it is reset; runtime settings are not exported.
+- **Costs:** two annotations per property and an extra allow entry for dynamic ones. Changes reach
+  other replicas with a delay. A stored value silently overrides the deployed environment until it is
+  reset. Runtime settings are not exported.
 
 ## Example and verification
 

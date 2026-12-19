@@ -1,0 +1,21 @@
+include::{mod-loc}shared/all-attributes.adoc[]
+
+[id="upgrading-to-3-5_{context}"]
+= Upgrading to {registry} 3.5
+
+:_mod-docs-content-type: ASSEMBLY
+
+[role="_abstract"]
+Review the following change if you run multiple {registry} replicas and override configuration at runtime.
+
+[id="upgrading-to-3-5-config-resets_{context}"]
+== Resetting runtime configuration across replicas
+
+Previously, after you removed a runtime override, other replicas could keep using the old value until a restart or another configuration change.
+In {registry} 3.5, each replica picks up the reset on the next cache refresh after the deletion reaches its storage.
+The refresh interval defaults to one minute (`apicurio.config.refresh.every`).
+
+You no longer need to restart replicas to clear a reset value.
+If you previously set an explicit override to work around this issue, remove it only if you want to restore the deployment setting or its default.
+
+For details, see link:https://github.com/Apicurio/apicurio-registry/issues/11308[issue #11308].

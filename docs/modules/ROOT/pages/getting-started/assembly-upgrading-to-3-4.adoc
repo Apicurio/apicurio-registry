@@ -221,6 +221,13 @@ Disabled versions through the v2 API::
 `GET /apis/registry/v2/ids/globalIds/\{id\}` for a version in state `DISABLED` now returns HTTP 404, matching the v3 API.
 Before 3.4, the v2 API returned the content of a disabled version.
 
+Avro references that define the same type differently::
+When two schemas referenced by an Avro artifact declare the same fully-qualified type, for example `com.example.Address`, with different definitions, the `VALIDITY` and `COMPATIBILITY` rules now reject the content and name the reference and the type.
+Reading a stored version with such references dereferenced now fails as well.
+Before 3.4, whichever definition was read first was used, and the other was silently ignored.
+To fix an affected artifact, make the referenced schemas agree on one definition of the type, or rename one of the types.
+See link:https://github.com/Apicurio/apicurio-registry/issues/10766[#10766].
+
 New `GOVERNANCE` rule type::
 `RuleType` gets a new value, `GOVERNANCE`, for a rule that checks `contract.*` labels on data contract artifacts.
 A client built against an earlier version's enum, including older SDKs and the v2 API, sees an unknown value if a `GOVERNANCE` rule is configured on a registry it talks to.

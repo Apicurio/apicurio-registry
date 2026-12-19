@@ -4,7 +4,10 @@ import io.apicurio.registry.agents.mcpimport.McpImportException.Reason;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
+import io.modelcontextprotocol.client.transport.McpHttpClientTransportAuthorizationException;
+import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.schema.JsonSchemaValidator;
+import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpTransportException;
 import io.quarkus.runtime.StartupEvent;
@@ -17,22 +20,33 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
 
+import java.net.ConnectException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Lists the tools of a live MCP server, over the Streamable HTTP transport of the official MCP
  * Java SDK.
+ * <p>
+ * Follows the MCP 2026-07-28 Streamable HTTP backward-compatibility rule: tries a modern
+ * (stateless, no {@code initialize}) request first unless the server's origin is cached as legacy,
+ * falls back to the legacy {@code initialize} handshake on HTTP 400/404/405 without a recognized
+ * modern JSON-RPC error, and re-probes if a cached era assumption later fails.
  * <p>
  * Redirects are never followed, every request has a timeout and the whole listing a deadline,
  * every message and the listed tools as a whole have a size bound, and the number of tools and
@@ -44,6 +58,8 @@ import java.util.concurrent.TimeoutException;
 public class McpToolsClient {
 
     private static final Logger log = LoggerFactory.getLogger(McpToolsClient.class);
+
+    static final int MAX_CACHED_ORIGINS = 1024;
 
     private static final McpSchema.Implementation CLIENT_INFO = new McpSchema.Implementation(
             "apicurio-registry-mcp-import", "1.0.0");
@@ -58,7 +74,23 @@ public class McpToolsClient {
     // responses into protocol errors.
     static final String SDK_MAX_SIZE_PHRASE = "exceeds the maximum allowed size";
 
+    enum ProtocolEra {
+        MODERN,
+        LEGACY
+    }
+
     private final JacksonMcpJsonMapper jsonMapper = new JacksonMcpJsonMapper();
+    private final ModernMcpToolsClient modernClient = new ModernMcpToolsClient(jsonMapper);
+
+    private final ReentrantLock eraCacheLock = new ReentrantLock();
+    private final Map<String, ProtocolEra> eraByOrigin = new LinkedHashMap<>(64, 0.75f, true) {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, ProtocolEra> eldest) {
+            return size() > MAX_CACHED_ORIGINS;
+        }
+    };
 
     @Inject
     McpImportConfig config;
@@ -128,11 +160,71 @@ public class McpToolsClient {
      * @param ssl for HTTPS connections, or null for the JVM default
      */
     ServerTools listTools(URI uri, Map<String, String> headers, Limits limits, SSLContext ssl) {
+        long deadline = System.nanoTime() + limits.totalTimeout().toNanos();
+        Map<String, String> outbound = headers == null ? Map.of() : Map.copyOf(headers);
+        String origin = originKey(uri);
+        ProtocolEra cached = cachedEra(origin);
+
+        if (cached == ProtocolEra.LEGACY) {
+            return listWithCachedLegacy(uri, outbound, limits, ssl, deadline, origin);
+        }
+        return listModernFirst(uri, outbound, limits, ssl, deadline, origin);
+    }
+
+    private ServerTools listModernFirst(URI uri, Map<String, String> outbound, Limits limits, SSLContext ssl,
+            long deadline, String origin) {
+        try {
+            ServerTools tools = modernClient.listTools(uri, outbound, limits, ssl, deadline);
+            rememberEra(origin, ProtocolEra.MODERN);
+            return tools;
+        } catch (ModernMcpToolsClient.FallbackSignal fallback) {
+            requireTimeLeft(deadline);
+            try {
+                ServerTools tools = listToolsLegacy(uri, outbound, limits, ssl, deadline);
+                rememberEra(origin, ProtocolEra.LEGACY);
+                return tools;
+            } catch (LegacyInitializeFailure initFailure) {
+                forgetEra(origin);
+                throw translate(initFailure.getCause());
+            } catch (McpImportException e) {
+                forgetEra(origin);
+                throw e;
+            } catch (RuntimeException e) {
+                forgetEra(origin);
+                throw translate(e);
+            }
+        }
+    }
+
+    private ServerTools listWithCachedLegacy(URI uri, Map<String, String> outbound, Limits limits, SSLContext ssl,
+            long deadline, String origin) {
+        try {
+            return listToolsLegacy(uri, outbound, limits, ssl, deadline);
+        } catch (LegacyInitializeFailure initFailure) {
+            forgetEra(origin);
+            if (!shouldReprobeModern(initFailure.getCause())) {
+                throw translate(initFailure.getCause());
+            }
+            requireTimeLeft(deadline);
+            try {
+                ServerTools tools = modernClient.listTools(uri, outbound, limits, ssl, deadline);
+                rememberEra(origin, ProtocolEra.MODERN);
+                return tools;
+            } catch (ModernMcpToolsClient.FallbackSignal notModern) {
+                throw translate(initFailure.getCause());
+            }
+        } catch (McpImportException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw translate(e);
+        }
+    }
+
+    private ServerTools listToolsLegacy(URI uri, Map<String, String> outbound, Limits limits, SSLContext ssl,
+            long deadline) {
         Duration timeout = limits.timeout();
         int maxMessageSize = limits.maxMessageSize();
         int maxTools = limits.maxTools();
-        long deadline = System.nanoTime() + limits.totalTimeout().toNanos();
-        Map<String, String> outbound = headers == null ? Map.of() : Map.copyOf(headers);
         HttpClient.Builder httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .followRedirects(HttpClient.Redirect.NEVER);
@@ -156,16 +248,21 @@ public class McpToolsClient {
                 .jsonSchemaValidator(NO_RESULT_VALIDATION)
                 .build();
         try {
-            McpSchema.InitializeResult init = client.initialize();
+            McpSchema.InitializeResult init;
+            try {
+                init = client.initialize();
+            } catch (RuntimeException e) {
+                throw new LegacyInitializeFailure(e);
+            }
             List<McpSchema.Tool> tools = new ArrayList<>();
             Set<String> seenCursors = new HashSet<>();
             String cursor = null;
-            long totalSize = 0;
+            long totalSize = 0L;
             do {
                 requireTimeLeft(deadline);
                 McpSchema.ListToolsResult page = client.listTools(cursor);
                 if (page.tools() != null) {
-                    totalSize += serializedSize(page.tools());
+                    totalSize += serializedSize(jsonMapper, page.tools());
                     if (totalSize > limits.maxTotalSize()) {
                         throw new McpImportException(Reason.OVERSIZE,
                                 "The tools listed by the MCP server are larger in total than this registry accepts.");
@@ -184,7 +281,7 @@ public class McpToolsClient {
                 }
             } while (cursor != null);
             return new ServerTools(init.serverInfo(), tools);
-        } catch (McpImportException e) {
+        } catch (LegacyInitializeFailure | McpImportException e) {
             throw e;
         } catch (RuntimeException e) {
             throw translate(e);
@@ -193,25 +290,47 @@ public class McpToolsClient {
         }
     }
 
-    private static void requireTimeLeft(long deadline) {
-        if (System.nanoTime() - deadline > 0) {
+    private static boolean shouldReprobeModern(Throwable error) {
+        boolean sawRejection = false;
+        Set<Throwable> seen = new HashSet<>();
+        for (Throwable t = error; t != null && seen.add(t); t = t.getCause()) {
+            if (t instanceof TimeoutException || t instanceof HttpTimeoutException
+                    || t instanceof ConnectException || t instanceof UnknownHostException
+                    || t instanceof SSLException
+                    || t instanceof McpHttpClientTransportAuthorizationException) {
+                return false;
+            }
+            if (t instanceof McpTransportException && t.getMessage() != null
+                    && t.getMessage().contains(SDK_MAX_SIZE_PHRASE)) {
+                return false;
+            }
+            if (t instanceof McpError || t instanceof McpTransportException) {
+                sawRejection = true;
+            }
+        }
+        return sawRejection;
+    }
+
+    static void requireTimeLeft(long deadline) {
+        if (System.nanoTime() - deadline > 0L) {
             throw new McpImportException(Reason.TIMEOUT, "The MCP server did not list its tools in time.");
         }
     }
 
-    private long serializedSize(List<McpSchema.Tool> tools) {
+    static long serializedSize(McpJsonMapper mapper, List<McpSchema.Tool> tools) {
         try {
-            return jsonMapper.writeValueAsString(tools).getBytes(StandardCharsets.UTF_8).length;
+            return mapper.writeValueAsString(tools).getBytes(StandardCharsets.UTF_8).length;
         } catch (Exception e) {
             throw new McpImportException(Reason.PROTOCOL, "A tool listed by the MCP server could not be read.");
         }
     }
 
-    private static McpImportException translate(Throwable e) {
+    static McpImportException translate(Throwable e) {
         if (log.isDebugEnabled()) {
             log.debug("MCP import could not list tools: {}", causeTypes(e));
         }
-        for (Throwable t = e; t != null; t = t.getCause()) {
+        Set<Throwable> seen = new HashSet<>();
+        for (Throwable t = e; t != null && seen.add(t); t = t.getCause()) {
             if (t instanceof McpTransportException && t.getMessage() != null
                     && t.getMessage().contains(SDK_MAX_SIZE_PHRASE)) {
                 return new McpImportException(Reason.OVERSIZE,
@@ -223,6 +342,65 @@ public class McpToolsClient {
         }
         return new McpImportException(Reason.PROTOCOL,
                 "The MCP server could not be reached, or did not answer as an MCP server over Streamable HTTP.");
+    }
+
+    ProtocolEra cachedEra(String origin) {
+        eraCacheLock.lock();
+        try {
+            return eraByOrigin.get(origin);
+        } finally {
+            eraCacheLock.unlock();
+        }
+    }
+
+    void rememberEra(String origin, ProtocolEra era) {
+        eraCacheLock.lock();
+        try {
+            eraByOrigin.put(origin, era);
+        } finally {
+            eraCacheLock.unlock();
+        }
+    }
+
+    void forgetEra(String origin) {
+        eraCacheLock.lock();
+        try {
+            eraByOrigin.remove(origin);
+        } finally {
+            eraCacheLock.unlock();
+        }
+    }
+
+    int cachedOriginCount() {
+        eraCacheLock.lock();
+        try {
+            return eraByOrigin.size();
+        } finally {
+            eraCacheLock.unlock();
+        }
+    }
+
+    static String originKey(URI uri) {
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+        int port = uri.getPort();
+        if (port < 0) {
+            if ("https".equals(scheme)) {
+                port = 443;
+            } else if ("http".equals(scheme)) {
+                port = 80;
+            }
+        }
+        return scheme + "://" + host + ":" + port;
+    }
+
+    private static final class LegacyInitializeFailure extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        LegacyInitializeFailure(Throwable cause) {
+            super(cause);
+        }
     }
 
     /**

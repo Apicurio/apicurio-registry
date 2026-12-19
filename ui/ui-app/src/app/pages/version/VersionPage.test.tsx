@@ -9,11 +9,13 @@ import { VersionPage } from "./VersionPage";
 
 const getArtifactMetaData = vi.fn();
 const getArtifactVersionMetaData = vi.fn();
+const deleteArtifactVersion = vi.fn();
 vi.mock("@services/useGroupsService.ts", () => ({
     useGroupsService: () => ({
         getArtifactMetaData,
         getArtifactVersionMetaData,
-        getArtifactVersionContentWithType: () => Promise.resolve({ content: "{}", contentType: "application/json" })
+        getArtifactVersionContentWithType: () => Promise.resolve({ content: "{}", contentType: "application/json" }),
+        deleteArtifactVersion
     })
 }));
 
@@ -64,8 +66,11 @@ vi.mock("@services/useArtifactTypesService.ts", () => ({
 vi.mock("@app/pages", async () => ({
     EXPLORE_PAGE_IDX: 0,
     PageDataLoader: (await import("@app/pages/PageDataLoader.tsx")).PageDataLoader,
+    toPageError: (await import("@app/pages/toPageError.ts")).toPageError,
     PageErrorHandler: ({ children }: { children?: ReactNode }) => <>{ children }</>,
-    VersionPageHeader: () => null,
+    VersionPageHeader: ({ onDelete }: { onDelete: () => void }) => (
+        <button onClick={onDelete}>trigger-delete-version</button>
+    ),
     VersionOverviewTabContent: ({ version }: { version: VersionMetaData }) => <p>Overview of version { version.version }</p>,
     DocumentationTabContent: () => null,
     ContentTabContent: () => null
@@ -85,9 +90,21 @@ vi.mock("@app/pages/agents/components", () => ({
     EditAgentModal: () => null
 }));
 
+vi.mock("@apitomy/common-ui-components", async (importOriginal) => {
+    const actual = await importOriginal<any>();
+    return {
+        ...actual,
+        PleaseWaitModal: ({ isOpen, message }: { isOpen: boolean; message: string }) => (
+            <div data-testid="please-wait" data-open={isOpen}>{message}</div>
+        )
+    };
+});
+
 vi.mock("@app/components", () => ({
     ChangeVersionStateModal: () => null,
-    ConfirmDeleteModal: () => null,
+    ConfirmDeleteModal: ({ isOpen, onDelete }: { isOpen: boolean; onDelete: () => void }) => (
+        isOpen ? <button onClick={onDelete}>confirm-delete</button> : null
+    ),
     EditMetaDataModal: () => null,
     GenerateClientModal: () => null,
     IfFeature: () => null,
@@ -151,5 +168,28 @@ describe("VersionPage", () => {
         expect(screen.getByText("Overview of version 1")).toBeVisible();
         expect(screen.queryByRole("tab", { name: "Compatible tools" })).not.toBeInTheDocument();
         expect(getToolCompatibility).not.toHaveBeenCalled();
+    });
+
+    it("closes the please-wait modal and shows an error when deleting a version fails", async () => {
+        getArtifactMetaData.mockResolvedValue({ groupId: "g", artifactId: "tool" });
+        getArtifactVersionMetaData.mockResolvedValue({ groupId: "g", artifactId: "tool", version: "1", artifactType: "OPENAPI", state: "ENABLED" });
+        deleteArtifactVersion.mockRejectedValue({ status: 500, title: "boom" });
+        render(
+            <MemoryRouter initialEntries={ ["/explore/g/tool/versions/1"] }>
+                <Routes>
+                    <Route path="/explore/:groupId/:artifactId/versions/:version" element={ <VersionPage /> } />
+                </Routes>
+            </MemoryRouter>
+        );
+        await flush();
+        await flush();
+
+        screen.getByText("trigger-delete-version").click();
+        await flush();
+        screen.getByText("confirm-delete").click();
+        await flush();
+
+        expect(screen.getByTestId("please-wait")).toHaveAttribute("data-open", "false");
+        expect(deleteArtifactVersion).toHaveBeenCalledWith("g", "tool", "1");
     });
 });

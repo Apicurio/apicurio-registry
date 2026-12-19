@@ -271,6 +271,7 @@ export const VersionPage: FunctionComponent<PageProperties> = () => {
             const aid: string = encodeURIComponent(artifactId as string);
             appNavigation.navigateTo(`/explore/${gid}/${aid}`);
         }).catch(error => {
+            pleaseWait(false);
             setPageError(toPageError(error, "Error deleting a version."));
         });
     };

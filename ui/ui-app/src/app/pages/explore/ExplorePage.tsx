@@ -261,6 +261,7 @@ export const ExplorePage: FunctionComponent<ExplorePageProps> = () => {
             setPaging(resetPaging);
             search(criteria, resetPaging);
         }).catch(error => {
+            pleaseWait(false);
             setPageError(toPageError(error, "Error deleting group."));
         });
     };

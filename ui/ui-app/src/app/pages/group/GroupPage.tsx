@@ -130,6 +130,7 @@ export const GroupPage: FunctionComponent<PageProperties> = () => {
             pleaseWait(false);
             appNavigation.navigateTo("/explore");
         }).catch(error => {
+            pleaseWait(false);
             setPageError(toPageError(error, "Error deleting group."));
         });
     };
@@ -142,6 +143,9 @@ export const GroupPage: FunctionComponent<PageProperties> = () => {
             if (artifactDeleteSuccessCallback) {
                 artifactDeleteSuccessCallback();
             }
+        }).catch(error => {
+            pleaseWait(false);
+            setPageError(toPageError(error, "Error deleting artifact."));
         });
     };
 

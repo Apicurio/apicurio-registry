@@ -493,6 +493,11 @@ The following {registry} configuration options are available for each component 
 |`1000`
 |`2.4.2.Final`
 |Maximum number of Subjects returned (compatibility API)
+|`apicurio.ccompat.subject-versions-page-size`
+|`int`
+|`1000`
+|`3.4.0`
+|Page size used internally when collecting all versions of a subject (compatibility API)
 |`apicurio.ccompat.use-canonical-hash`
 |`boolean [dynamic]`
 |`false`

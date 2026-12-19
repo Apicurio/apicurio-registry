@@ -622,7 +622,7 @@ acr gitops status
 acr gitops status --output-type json
 ```
 
-Status includes the state, attempt and success timestamps, resource counts, source commit identifiers, and reported errors.
+Status includes the state, attempt and success timestamps, resource counts, source commit identifiers, reported errors, and warnings.
 
 **Request synchronization and wait for the server to report a completed attempt:**
 ```bash
@@ -643,7 +643,8 @@ Replace `primary` with a configured repository ID, not a repository URL.
 The `--ref` option accepts a branch, tag, or pull request ref that the server can fetch.
 The command waits for the result by default. Both `sync --wait` and `validate` have a default timeout of 300 seconds; change it with `--timeout`.
 
-JSON validation output includes the task ID, state, result, timestamps, resource counts, and error details.
+JSON validation output includes the task ID, state, result, timestamps, resource counts, error details, and warnings.
+Warnings do not affect the exit code.
 A successful validation reports `"result": "success"`. A failed task, failed validation result, or timeout returns exit code `1`.
 For `sync --wait`, a reported `ERROR` state or timeout also returns exit code `1`.
 

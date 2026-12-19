@@ -28,6 +28,8 @@ type GitOpsStatus struct {
 	syncState *string
 	// Number of artifact versions loaded in the last successful sync.
 	versionCount *int32
+	// Warnings from the last load, for example metadata files that use a deprecated data format version. Warnings do not fail a load. Empty if there were none.
+	warnings []GitOpsWarningable
 }
 
 // NewGitOpsStatus instantiates a new GitOpsStatus and sets the default values.
@@ -151,6 +153,22 @@ func (m *GitOpsStatus) GetFieldDeserializers() map[string]func(i878a80d2330e89d2
 		}
 		return nil
 	}
+	res["warnings"] = func(n i878a80d2330e89d26896388a3f487eef27b0a0e6c010c493bf80be1452208f91.ParseNode) error {
+		val, err := n.GetCollectionOfObjectValues(CreateGitOpsWarningFromDiscriminatorValue)
+		if err != nil {
+			return err
+		}
+		if val != nil {
+			res := make([]GitOpsWarningable, len(val))
+			for i, v := range val {
+				if v != nil {
+					res[i] = v.(GitOpsWarningable)
+				}
+			}
+			m.SetWarnings(res)
+		}
+		return nil
+	}
 	return res
 }
 
@@ -188,6 +206,12 @@ func (m *GitOpsStatus) GetSyncState() *string {
 // returns a *int32 when successful
 func (m *GitOpsStatus) GetVersionCount() *int32 {
 	return m.versionCount
+}
+
+// GetWarnings gets the warnings property value. Warnings from the last load, for example metadata files that use a deprecated data format version. Warnings do not fail a load. Empty if there were none.
+// returns a []GitOpsWarningable when successful
+func (m *GitOpsStatus) GetWarnings() []GitOpsWarningable {
+	return m.warnings
 }
 
 // Serialize serializes information the current object
@@ -246,6 +270,18 @@ func (m *GitOpsStatus) Serialize(writer i878a80d2330e89d26896388a3f487eef27b0a0e
 			return err
 		}
 	}
+	if m.GetWarnings() != nil {
+		cast := make([]i878a80d2330e89d26896388a3f487eef27b0a0e6c010c493bf80be1452208f91.Parsable, len(m.GetWarnings()))
+		for i, v := range m.GetWarnings() {
+			if v != nil {
+				cast[i] = v.(i878a80d2330e89d26896388a3f487eef27b0a0e6c010c493bf80be1452208f91.Parsable)
+			}
+		}
+		err := writer.WriteCollectionOfObjectValues("warnings", cast)
+		if err != nil {
+			return err
+		}
+	}
 	{
 		err := writer.WriteAdditionalData(m.GetAdditionalData())
 		if err != nil {
@@ -300,6 +336,11 @@ func (m *GitOpsStatus) SetVersionCount(value *int32) {
 	m.versionCount = value
 }
 
+// SetWarnings sets the warnings property value. Warnings from the last load, for example metadata files that use a deprecated data format version. Warnings do not fail a load. Empty if there were none.
+func (m *GitOpsStatus) SetWarnings(value []GitOpsWarningable) {
+	m.warnings = value
+}
+
 type GitOpsStatusable interface {
 	i878a80d2330e89d26896388a3f487eef27b0a0e6c010c493bf80be1452208f91.AdditionalDataHolder
 	i878a80d2330e89d26896388a3f487eef27b0a0e6c010c493bf80be1452208f91.Parsable
@@ -311,6 +352,7 @@ type GitOpsStatusable interface {
 	GetSources() GitOpsStatus_sourcesable
 	GetSyncState() *string
 	GetVersionCount() *int32
+	GetWarnings() []GitOpsWarningable
 	SetArtifactCount(value *int32)
 	SetErrors(value []GitOpsErrorable)
 	SetGroupCount(value *int32)
@@ -319,4 +361,5 @@ type GitOpsStatusable interface {
 	SetSources(value GitOpsStatus_sourcesable)
 	SetSyncState(value *string)
 	SetVersionCount(value *int32)
+	SetWarnings(value []GitOpsWarningable)
 }

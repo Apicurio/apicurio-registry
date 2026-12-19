@@ -1,6 +1,7 @@
 package io.apicurio.registry.storage.impl.gitops;
 
 import io.apicurio.registry.rest.v3.beans.GitOpsError;
+import io.apicurio.registry.rest.v3.beans.GitOpsWarning;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.ToString;
@@ -62,6 +63,9 @@ public class ValidationTaskState {
 
     /** Validation errors. Empty/null if validation passed. */
     private List<GitOpsError> errors;
+
+    /** Validation warnings, for example deprecated data format versions in use. Empty/null until completed. */
+    private List<GitOpsWarning> warnings;
 
     /** Relative path to the checkout directory within the validate dir. Set by the sidecar. */
     private String checkoutPath;

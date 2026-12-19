@@ -40,6 +40,7 @@ import io.apicurio.registry.rest.v3.beans.DownloadRef;
 import io.apicurio.registry.rest.v3.beans.GitOpsStatus;
 import io.apicurio.registry.rest.v3.beans.GitOpsValidateRequest;
 import io.apicurio.registry.rest.v3.beans.GitOpsValidateTask;
+import io.apicurio.registry.rest.v3.beans.GitOpsWarning;
 import io.apicurio.registry.rest.v3.beans.NewPeer;
 import io.apicurio.registry.rest.v3.beans.Peer;
 import io.apicurio.registry.rest.v3.beans.PeerSearchResults;
@@ -902,6 +903,16 @@ public class AdminResourceImpl implements AdminResource {
                     })
                     .toList());
         }
+        result.setWarnings(status.getWarnings().stream()
+                .map(w -> {
+                    var warning = new GitOpsWarning();
+                    warning.setDetail(w.detail());
+                    warning.setSource(w.source());
+                    warning.setCount(w.count());
+                    warning.setExamplePath(w.examplePath());
+                    return warning;
+                })
+                .toList());
         var sources = new io.apicurio.registry.rest.v3.beans.Sources();
         status.getSources().forEach(sources::setAdditionalProperty);
         result.setSources(sources);

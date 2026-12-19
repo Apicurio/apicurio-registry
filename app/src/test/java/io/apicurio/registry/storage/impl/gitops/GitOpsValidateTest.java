@@ -1,6 +1,8 @@
 package io.apicurio.registry.storage.impl.gitops;
 
 import io.apicurio.registry.rest.v3.beans.GitOpsValidateTask;
+import io.apicurio.registry.storage.impl.polling.DeprecatedFormatWarning;
+import io.apicurio.registry.storage.impl.polling.format.FormatVersion;
 import io.apicurio.registry.storage.util.GitopsTestProfile;
 import io.apicurio.registry.util.JsonObjectMapper;
 import io.quarkus.test.junit.QuarkusTest;
@@ -16,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -28,6 +31,7 @@ import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -288,8 +292,85 @@ public class GitOpsValidateTest {
                     .body("result", equalTo("success"))
                     .body("groupCount", greaterThanOrEqualTo(1))
                     .body("artifactCount", greaterThanOrEqualTo(1))
-                    .body("errors", empty());
+                    .body("errors", empty())
+                    .body("warnings", empty());
         });
+    }
+
+    @Test
+    void validationReportsDeprecatedFormatWarningsWithoutChangingTheStatus() throws Exception {
+        var testRepository = GitTestRepositoryManager.getTestRepository();
+        Map<String, String> previousSources = given()
+                .get("/apis/registry/v3/admin/gitops/status")
+                .then()
+                .extract()
+                .path("sources");
+        testRepository.load("git/smoke01");
+
+        // Wait until the v1-only commit is published; the changed sources rule out a status left by an
+        // earlier test
+        await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> {
+            given()
+                    .when()
+                    .get("/apis/registry/v3/admin/gitops/status")
+                    .then()
+                    .statusCode(200)
+                    .body("syncState", equalTo("IDLE"))
+                    .body("sources", not(equalTo(previousSources)))
+                    .body("artifactCount", equalTo(1))
+                    .body("warnings", empty());
+        });
+
+        var taskId = given()
+                .contentType("application/json")
+                .body("""
+                        {"type": "pull", "repoId": "%s", "ref": "main"}
+                        """.formatted(repoId()))
+                .when()
+                .post("/apis/registry/v3/admin/gitops/validate")
+                .then()
+                .statusCode(200)
+                .extract().path("taskId").toString();
+
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> {
+            var state = given()
+                    .when()
+                    .get("/apis/registry/v3/admin/gitops/validate/" + taskId)
+                    .then()
+                    .extract().path("state").toString();
+            assertNotEquals("pending", state);
+        });
+
+        // Simulate the sidecar with one v0 file (artifact-person) and one v1 file
+        simulateSidecarFetchWithData(taskId, "git/format-mixed");
+        var expected = new DeprecatedFormatWarning(repoId(), FormatVersion.V0, 1, "artifact-person.registry.yaml");
+
+        // A deprecated format is a warning, not an error: the validation still succeeds
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            given()
+                    .when()
+                    .get("/apis/registry/v3/admin/gitops/validate/" + taskId)
+                    .then()
+                    .statusCode(200)
+                    .body("state", equalTo("completed"))
+                    .body("result", equalTo("success"))
+                    .body("artifactCount", equalTo(2))
+                    .body("errors", empty())
+                    .body("warnings", hasSize(1))
+                    .body("warnings[0].source", equalTo(expected.source()))
+                    .body("warnings[0].count", equalTo(expected.count()))
+                    .body("warnings[0].examplePath", equalTo(expected.examplePath()))
+                    .body("warnings[0].detail", equalTo(expected.detail()));
+        });
+
+        // The dry run does not publish its data, so the status keeps describing the live data
+        given()
+                .when()
+                .get("/apis/registry/v3/admin/gitops/status")
+                .then()
+                .statusCode(200)
+                .body("artifactCount", equalTo(1))
+                .body("warnings", empty());
     }
 
     @Test
@@ -339,6 +420,63 @@ public class GitOpsValidateTest {
                     .body("state", equalTo("completed"))
                     .body("result", equalTo("failure"))
                     .body("errors", not(empty()));
+        });
+    }
+
+    @Test
+    void failedValidationStillReportsDeprecatedFormatWarnings() throws Exception {
+        var testRepository = GitTestRepositoryManager.getTestRepository();
+        testRepository.load("git/smoke01");
+
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            given()
+                    .when()
+                    .get("/apis/registry/v3/admin/gitops/status")
+                    .then()
+                    .statusCode(200)
+                    .body("syncState", equalTo("IDLE"));
+        });
+
+        var taskId = given()
+                .contentType("application/json")
+                .body("""
+                        {"type": "pull", "repoId": "%s", "ref": "main"}
+                        """.formatted(repoId()))
+                .when()
+                .post("/apis/registry/v3/admin/gitops/validate")
+                .then()
+                .statusCode(200)
+                .extract().path("taskId").toString();
+
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> {
+            var state = given()
+                    .when()
+                    .get("/apis/registry/v3/admin/gitops/validate/" + taskId)
+                    .then()
+                    .extract().path("state").toString();
+            assertNotEquals("pending", state);
+        });
+
+        // One v0 artifact file and no registry configuration: the missing configuration fails the load
+        // before any artifact is processed
+        simulateSidecarFetchWithData(taskId, "git/format-v0-no-registry-config");
+        var expected = new DeprecatedFormatWarning(repoId(), FormatVersion.V0, 1, "artifact-person.registry.yaml");
+
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            given()
+                    .when()
+                    .get("/apis/registry/v3/admin/gitops/validate/" + taskId)
+                    .then()
+                    .statusCode(200)
+                    .body("state", equalTo("completed"))
+                    .body("result", equalTo("failure"))
+                    .body("errors", hasSize(1))
+                    .body("errors[0].detail", containsString("does not contain a registry configuration"))
+                    .body("warnings", hasSize(1))
+                    .body("warnings[0].source", equalTo(expected.source()))
+                    .body("warnings[0].count", equalTo(expected.count()))
+                    .body("warnings[0].examplePath", equalTo(expected.examplePath()))
+                    .body("warnings[0].detail", equalTo(expected.detail()));
         });
     }
 

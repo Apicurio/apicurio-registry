@@ -7,6 +7,7 @@ import io.apicurio.registry.ccompat.rest.v7.beans.ConfigUpdateRequest;
 import io.apicurio.registry.ccompat.rest.v7.beans.ModeUpdateRequest;
 import io.apicurio.registry.ccompat.rest.v7.beans.RegisterSchemaRequest;
 import io.apicurio.registry.ccompat.rest.v7.beans.SchemaId;
+import io.apicurio.registry.rest.v3.beans.UpdateConfigurationProperty;
 import io.apicurio.registry.rules.compatibility.CompatibilityLevel;
 import io.apicurio.registry.utils.tests.TestUtils;
 import io.quarkus.test.junit.QuarkusTest;
@@ -339,5 +340,81 @@ public class CCompatV7EnhancementsTest extends AbstractResourceTestBase {
                 .body(objectMapper.writeValueAsString(newSchemaContent))
                 .post("/ccompat/v7/compatibility/subjects/{subject}/versions", subject).then()
                 .statusCode(200).body("is_compatible", notNullValue());
+    }
+
+    @Test
+    public void testGetSchemaVersionsByIdLegacyIdModeDeleted() throws Exception {
+        final String legacyIdProp = "apicurio.ccompat.legacy-id-mode.enabled";
+        UpdateConfigurationProperty enableLegacyId = new UpdateConfigurationProperty();
+        enableLegacyId.setValue("true");
+        given().when().contentType(CT_JSON).body(enableLegacyId)
+                .pathParam("propertyName", legacyIdProp)
+                .put("/registry/v3/admin/config/properties/{propertyName}")
+                .then().statusCode(204);
+
+        try {
+            var subject = TestUtils.generateSubject();
+            var schema = "{\"type\" : \"string\"}";
+            var schemaContent = new RegisterSchemaRequest();
+            schemaContent.setSchema(schema);
+
+            SchemaId schemaId = given().when()
+                    .contentType(ContentTypes.COMPAT_SCHEMA_REGISTRY_STABLE_LATEST)
+                    .body(objectMapper.writeValueAsString(schemaContent))
+                    .post("/ccompat/v7/subjects/{subject}/versions", subject)
+                    .then().statusCode(200)
+                    .extract().as(SchemaId.class);
+
+            // Active version is returned in both v7 and v8
+            given().when().get("/ccompat/v7/schemas/ids/{id}/versions", schemaId.getId())
+                    .then().statusCode(200)
+                    .body("$", hasSize(1))
+                    .body("[0].subject", equalTo(subject))
+                    .body("[0].version", equalTo(1));
+
+            given().when().get("/ccompat/v8/schemas/ids/{id}/versions", schemaId.getId())
+                    .then().statusCode(200)
+                    .body("$", hasSize(1))
+                    .body("[0].subject", equalTo(subject))
+                    .body("[0].version", equalTo(1));
+
+            // Soft-delete version 1
+            given().when().delete("/ccompat/v7/subjects/{subject}/versions/1", subject)
+                    .then().statusCode(200);
+
+            // Soft-deleted version must be excluded when deleted is omitted or false
+            given().when().get("/ccompat/v7/schemas/ids/{id}/versions", schemaId.getId())
+                    .then().statusCode(200)
+                    .body("$", empty());
+
+            given().when().queryParam("deleted", false)
+                    .get("/ccompat/v7/schemas/ids/{id}/versions", schemaId.getId())
+                    .then().statusCode(200)
+                    .body("$", empty());
+
+            given().when().queryParam("deleted", false)
+                    .get("/ccompat/v8/schemas/ids/{id}/versions", schemaId.getId())
+                    .then().statusCode(200)
+                    .body("$", empty());
+
+            // Soft-deleted version is included when deleted=true
+            given().when().queryParam("deleted", true)
+                    .get("/ccompat/v7/schemas/ids/{id}/versions", schemaId.getId())
+                    .then().statusCode(200)
+                    .body("$", hasSize(1))
+                    .body("[0].subject", equalTo(subject))
+                    .body("[0].version", equalTo(1));
+
+            given().when().queryParam("deleted", true)
+                    .get("/ccompat/v8/schemas/ids/{id}/versions", schemaId.getId())
+                    .then().statusCode(200)
+                    .body("$", hasSize(1))
+                    .body("[0].subject", equalTo(subject))
+                    .body("[0].version", equalTo(1));
+        } finally {
+            given().when().pathParam("propertyName", legacyIdProp)
+                    .delete("/registry/v3/admin/config/properties/{propertyName}")
+                    .then().statusCode(204);
+        }
     }
 }

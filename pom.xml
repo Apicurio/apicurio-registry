@@ -1675,6 +1675,35 @@
         <module>utils/converter</module>
       </modules>
     </profile>
+    <!--
+      JDK 23+ javadoc embeds the DejaVu web fonts (~3.85 MiB compressed) in every
+      generated javadoc jar (JDK-8324774). A release publishes a javadoc jar for
+      ~60 modules, so the same static font files are uploaded ~60 times, about
+      230 MiB per release, and count towards the Sonatype Central release-size
+      quota. The no-fonts option (JDK-8327385) omits them; the documentation is
+      unchanged apart from falling back to the browser's fonts. The option only
+      exists on JDK 23+, and the build still supports JDK 21, hence the jdk
+      activation.
+    -->
+    <profile>
+      <id>javadoc-no-fonts</id>
+      <activation>
+        <jdk>[23,)</jdk>
+      </activation>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-javadoc-plugin</artifactId>
+            <configuration>
+              <additionalOptions>
+                <additionalOption>--no-fonts</additionalOption>
+              </additionalOptions>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
     <profile>
       <id>local</id>
       <activation>

@@ -32,6 +32,17 @@ first_record() {
     "${@:2}" 2>/dev/null
 }
 
+# first_bytes <n> <topic> [console consumer args...]: the first n bytes of the topic's first record,
+# in hex. The record is read in full first: piping the consumer into `head` can close the pipe early
+# and, under pipefail, fail the script.
+first_bytes() {
+  local file
+  file=$(mktemp)
+  first_record "${@:2}" > "$file" || true
+  head -c "$1" "$file" | od -An -tx1 | tr -d ' \n'
+  rm -f "$file"
+}
+
 # wait_for <name> <url>: polls every 2s, gives up after WAIT_TIMEOUT seconds (default 180)
 wait_for() {
   local deadline=$((SECONDS + ${WAIT_TIMEOUT:-180}))
@@ -118,13 +129,13 @@ check "step 5 (confluent): Confluent's serializer registered default/orders-from
 
 part "Step 5: the wire format"
 content_id=$(get "/groups/default/artifacts/orders-value/versions/1" | jq -r .contentId)
-bytes=$(first_record orders | head -c 5 | od -An -tx1 | tr -d ' \n')
+bytes=$(first_bytes 5 orders)
 check "orders: magic byte 0, then content ID $content_id in 4 bytes" "$(printf '00%08x' "$content_id")" "$bytes"
 headers=$(first_record orders-headers --property print.headers=true --property print.value=false | tr -d '\000')
 check "orders-headers: the content ID is a Kafka header" yes \
   "$(grep -q 'apicurio.value.contentId' <<< "$headers" && echo yes || echo no)"
 check "orders-headers: the payload has no magic byte" yes \
-  "$([ "$(first_record orders-headers | head -c 1 | od -An -tx1 | tr -d ' \n')" != 00 ] && echo yes || echo no)"
+  "$([ "$(first_bytes 1 orders-headers)" != 00 ] && echo yes || echo no)"
 
 # ------------------------------------------------------------------------------ step 13
 part "Step 13: Kafka Connect with the Apicurio converters"
@@ -158,7 +169,7 @@ done
 check "the source connector's converter registered default/connect-lines-value" '"string"' \
   "$(get '/groups/default/artifacts/connect-lines-value/versions/branch=latest/content')"
 check "connect-lines records start with the magic byte" 00 \
-  "$(first_record connect-lines | head -c 1 | od -An -tx1 | tr -d ' \n')"
+  "$(first_bytes 1 connect-lines)"
 
 if [[ $failures -gt 0 ]]; then
   echo

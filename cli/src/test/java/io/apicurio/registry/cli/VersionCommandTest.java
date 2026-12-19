@@ -3,6 +3,8 @@ package io.apicurio.registry.cli;
 import io.quarkus.test.junit.QuarkusTest;
 import org.junit.jupiter.api.Test;
 
+import java.time.OffsetDateTime;
+
 import static io.apicurio.registry.cli.utils.Columns.ARTIFACT_TYPES;
 import static io.apicurio.registry.cli.utils.Columns.CLI_VERSION;
 import static io.apicurio.registry.cli.utils.Columns.SERVER_BUILT_ON;
@@ -32,7 +34,11 @@ public class VersionCommandTest extends AbstractCLITest {
         assertThatJson(json).node(CLI_VERSION).isString().isNotEqualTo("");
         assertThatJson(json).node(SERVER_NAME).isString().isNotEqualTo("");
         assertThatJson(json).node(SERVER_VERSION).isString().isNotEqualTo("");
-        assertThatJson(json).node(SERVER_BUILT_ON).isNumber();
+        assertThatJson(json).node(SERVER_BUILT_ON).isString()
+                .isNotEqualTo("")
+                .satisfies(ts -> assertThat(OffsetDateTime.parse(ts))
+                        .as(withCliOutput("Server built on should be a valid ISO-8601 timestamp"))
+                        .isNotNull());
         assertThatJson(json).node(ARTIFACT_TYPES).isArray().isNotEmpty();
     }
 

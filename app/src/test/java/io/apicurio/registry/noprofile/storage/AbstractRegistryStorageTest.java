@@ -11,6 +11,7 @@ import io.apicurio.registry.storage.RegistryStorage.RetrievalBehavior;
 import io.apicurio.registry.storage.dto.*;
 import io.apicurio.registry.storage.error.ArtifactAlreadyExistsException;
 import io.apicurio.registry.storage.error.ArtifactNotFoundException;
+import io.apicurio.registry.storage.error.BranchAlreadyExistsException;
 import io.apicurio.registry.storage.error.InvalidPeerException;
 import io.apicurio.registry.storage.error.PeerAlreadyExistsException;
 import io.apicurio.registry.storage.error.PeerNotFoundException;
@@ -21,14 +22,22 @@ import io.apicurio.registry.types.ArtifactType;
 import io.apicurio.registry.types.ContentTypes;
 import io.apicurio.registry.types.RuleType;
 import io.apicurio.registry.types.VersionState;
+import io.apicurio.registry.utils.impexp.Entity;
+import io.apicurio.registry.utils.impexp.EntityInputStream;
 import io.apicurio.registry.utils.impexp.EntityType;
+import io.apicurio.registry.utils.impexp.v3.ArtifactEntity;
+import io.apicurio.registry.utils.impexp.v3.ArtifactVersionEntity;
+import io.apicurio.registry.utils.impexp.v3.BranchEntity;
+import io.apicurio.registry.utils.impexp.v3.ContentEntity;
 import io.apicurio.registry.utils.impexp.v3.GroupEntity;
 import io.apicurio.registry.utils.tests.TestUtils;
 import jakarta.inject.Inject;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -1902,6 +1911,155 @@ public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBa
                 storage().deleteArtifact(groupId, artifactId);
             } catch (Exception ignored) {
             }
+        }
+    }
+
+    @Test
+    public void testImportDuplicateBranch() throws Exception {
+        doTestImportDuplicateBranch(null);
+        doTestImportDuplicateBranch(GROUP_ID + "-" + TestUtils.generateGroupId());
+    }
+
+    private void doTestImportDuplicateBranch(String groupId) throws Exception {
+        RegistryStorage registryStorage = storage();
+        String artifactId = "import-branch-" + TestUtils.generateArtifactId();
+        GA ga = new GA(groupId, artifactId);
+        long now = System.currentTimeMillis();
+
+        // Missing artifact still raises ArtifactNotFoundException.
+        BranchEntity missingArtifactBranch = BranchEntity.builder()
+                .groupId(groupId)
+                .artifactId("missing-" + artifactId)
+                .branchId(BranchId.LATEST.getRawBranchId())
+                .systemDefined(true)
+                .createdOn(now)
+                .modifiedOn(now)
+                .build();
+        Assertions.assertThrows(ArtifactNotFoundException.class,
+                () -> registryStorage.importBranch(missingArtifactBranch));
+
+        String rawContent = "{\"type\":\"record\",\"name\":\"T\",\"namespace\":\"x\","
+                + "\"fields\":[{\"name\":\"a\",\"type\":\"string\"}]}";
+        ContentHandle content = ContentHandle.create(rawContent);
+        boolean artifactCreated = false;
+        try {
+            ArtifactVersionMetaDataDto created = registryStorage.createArtifact(
+                    groupId,
+                    artifactId,
+                    ArtifactType.AVRO,
+                    null,
+                    "1",
+                    ContentWrapperDto.builder().contentType(ContentTypes.APPLICATION_JSON).content(content).build(),
+                    null,
+                    Collections.emptyList(),
+                    false,
+                    false,
+                    null).getValue();
+            artifactCreated = true;
+
+            // Importing the already-existing system "latest" branch throws BranchAlreadyExistsException.
+            BranchEntity duplicateLatest = BranchEntity.builder()
+                    .groupId(groupId)
+                    .artifactId(artifactId)
+                    .branchId(BranchId.LATEST.getRawBranchId())
+                    .systemDefined(true)
+                    .createdOn(created.getCreatedOn())
+                    .modifiedOn(created.getModifiedOn())
+                    .versions(List.of(created.getVersion()))
+                    .build();
+            BranchAlreadyExistsException latestEx = Assertions.assertThrows(BranchAlreadyExistsException.class,
+                    () -> registryStorage.importBranch(duplicateLatest));
+            Assertions.assertEquals(ga.getRawGroupIdWithDefaultString(), latestEx.getGroupId());
+            Assertions.assertEquals(BranchId.LATEST.getRawBranchId(), latestEx.getBranchId());
+            Assertions.assertEquals(artifactId, latestEx.getArtifactId());
+
+            // Importing an already-existing custom branch also throws BranchAlreadyExistsException and keeps data intact.
+            BranchId customBranchId = new BranchId("custom");
+            registryStorage.createBranch(new GAV(ga, created.getVersion()), customBranchId, "custom branch",
+                    List.of(created.getVersion()));
+            BranchEntity duplicateCustom = BranchEntity.builder()
+                    .groupId(groupId)
+                    .artifactId(artifactId)
+                    .branchId(customBranchId.getRawBranchId())
+                    .description("overwritten description")
+                    .systemDefined(false)
+                    .createdOn(now)
+                    .modifiedOn(now)
+                    .versions(Collections.emptyList())
+                    .build();
+            BranchAlreadyExistsException customEx = Assertions.assertThrows(BranchAlreadyExistsException.class,
+                    () -> registryStorage.importBranch(duplicateCustom));
+            Assertions.assertEquals(ga.getRawGroupIdWithDefaultString(), customEx.getGroupId());
+            Assertions.assertEquals(customBranchId.getRawBranchId(), customEx.getBranchId());
+
+            BranchMetaDataDto customMeta = registryStorage.getBranchMetaData(ga, customBranchId);
+            Assertions.assertEquals("custom branch", customMeta.getDescription());
+            VersionSearchResultsDto customVersions = registryStorage.getBranchVersions(ga, customBranchId, 0, 10);
+            Assertions.assertEquals(1, customVersions.getCount());
+            Assertions.assertEquals(created.getVersion(), customVersions.getVersions().get(0).getVersion());
+
+            reimportDuplicateArtifactStream(registryStorage, groupId, artifactId, rawContent, created,
+                    duplicateLatest, duplicateCustom);
+            Assertions.assertEquals(1L, registryStorage.countArtifactVersions(groupId, artifactId));
+            VersionSearchResultsDto latestVersions = registryStorage.getBranchVersions(ga, BranchId.LATEST, 0, 10);
+            Assertions.assertEquals(1, latestVersions.getCount());
+            Assertions.assertEquals(created.getVersion(), latestVersions.getVersions().get(0).getVersion());
+            VersionSearchResultsDto persistedCustomVersions = registryStorage.getBranchVersions(ga, customBranchId, 0,
+                    10);
+            Assertions.assertEquals(1, persistedCustomVersions.getCount());
+            Assertions.assertEquals(created.getVersion(),
+                    persistedCustomVersions.getVersions().get(0).getVersion());
+        } finally {
+            if (artifactCreated) {
+                registryStorage.deleteArtifact(groupId, artifactId);
+            }
+            if (groupId != null && registryStorage.isGroupExists(groupId)) {
+                registryStorage.deleteGroup(groupId);
+            }
+        }
+    }
+
+    private void reimportDuplicateArtifactStream(RegistryStorage registryStorage, String groupId, String artifactId,
+            String rawContent, ArtifactVersionMetaDataDto created, BranchEntity duplicateLatest,
+            BranchEntity duplicateCustom) {
+        byte[] bytes = rawContent.getBytes(StandardCharsets.UTF_8);
+        String sha = DigestUtils.sha256Hex(bytes);
+        List<Entity> duplicateEntities = List.of(
+                ContentEntity.builder()
+                        .contentId(created.getContentId())
+                        .contentHash(sha)
+                        .canonicalHash(sha)
+                        .contentType(ContentTypes.APPLICATION_JSON)
+                        .contentBytes(bytes)
+                        .build(),
+                ArtifactEntity.builder()
+                        .groupId(groupId)
+                        .artifactId(artifactId)
+                        .artifactType(ArtifactType.AVRO)
+                        .createdOn(created.getCreatedOn())
+                        .modifiedOn(created.getModifiedOn())
+                        .build(),
+                ArtifactVersionEntity.builder()
+                        .globalId(created.getGlobalId())
+                        .groupId(groupId)
+                        .artifactId(artifactId)
+                        .version(created.getVersion())
+                        .versionOrder(created.getVersionOrder())
+                        .state(VersionState.ENABLED)
+                        .contentId(created.getContentId())
+                        .createdOn(created.getCreatedOn())
+                        .modifiedOn(created.getModifiedOn())
+                        .build(),
+                duplicateLatest,
+                duplicateCustom);
+
+        for (int i = 0; i < 3; i++) {
+            AtomicInteger index = new AtomicInteger(0);
+            EntityInputStream stream = () -> {
+                int pos = index.getAndIncrement();
+                return pos < duplicateEntities.size() ? duplicateEntities.get(pos) : null;
+            };
+            registryStorage.importData(stream, true, true);
         }
     }
 

@@ -56,6 +56,10 @@ When the release version's minor differs from the previous version's minor (e.g.
 
 The `release-catalog-template-update` make target handles this automatically.
 
+## CRD compatibility baseline
+
+The CRD compatibility check (`operator/scripts/crd-compat.sh`, see `operator/scripts/README.md`) compares `install.yaml` with the highest released `apicurio-registry-operator-X.Y.Z.yaml`, so the install files a release adds move the baseline forward with no manual step. After release `X.Y.Z`, the check stops reading `operator/install/crd-compat-accepted-X.Y.Z.txt` and prints a note; the file can be deleted in any later PR.
+
 ## Community Operators
 
 After each release, the bundle is submitted to:

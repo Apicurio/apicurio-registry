@@ -98,7 +98,7 @@ public class EntityWriter {
 
     private void writeEntity(ManifestEntity entity) throws IOException {
         ZipEntry mdEntry = createZipEntry(EntityType.Manifest,
-                "manifest-" + entity.exportedOn.toInstant().toString(), "json");
+                "manifest-" + entity.exportedOn.toInstant().toString().replace(':', '-'), "json");
         write(mdEntry, entity, ManifestEntity.class);
     }
 

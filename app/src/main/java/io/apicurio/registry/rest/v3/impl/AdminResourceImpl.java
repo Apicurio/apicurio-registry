@@ -401,6 +401,9 @@ public class AdminResourceImpl implements AdminResource {
         } catch (IOException e) {
             cleanupImportWorkDir(tempDirectory);
             throw new BadRequestException("Error importing data: " + e.getMessage(), e);
+        } catch (RuntimeException e) {
+            cleanupImportWorkDir(tempDirectory);
+            throw e;
         }
     }
 

@@ -238,9 +238,21 @@ jobs:
           npm run generate-sources
           npm run build
 
+      # npm refuses to publish a version lower than the current "latest" without an explicit
+      # dist-tag, so a maintenance release (e.g. 3.3.7 after 3.4.1) goes out as "latest-<major>.<minor>".
       - name: Publish to npmjs.com
         working-directory: registry/typescript-sdk
-        run: npm publish --access public
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.release-version }}
+        run: |
+          PACKAGE_NAME=$(node -p "require('./package.json').name")
+          CURRENT_LATEST=$(npm view "$PACKAGE_NAME" dist-tags.latest 2>/dev/null || true)
+          TAG_ARGS=()
+          if [[ -n "$CURRENT_LATEST" && "$(printf '%s\n%s\n' "$CURRENT_LATEST" "$RELEASE_VERSION" | sort -V | tail -n 1)" != "$RELEASE_VERSION" ]]; then
+            TAG_ARGS=(--tag "latest-${RELEASE_VERSION%.*}")
+            echo "$RELEASE_VERSION is lower than the current latest ($CURRENT_LATEST); publishing with dist-tag latest-${RELEASE_VERSION%.*}"
+          fi
+          npm publish --access public "${TAG_ARGS[@]}"
 
       - name: Notify on completion
         if: always()

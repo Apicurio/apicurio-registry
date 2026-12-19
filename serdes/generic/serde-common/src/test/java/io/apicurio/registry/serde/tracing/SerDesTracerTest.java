@@ -49,7 +49,7 @@ class SerDesTracerTest {
         OpenTelemetrySdk.builder()
                 .setTracerProvider(tracerProvider)
                 .buildAndRegisterGlobal();
-        tracer = new SerDesTracer();
+        tracer = SerDesTracer.create();
     }
 
     @AfterEach
@@ -72,9 +72,9 @@ class SerDesTracerTest {
         SpanData spanData = spans.get(0);
         assertEquals("serde.serialize", spanData.getName());
         assertEquals(StatusCode.OK, spanData.getStatus().getStatusCode());
-        assertEquals("my-topic", spanData.getAttributes().get(SerDesAttributes.TOPIC));
-        assertEquals("serialize", spanData.getAttributes().get(SerDesAttributes.OPERATION));
-        assertEquals(42L, spanData.getAttributes().get(SerDesAttributes.DATA_SIZE));
+        assertEquals("my-topic", spanData.getAttributes().get(AttributeKey.stringKey(SerDesAttributes.TOPIC)));
+        assertEquals("serialize", spanData.getAttributes().get(AttributeKey.stringKey(SerDesAttributes.OPERATION)));
+        assertEquals(42L, spanData.getAttributes().get(AttributeKey.longKey(SerDesAttributes.DATA_SIZE)));
     }
 
     @Test
@@ -89,8 +89,8 @@ class SerDesTracerTest {
         SpanData spanData = spans.get(0);
         assertEquals("serde.deserialize", spanData.getName());
         assertEquals(StatusCode.OK, spanData.getStatus().getStatusCode());
-        assertEquals("my-topic", spanData.getAttributes().get(SerDesAttributes.TOPIC));
-        assertEquals("deserialize", spanData.getAttributes().get(SerDesAttributes.OPERATION));
+        assertEquals("my-topic", spanData.getAttributes().get(AttributeKey.stringKey(SerDesAttributes.TOPIC)));
+        assertEquals("deserialize", spanData.getAttributes().get(AttributeKey.stringKey(SerDesAttributes.OPERATION)));
     }
 
     @Test
@@ -108,9 +108,9 @@ class SerDesTracerTest {
 
         SpanData spanData = spans.get(0);
         assertEquals("serde.resolve_schema", spanData.getName());
-        assertEquals("serialize", spanData.getAttributes().get(SerDesAttributes.OPERATION));
-        assertEquals("my-schema", spanData.getAttributes().get(SerDesAttributes.ARTIFACT_ID));
-        assertEquals(true, spanData.getAttributes().get(SerDesAttributes.CACHE_HIT));
+        assertEquals("serialize", spanData.getAttributes().get(AttributeKey.stringKey(SerDesAttributes.OPERATION)));
+        assertEquals("my-schema", spanData.getAttributes().get(AttributeKey.stringKey(SerDesAttributes.ARTIFACT_ID)));
+        assertEquals(true, spanData.getAttributes().get(AttributeKey.booleanKey(SerDesAttributes.CACHE_HIT)));
     }
 
     @Test
@@ -161,12 +161,15 @@ class SerDesTracerTest {
     }
 
     @Test
-    void traceWorksWithNoOpWhenOTelNotConfigured() {
+    void traceWorksWithNoopProvider() {
         GlobalOpenTelemetry.resetForTest();
-        SerDesTracer noOpTracer = new SerDesTracer();
+        // The API is present, so create() picks the OpenTelemetry tracer; the noop provider is
+        // what makes it record nothing.
+        SerDesTracer unconfigured = SerDesTracer.create();
 
-        byte[] result = noOpTracer.traceSerialize("my-topic", span -> new byte[]{1, 2, 3});
+        byte[] result = unconfigured.traceSerialize("my-topic", span -> new byte[]{1, 2, 3});
 
         assertEquals(3, result.length);
+        assertEquals(0, spanExporter.getFinishedSpanItems().size());
     }
 }

@@ -37,7 +37,7 @@ public abstract class AbstractDeserializer<T, U> implements AutoCloseable {
 
     private static final java.util.logging.Logger LOG = java.util.logging.Logger.getLogger(
             AbstractDeserializer.class.getName());
-    private static final SerDesTracer tracer = new SerDesTracer();
+    private static final SerDesTracer tracer = SerDesTracer.create();
 
     /**
      * Cache key that distinguishes between contentId and globalId to avoid collisions.

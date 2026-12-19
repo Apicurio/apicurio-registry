@@ -2809,6 +2809,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         String version = contract.getInfo() != null ? contract.getInfo().getVersion() : null;
         ProjectionPlan plan = planProjection(contract, latestStoredContract(rawGroupId, contractId),
                 contractId, rawGroupId);
+        List<ArtifactReferenceDto> references = contractReferences(contract, rawGroupId);
 
         boolean createdArtifact = false;
         String createdVersion;
@@ -2820,15 +2821,12 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                                     contract.getInfo() != null ? contract.getInfo().getDescription() : null)
                             .build(),
                     version,
-                    ContentWrapperDto.builder()
-                            .contentType(ContentTypes.APPLICATION_YAML)
-                            .content(ContentHandle.create(data))
-                            .build(),
+                    contractContent(data, references),
                     EditableVersionMetaDataDto.builder().build(),
                     List.of(), false, false, null).getRight().getVersion();
             createdArtifact = true;
         } catch (ArtifactAlreadyExistsException e) {
-            createdVersion = createContractVersion(rawGroupId, contractId, version, data);
+            createdVersion = createContractVersion(rawGroupId, contractId, version, data, references);
         }
 
         OdcsProjectionResult projection = applyContract(contract, plan, contractId, rawGroupId,
@@ -2903,7 +2901,8 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         String version = contract.getInfo() != null ? contract.getInfo().getVersion() : null;
         ProjectionPlan plan = planProjection(contract, latestStoredContract(rawGroupId, contractId),
                 contractId, rawGroupId);
-        String createdVersion = createContractVersion(rawGroupId, contractId, version, data);
+        String createdVersion = createContractVersion(rawGroupId, contractId, version, data,
+                contractReferences(contract, rawGroupId));
 
         OdcsProjectionResult projection = applyContract(contract, plan, contractId, rawGroupId,
                 false, createdVersion);
@@ -3030,6 +3029,14 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         }
     }
 
+    /**
+     * Parses a {@code schemas[].location} entry. A location that names no group is in the contract's
+     * group, which is the default group when {@code rawGroupId} is {@code null}.
+     */
+    private static String[] parseLocation(String location, String rawGroupId) {
+        return OdcsSchemaLocations.parse(location, new GroupId(rawGroupId).getRawGroupIdWithDefaultString());
+    }
+
     /** The schema artifacts the contract's valid {@code schemas[].location} entries point at. */
     private static Set<GA> projectionTargets(OdcsContract contract, String rawGroupId) {
         Set<GA> targets = new LinkedHashSet<>();
@@ -3040,7 +3047,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
             if (schema.getLocation() == null || schema.getLocation().isBlank()) {
                 continue;
             }
-            String[] parsed = OdcsSchemaLocations.parse(schema.getLocation(), rawGroupId);
+            String[] parsed = parseLocation(schema.getLocation(), rawGroupId);
             if (OdcsSchemaLocations.isValid(parsed)) {
                 targets.add(new GA(parsed[0], parsed[1]));
             }
@@ -3048,15 +3055,55 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         return targets;
     }
 
-    private String createContractVersion(String rawGroupId, String contractId, String version, String data) {
+    private String createContractVersion(String rawGroupId, String contractId, String version, String data,
+            List<ArtifactReferenceDto> references) {
         return storage.createArtifactVersion(rawGroupId, contractId, version,
                 ArtifactType.ODCS_CONTRACT,
-                ContentWrapperDto.builder()
-                        .contentType(ContentTypes.APPLICATION_YAML)
-                        .content(ContentHandle.create(data))
-                        .build(),
+                contractContent(data, references),
                 EditableVersionMetaDataDto.builder().build(),
                 List.of(), false, false, null).getVersion();
+    }
+
+    private static ContentWrapperDto contractContent(String data, List<ArtifactReferenceDto> references) {
+        return ContentWrapperDto.builder()
+                .contentType(ContentTypes.APPLICATION_YAML)
+                .content(ContentHandle.create(data))
+                .references(references)
+                .build();
+    }
+
+    /**
+     * References to the schema artifacts the contract's {@code schemas[].location} entries point at,
+     * so that the content can be dereferenced or rewritten on retrieval. Each reference is named after
+     * the location text, which is what {@code OdcsContractDereferencer} looks up, and points at the
+     * version the location names (the latest version when it names none). Locations that are invalid
+     * or do not resolve to an existing version are skipped, as they are for projection.
+     */
+    private List<ArtifactReferenceDto> contractReferences(OdcsContract contract, String rawGroupId) {
+        if (contract.getSchemas() == null) {
+            return List.of();
+        }
+        Map<String, ArtifactReferenceDto> references = new LinkedHashMap<>();
+        for (OdcsSchema schema : contract.getSchemas()) {
+            String location = schema.getLocation();
+            if (location == null || location.isBlank() || references.containsKey(location)) {
+                continue;
+            }
+            String[] parsed = parseLocation(location, rawGroupId);
+            if (!OdcsSchemaLocations.isValid(parsed)) {
+                continue;
+            }
+            String targetVersion;
+            try {
+                targetVersion = OdcsSchemaLocations.resolveVersion(storage, location, parsed[0], parsed[1]);
+            } catch (ArtifactNotFoundException | BranchNotFoundException | VersionNotFoundException e) {
+                continue;
+            }
+            references.put(location, ArtifactReferenceDto.builder().name(location)
+                    .groupId(new GroupId(parsed[0]).getRawGroupIdWithNull()).artifactId(parsed[1])
+                    .version(targetVersion).build());
+        }
+        return new ArrayList<>(references.values());
     }
 
     /** The latest stored version of a contract, or {@code null} if the contract does not exist. */
@@ -3096,7 +3143,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                 continue;
             }
 
-            String[] parsed = OdcsSchemaLocations.parse(schema.getLocation(), groupId);
+            String[] parsed = parseLocation(schema.getLocation(), groupId);
             if (!OdcsSchemaLocations.isValid(parsed)) {
                 combined.addWarning("Invalid schema location: " + schema.getLocation());
                 continue;

@@ -179,14 +179,19 @@ class GitRepo {
 
     RevCommit resolveHead() throws IOException {
         String branch = repoConfig.branch();
-        ObjectId headId = repository.resolve("refs/heads/" + branch);
-        if (headId == null) {
+        ObjectId headId;
+        if (branch != null && !branch.isBlank()) {
+            headId = repository.resolve("refs/heads/" + branch);
+            if (headId == null) {
+                throw new IllegalStateException(
+                        "[" + repoConfig.id() + "] Configured branch '" + branch + "' not found in repository");
+            }
+        } else {
             headId = repository.resolve("HEAD");
-        }
-        if (headId == null) {
-            log.debug("[{}] Could not resolve HEAD for branch '{}'. Repository may be empty.",
-                    repoConfig.id(), branch);
-            return null;
+            if (headId == null) {
+                log.debug("[{}] Could not resolve HEAD. Repository may be empty.", repoConfig.id());
+                return null;
+            }
         }
         try (RevWalk revWalk = new RevWalk(repository)) {
             return revWalk.parseCommit(headId);

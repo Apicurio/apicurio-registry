@@ -145,6 +145,64 @@ class ApiDocsFilterTest extends AbstractResourceTestBase {
     }
 
     /**
+     * Tests the v8 documentation route and specification URL for Confluent Schema Registry compatibility API.
+     */
+    @Test
+    void testSpecUrlForCcompatV8() {
+        String html = given()
+                .when()
+                .get("http://localhost:" + testPort + "/apis/ccompat/v8")
+                .then()
+                .statusCode(200)
+                .contentType("text/html")
+                .extract()
+                .asString();
+
+        String expectedSpecUrl = "/api-specifications/ccompat/v8/openapi.json";
+        assertTrue(html.contains("spec-url=\"" + expectedSpecUrl + "\""),
+                "Spec URL should be: " + expectedSpecUrl + ", but got: " + extractSpecUrl(html));
+    }
+
+    /**
+     * Tests trailing-slash route for Confluent Schema Registry compatibility API v8.
+     */
+    @Test
+    void testSpecUrlForCcompatV8WithTrailingSlash() {
+        String html = given()
+                .when()
+                .get("http://localhost:" + testPort + "/apis/ccompat/v8/")
+                .then()
+                .statusCode(200)
+                .contentType("text/html")
+                .extract()
+                .asString();
+
+        String expectedSpecUrl = "/api-specifications/ccompat/v8/openapi.json";
+        assertTrue(html.contains("spec-url=\"" + expectedSpecUrl + "\""),
+                "Spec URL should be: " + expectedSpecUrl + ", but got: " + extractSpecUrl(html));
+    }
+
+    /**
+     * Tests that the /apis index page lists the Confluent Schema Registry v8 documentation link.
+     */
+    @Test
+    void testApiDocsIndexListsCcompatV8() {
+        String html = given()
+                .when()
+                .get("http://localhost:" + testPort + "/apis")
+                .then()
+                .statusCode(200)
+                .contentType("text/html")
+                .extract()
+                .asString();
+
+        assertTrue(html.contains("href=\"apis/ccompat/v8\""),
+                "API docs index should link to apis/ccompat/v8");
+        assertTrue(html.contains("href=\"apis/ccompat/v7\""),
+                "API docs index should continue to link to apis/ccompat/v7");
+    }
+
+    /**
      * Extracts the spec-url value from the HTML result for debugging.
      *
      * @param html the HTML content

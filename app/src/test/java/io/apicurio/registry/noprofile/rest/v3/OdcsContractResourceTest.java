@@ -509,4 +509,50 @@ public class OdcsContractResourceTest extends AbstractResourceTestBase {
         assertEquals(missingArtifact, dereferenced.at("/schemas/0/location").asText());
         assertTrue(dereferenced.at("/schemas/0/x-apicurio-schemaDefinition").isMissingNode());
     }
+
+    @Test
+    public void testSubmitContract_SkipsLocationsThatNameNoValidBranch() throws Exception {
+        String artifactId = "testInvalidBranchRefs-" + UUID.randomUUID();
+        createArtifact(GROUP, artifactId, ArtifactType.AVRO, SIMPLE_AVRO, ContentTypes.APPLICATION_JSON);
+        String contractId = "invalid-branch-refs-" + UUID.randomUUID();
+        String emptyBranch = GROUP + "/" + artifactId + ":branch=";
+        String url = "https://example.com/order.avsc";
+
+        given().when().contentType("application/x-yaml")
+                .pathParam("groupId", GROUP)
+                .body(referencingContract(contractId, "1.0.0", emptyBranch, url)
+                        .getBytes(StandardCharsets.UTF_8))
+                .post("/registry/v3/groups/{groupId}/contracts")
+                .then().statusCode(200);
+
+        given().when()
+                .pathParam("groupId", GROUP).pathParam("artifactId", contractId).pathParam("version", "1.0.0")
+                .get(VERSION_PATH + "/references")
+                .then().statusCode(200)
+                .body("$", hasSize(0));
+    }
+
+    @Test
+    public void testSubmitContract_ResolvesGrouplessLocationsInTheDefaultGroup() throws Exception {
+        String artifactId = "testDefaultGroupRefs-" + UUID.randomUUID();
+        createArtifact("default", artifactId, ArtifactType.AVRO, SIMPLE_AVRO, ContentTypes.APPLICATION_JSON);
+        String contractId = "default-group-refs-" + UUID.randomUUID();
+        String location = artifactId + ":1";
+
+        given().when().contentType("application/x-yaml")
+                .pathParam("groupId", "default")
+                .body(referencingContract(contractId, "1.0.0", location).getBytes(StandardCharsets.UTF_8))
+                .post("/registry/v3/groups/{groupId}/contracts")
+                .then().statusCode(200);
+
+        given().when()
+                .pathParam("groupId", "default").pathParam("artifactId", contractId)
+                .pathParam("version", "1.0.0")
+                .get(VERSION_PATH + "/references")
+                .then().statusCode(200)
+                .body("$", hasSize(1))
+                .body("[0].name", equalTo(location))
+                .body("[0].artifactId", equalTo(artifactId))
+                .body("[0].version", equalTo("1"));
+    }
 }

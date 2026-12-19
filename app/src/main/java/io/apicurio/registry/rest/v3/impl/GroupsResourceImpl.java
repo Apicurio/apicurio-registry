@@ -3029,6 +3029,14 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
         }
     }
 
+    /**
+     * Parses a {@code schemas[].location} entry. A location that names no group is in the contract's
+     * group, which is the default group when {@code rawGroupId} is {@code null}.
+     */
+    private static String[] parseLocation(String location, String rawGroupId) {
+        return OdcsSchemaLocations.parse(location, new GroupId(rawGroupId).getRawGroupIdWithDefaultString());
+    }
+
     /** The schema artifacts the contract's valid {@code schemas[].location} entries point at. */
     private static Set<GA> projectionTargets(OdcsContract contract, String rawGroupId) {
         Set<GA> targets = new LinkedHashSet<>();
@@ -3039,7 +3047,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
             if (schema.getLocation() == null || schema.getLocation().isBlank()) {
                 continue;
             }
-            String[] parsed = OdcsSchemaLocations.parse(schema.getLocation(), rawGroupId);
+            String[] parsed = parseLocation(schema.getLocation(), rawGroupId);
             if (OdcsSchemaLocations.isValid(parsed)) {
                 targets.add(new GA(parsed[0], parsed[1]));
             }
@@ -3081,7 +3089,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
             if (location == null || location.isBlank() || references.containsKey(location)) {
                 continue;
             }
-            String[] parsed = OdcsSchemaLocations.parse(location, rawGroupId);
+            String[] parsed = parseLocation(location, rawGroupId);
             if (!OdcsSchemaLocations.isValid(parsed)) {
                 continue;
             }
@@ -3135,7 +3143,7 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                 continue;
             }
 
-            String[] parsed = OdcsSchemaLocations.parse(schema.getLocation(), groupId);
+            String[] parsed = parseLocation(schema.getLocation(), groupId);
             if (!OdcsSchemaLocations.isValid(parsed)) {
                 combined.addWarning("Invalid schema location: " + schema.getLocation());
                 continue;

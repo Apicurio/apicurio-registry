@@ -8,6 +8,7 @@ import io.apicurio.registry.model.GroupId;
 import io.apicurio.registry.model.VersionId;
 import io.apicurio.registry.storage.RegistryStorage;
 import io.apicurio.registry.storage.RegistryStorage.RetrievalBehavior;
+import io.apicurio.registry.storage.error.BranchNotFoundException;
 import io.apicurio.registry.storage.error.NotFoundException;
 import io.apicurio.registry.storage.error.VersionNotFoundException;
 
@@ -74,7 +75,8 @@ public final class OdcsSchemaLocations {
      * names none.
      *
      * @return the resolved version
-     * @throws NotFoundException if the artifact, version or branch does not exist
+     * @throws NotFoundException if the artifact, version or branch does not exist, or the location
+     *         names text that is not a valid branch ID
      */
     public static String resolveVersion(RegistryStorage storage, String location, String groupId,
             String artifactId) {
@@ -83,10 +85,7 @@ public final class OdcsSchemaLocations {
 
         if (versionExpression != null) {
             if (versionExpression.contains("=")) {
-                String branchName = versionExpression.split("=", 2)[1];
-                GAV gav = storage.getBranchTip(ga, new BranchId(branchName),
-                        RetrievalBehavior.SKIP_DISABLED_LATEST);
-                return gav.getRawVersionId();
+                return branchTip(storage, ga, versionExpression.split("=", 2)[1]);
             }
             if (VersionId.isValid(versionExpression)) {
                 try {
@@ -96,14 +95,22 @@ public final class OdcsSchemaLocations {
                     // Not a version: try it as a branch name
                 }
             }
-            GAV gav = storage.getBranchTip(ga, new BranchId(versionExpression),
-                    RetrievalBehavior.SKIP_DISABLED_LATEST);
-            return gav.getRawVersionId();
+            return branchTip(storage, ga, versionExpression);
         }
 
         // No version given: the latest version (the order of getArtifactVersions is not defined)
         return storage.getBranchTip(ga, BranchId.LATEST, RetrievalBehavior.SKIP_DISABLED_LATEST)
                 .getRawVersionId();
+    }
+
+    private static String branchTip(RegistryStorage storage, GA ga, String branchName) {
+        // Text that cannot be a branch ID (such as the rest of a URL, or an empty branch=) names no branch
+        if (!BranchId.isValid(branchName)) {
+            throw new BranchNotFoundException(ga.getRawGroupIdWithDefaultString(), ga.getRawArtifactId(),
+                    branchName);
+        }
+        GAV gav = storage.getBranchTip(ga, new BranchId(branchName), RetrievalBehavior.SKIP_DISABLED_LATEST);
+        return gav.getRawVersionId();
     }
 
     private static String versionExpressionOf(String location) {

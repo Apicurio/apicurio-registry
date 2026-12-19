@@ -65,6 +65,8 @@
         <url-pattern>/apis/registry/v2/</url-pattern>
         <url-pattern>/apis/ccompat/v7</url-pattern>
         <url-pattern>/apis/ccompat/v7/</url-pattern>
+        <url-pattern>/apis/ccompat/v8</url-pattern>
+        <url-pattern>/apis/ccompat/v8/</url-pattern>
         <url-pattern>/resources/css/apidocs.css</url-pattern>
         <dispatcher>REQUEST</dispatcher>
         <dispatcher>FORWARD</dispatcher>
@@ -84,6 +86,8 @@
         <url-pattern>/apis/registry/v2/</url-pattern>
         <url-pattern>/apis/ccompat/v7</url-pattern>
         <url-pattern>/apis/ccompat/v7/</url-pattern>
+        <url-pattern>/apis/ccompat/v8</url-pattern>
+        <url-pattern>/apis/ccompat/v8/</url-pattern>
     </servlet-mapping>
 
 </web-app>

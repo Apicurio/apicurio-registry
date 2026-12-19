@@ -5,7 +5,7 @@ import io.quarkus.test.junit.QuarkusTestProfile;
 import java.util.Map;
 
 /**
- * Test profile that enables MCP tools support for testing well-known MCP tools endpoints.
+ * Test profile that enables MCP tools support while keeping A2A disabled.
  */
 public class McpToolsEnabledProfile implements QuarkusTestProfile {
 
@@ -13,6 +13,7 @@ public class McpToolsEnabledProfile implements QuarkusTestProfile {
     public Map<String, String> getConfigOverrides() {
         return Map.of(
                 "apicurio.features.experimental.enabled", "true",
+                "apicurio.a2a.enabled", "false",
                 "apicurio.mcp-tools.enabled", "true"
         );
     }

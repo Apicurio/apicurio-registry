@@ -1,100 +1,284 @@
 import { describe, expect, it } from "vitest";
 import {
     buildContentKey,
-    buildInitialPanelState,
-    buildInitialRawTexts,
-    buildInitialValues,
+    buildPanelFields,
+    buildRenderVariables,
     buildVersionIdentity,
-    coerceEnumValue,
-    initialObjectText,
-    parseObjectInput,
+    constraintWarning,
+    defaultFieldText,
+    fieldKind,
+    FieldState,
+    omittedFieldHint,
+    parseFieldValue,
     renderErrorMessage,
-    shouldAcceptRenderResponse
+    shouldAcceptRenderResponse,
+    TestPanelField
 } from "./PromptTemplateTestPanel.utils";
+import { VariableSchema } from "./promptTemplateVariables";
 
-describe("coerceEnumValue", () => {
-    it("parses an integer enum selection to a number", () => {
-        expect(coerceEnumValue("443", "integer")).toBe(443);
+const field = (name: string, schema: VariableSchema): TestPanelField => ({
+    name,
+    source: "both",
+    schema,
+    kind: fieldKind(schema)
+});
+
+describe("fieldKind", () => {
+    it("lets a declared enum win over the declared type", () => {
+        expect(fieldKind({ type: "integer", enum: [80, 443] })).toBe("enum");
     });
 
-    it("parses a number enum selection to a float", () => {
-        expect(coerceEnumValue("3.14", "number")).toBe(3.14);
+    it("edits objects and arrays as JSON", () => {
+        expect(fieldKind({ type: "object" })).toBe("json");
+        expect(fieldKind({ type: "array" })).toBe("json");
     });
 
-    it("parses a boolean enum selection to true", () => {
-        expect(coerceEnumValue("true", "boolean")).toBe(true);
-    });
-
-    it("parses a boolean enum selection to false", () => {
-        expect(coerceEnumValue("false", "boolean")).toBe(false);
-    });
-
-    it("leaves a string enum selection untouched", () => {
-        expect(coerceEnumValue("prod", "string")).toBe("prod");
-    });
-
-    it("keeps the placeholder selection as an empty string for an integer variable", () => {
-        expect(coerceEnumValue("", "integer")).toBe("");
-    });
-
-    it("keeps the placeholder selection as an empty string for a number variable", () => {
-        expect(coerceEnumValue("", "number")).toBe("");
-    });
-
-    it("keeps the placeholder selection as an empty string for a boolean variable", () => {
-        expect(coerceEnumValue("", "boolean")).toBe("");
+    it("reads the declared type case-insensitively and falls back to string", () => {
+        expect(fieldKind({ type: "Integer" })).toBe("integer");
+        expect(fieldKind({ type: "number" })).toBe("number");
+        expect(fieldKind({ type: "boolean" })).toBe("boolean");
+        expect(fieldKind({ type: "uuid" })).toBe("string");
+        expect(fieldKind({})).toBe("string");
     });
 });
 
-describe("buildInitialValues", () => {
-    it("uses declared defaults and boolean false when no default is set", () => {
-        expect(buildInitialValues("Hello {{city}} {{enabled}}", {
+describe("buildPanelFields", () => {
+    it("lists detected names first, then unused declarations, with their kinds", () => {
+        const fields = buildPanelFields("Hello {{city}} {{name}}", {
             city: { type: "string", default: "Paris" },
-            enabled: { type: "boolean" }
-        })).toEqual({ city: "Paris", enabled: false });
-    });
-
-    it("includes template-detected names that are missing from the declared schema", () => {
-        expect(buildInitialValues("Hello {{city}} {{name}}", {
-            city: { type: "string", default: "Paris" }
-        })).toEqual({ city: "Paris", name: "" });
+            retries: { type: "integer" }
+        });
+        expect(fields.map(f => [f.name, f.source, f.kind])).toEqual([
+            ["city", "both", "string"],
+            ["name", "detected", "string"],
+            ["retries", "declared", "integer"]
+        ]);
     });
 
     it("keeps {{#if}} and {{#unless}} subjects available as inputs", () => {
-        expect(buildInitialValues("{{#if urgent}}Escalate.{{/if}}{{#unless premium}}Upgrade.{{/unless}} {{name}}", {
+        const fields = buildPanelFields("{{#if urgent}}Escalate.{{/if}}{{#unless premium}}Upgrade.{{/unless}} {{name}}", {
             urgent: { type: "boolean", default: true }
-        })).toEqual({ urgent: true, premium: "", name: "" });
+        });
+        expect(fields.map(f => [f.name, f.kind])).toEqual([
+            ["urgent", "boolean"],
+            ["premium", "string"],
+            ["name", "string"]
+        ]);
     });
 
     it("supports array-shaped variable declarations", () => {
-        expect(buildInitialValues(undefined, [
-            { name: "city", type: "string", default: "Berlin" },
-            { name: "enabled", type: "boolean", default: true }
-        ])).toEqual({ city: "Berlin", enabled: true });
+        expect(buildPanelFields(undefined, [
+            { name: "city", type: "string" },
+            { name: "enabled", type: "boolean" }
+        ]).map(f => [f.name, f.kind])).toEqual([["city", "string"], ["enabled", "boolean"]]);
     });
 
-    it("returns an empty map when there is no template and no variables", () => {
-        expect(buildInitialValues(undefined, undefined)).toEqual({});
+    it("returns no fields when there is no template and no variables", () => {
+        expect(buildPanelFields(undefined, undefined)).toEqual([]);
+    });
+});
+
+describe("buildRenderVariables", () => {
+    const fields = buildPanelFields("{{tone}} {{empty}} {{off}} {{zero}} {{nothing}} {{list}} {{map}}", {
+        tone: { type: "string", default: "formal" },
+        empty: { type: "string" },
+        off: { type: "boolean" },
+        zero: { type: "integer" },
+        nothing: { type: "object" },
+        list: { type: "array" },
+        map: { type: "object" }
     });
 
-    it("rebuilds defaults without leftover keys from a previous version's variables", () => {
-        const version1 = buildInitialValues("Hello {{city}} {{oldVar}}", {
-            city: { type: "string", default: "Paris" },
-            oldVar: { type: "string", default: "stale" }
+    it("sends nothing while every input is omitted, so the server applies defaults", () => {
+        expect(buildRenderVariables(fields, {})).toEqual({ variables: {}, errors: {} });
+    });
+
+    it("sends supplied empty, false, zero, null and empty containers, and leaves omitted inputs out", () => {
+        const result = buildRenderVariables(fields, {
+            tone: { supplied: false, raw: "casual" },
+            empty: { supplied: true, raw: "" },
+            off: { supplied: true, raw: "false" },
+            zero: { supplied: true, raw: "0" },
+            nothing: { supplied: true, raw: "null" },
+            list: { supplied: true, raw: "[]" },
+            map: { supplied: true, raw: "{}" }
         });
-        expect(version1).toEqual({ city: "Paris", oldVar: "stale" });
-
-        const version2 = buildInitialValues("Hello {{city}}", {
-            city: { type: "string", default: "Berlin" }
+        expect(result).toEqual({
+            variables: { empty: "", off: false, zero: 0, nothing: null, list: [], map: {} },
+            errors: {}
         });
-        expect(version2).toEqual({ city: "Berlin" });
-        expect(version2).not.toHaveProperty("oldVar");
+        expect(result.variables).not.toHaveProperty("tone");
     });
 
-    it("preserves an explicit null default", () => {
-        expect(buildInitialValues("Hello {{city}}", {
-            city: { type: "string", default: null }
-        })).toEqual({ city: null });
+    it("keeps invalid text in an input that is not sent out of both the request and the errors", () => {
+        expect(buildRenderVariables(fields, {
+            zero: { supplied: false, raw: "1.5" },
+            map: { supplied: false, raw: "{\"a\":" }
+        })).toEqual({ variables: {}, errors: {} });
+    });
+
+    it("leaves invalid supplied inputs out and reports them by name", () => {
+        expect(buildRenderVariables(fields, {
+            zero: { supplied: true, raw: "1.5" },
+            map: { supplied: true, raw: "{\"a\":" },
+            empty: { supplied: true, raw: "kept" }
+        })).toEqual({
+            variables: { empty: "kept" },
+            errors: {
+                zero: "Enter a whole number, or untick Send.",
+                map: "Not valid JSON yet. Fix it, or untick Send."
+            }
+        });
+    });
+
+    it("treats names inherited from Object.prototype as ordinary inputs", () => {
+        const protoFields = buildPanelFields("{{constructor}} {{toString}} {{__proto__}}", {
+            // A computed key is a real entry; a plain __proto__ key would set the literal's prototype.
+            ["__proto__"]: { type: "integer" }
+        });
+        expect(buildRenderVariables(protoFields, {})).toEqual({ variables: {}, errors: {} });
+
+        const states: Record<string, FieldState> = {
+            constructor: { supplied: true, raw: "a" },
+            toString: { supplied: true, raw: "b" },
+            ["__proto__"]: { supplied: true, raw: "7" }
+        };
+        expect(JSON.stringify(buildRenderVariables(protoFields, states).variables))
+            .toBe("{\"constructor\":\"a\",\"toString\":\"b\",\"__proto__\":7}");
+
+        const invalid = buildRenderVariables(protoFields, { ...states, ["__proto__"]: { supplied: true, raw: "x" } });
+        expect(Object.keys(invalid.errors)).toEqual(["__proto__"]);
+        expect(invalid.errors["__proto__"]).toBe("Enter a whole number, or untick Send.");
+    });
+});
+
+describe("parseFieldValue", () => {
+    it("keeps string text exactly, including surrounding spaces", () => {
+        expect(parseFieldValue(field("s", { type: "string" }), "  hi  ")).toEqual({ value: "  hi  " });
+    });
+
+    it("parses whole numbers and rejects partial or fractional ones", () => {
+        const integer = field("n", { type: "integer" });
+        expect(parseFieldValue(integer, "-12")).toEqual({ value: -12 });
+        expect(parseFieldValue(integer, " 7 ")).toEqual({ value: 7 });
+        for (const raw of ["", "-", "1.5", "1e3", "9007199254740993"]) {
+            expect(parseFieldValue(integer, raw)).toEqual({ error: "Enter a whole number, or untick Send." });
+        }
+    });
+
+    it("parses numbers and rejects partial ones", () => {
+        const number = field("n", { type: "number" });
+        expect(parseFieldValue(number, "1e3")).toEqual({ value: 1000 });
+        expect(parseFieldValue(number, "-.5")).toEqual({ value: -0.5 });
+        expect(parseFieldValue(number, "2.")).toEqual({ value: 2 });
+        for (const raw of ["", "-", ".", "1e", "1e+", "Infinity", "1e999", "-1e999", "0x10"]) {
+            expect(parseFieldValue(number, raw)).toEqual({ error: "Enter a number, or untick Send." });
+        }
+    });
+
+    it("reads a sent boolean from its checkbox, so unchecked sends false", () => {
+        const flag = field("f", { type: "boolean" });
+        expect(parseFieldValue(flag, "true")).toEqual({ value: true });
+        expect(parseFieldValue(flag, "false")).toEqual({ value: false });
+        expect(parseFieldValue(flag, "")).toEqual({ value: false });
+    });
+
+    it("returns the declared enum option itself, keeping its type", () => {
+        const choice = field("c", { enum: [1, "1", true] });
+        expect(parseFieldValue(choice, "0")).toEqual({ value: 1 });
+        expect(parseFieldValue(choice, "1")).toEqual({ value: "1" });
+        expect(parseFieldValue(choice, "2")).toEqual({ value: true });
+        expect(parseFieldValue(choice, "3")).toEqual({ error: "Choose a value, or untick Send." });
+    });
+
+    it("parses JSON, including null, and flags empty or incomplete text", () => {
+        const json = field("j", { type: "object" });
+        expect(parseFieldValue(json, "null")).toEqual({ value: null });
+        expect(parseFieldValue(json, "[1,2]")).toEqual({ value: [1, 2] });
+        expect(parseFieldValue(json, " ")).toEqual({ error: "Enter JSON, or untick Send." });
+        for (const raw of ["{", "{\"a\"", "{\"a\":", "{\"a\":1"]) {
+            expect(parseFieldValue(json, raw)).toEqual({ error: "Not valid JSON yet. Fix it, or untick Send." });
+        }
+    });
+
+    it("rejects JSON numbers that would be sent as null", () => {
+        const json = field("j", { type: "object" });
+        for (const raw of ["1e999", "{\"a\": -1e999}", "[1, [2, 1e999]]"]) {
+            expect(parseFieldValue(json, raw)).toEqual({ error: "Numbers must be finite. Fix it, or untick Send." });
+        }
+    });
+});
+
+describe("defaultFieldText", () => {
+    it("turns a usable default into the text that supplies it", () => {
+        expect(defaultFieldText(field("s", { type: "string", default: "formal" }))).toBe("formal");
+        expect(defaultFieldText(field("n", { type: "integer", default: 3 }))).toBe("3");
+        expect(defaultFieldText(field("x", { type: "number", default: 2.5 }))).toBe("2.5");
+        expect(defaultFieldText(field("f", { type: "boolean", default: false }))).toBe("false");
+        expect(defaultFieldText(field("c", { enum: ["a", "b"], default: "b" }))).toBe("1");
+        expect(defaultFieldText(field("j", { type: "object", default: { a: 1 } }))).toBe("{\n  \"a\": 1\n}");
+    });
+
+    it("keeps a string default on an object input a JSON string instead of parsing its contents", () => {
+        expect(defaultFieldText(field("j", { type: "object", default: "{}" }))).toBe("\"{}\"");
+    });
+
+    it("supplies exactly the declared value, so parsing its text gives the default back", () => {
+        const schemas: VariableSchema[] = [
+            { type: "string", default: " spaced " },
+            { type: "integer", default: -7 },
+            { type: "number", default: 1e21 },
+            { type: "boolean", default: true },
+            { enum: [80, 443], default: 443 },
+            { type: "object", default: "{}" },
+            { type: "array", default: [1, { a: null }] }
+        ];
+        schemas.forEach((schema) => {
+            const input = field("v", schema);
+            expect(parseFieldValue(input, defaultFieldText(input) ?? "")).toEqual({ value: schema.default });
+        });
+    });
+
+    it("offers no default when there is none, it is null, or the input cannot send it as declared", () => {
+        expect(defaultFieldText(field("s", { type: "string" }))).toBeUndefined();
+        expect(defaultFieldText(field("j", { type: "object", default: null }))).toBeUndefined();
+        expect(defaultFieldText(field("c", { enum: ["a", "b"], default: "z" }))).toBeUndefined();
+        expect(defaultFieldText(field("f", { type: "boolean", default: "yes" }))).toBeUndefined();
+        expect(defaultFieldText(field("s", { type: "string", default: 5 }))).toBeUndefined();
+        expect(defaultFieldText(field("n", { type: "integer", default: "5" }))).toBeUndefined();
+        expect(defaultFieldText(field("n", { type: "integer", default: 2.5 }))).toBeUndefined();
+        expect(defaultFieldText(field("x", { type: "number", default: "2.5" }))).toBeUndefined();
+    });
+});
+
+describe("omittedFieldHint", () => {
+    it("says what the server does with each omitted input", () => {
+        expect(omittedFieldHint({ type: "string" })).toBe("Not sent.");
+        expect(omittedFieldHint({ type: "string", default: "formal" }))
+            .toBe("Not sent. The server uses the default \"formal\".");
+        expect(omittedFieldHint({ type: "string", required: true }))
+            .toBe("Not sent. The server will report this required variable as missing.");
+        expect(omittedFieldHint({ type: "integer", required: true, default: 3 }))
+            .toBe("Not sent. The server uses the default 3, but still reports this required variable as missing.");
+    });
+
+    it("treats a null default as no default, like the server", () => {
+        expect(omittedFieldHint({ type: "object", default: null })).toBe("Not sent.");
+    });
+});
+
+describe("constraintWarning", () => {
+    const bounded: VariableSchema = { type: "integer", minimum: 1, maximum: 10 };
+
+    it("warns about values outside the declared range", () => {
+        expect(constraintWarning(bounded, 0)).toBe("Below the minimum of 1. The server will report it.");
+        expect(constraintWarning(bounded, 11)).toBe("Above the maximum of 10. The server will report it.");
+    });
+
+    it("stays quiet for values in range and for non-numbers", () => {
+        expect(constraintWarning(bounded, 1)).toBeUndefined();
+        expect(constraintWarning(bounded, 10)).toBeUndefined();
+        expect(constraintWarning(bounded, "0")).toBeUndefined();
     });
 });
 
@@ -121,101 +305,6 @@ describe("shouldAcceptRenderResponse", () => {
 
     it("rejects a stale response after the version identity changes", () => {
         expect(shouldAcceptRenderResponse(3, 3, "g::a::1", "g::a::2")).toBe(false);
-    });
-});
-
-describe("initialObjectText", () => {
-    it("returns an empty string for undefined (no declared default)", () => {
-        expect(initialObjectText(undefined)).toBe("");
-    });
-
-    it("returns the literal string 'null' for an explicit null default", () => {
-        expect(initialObjectText(null)).toBe("null");
-    });
-
-    it("passes strings through unchanged (user-typed raw text)", () => {
-        expect(initialObjectText("{\"partial\":")).toBe("{\"partial\":");
-    });
-
-    it("pretty-prints an object default", () => {
-        expect(initialObjectText({ a: 1 })).toBe("{\n  \"a\": 1\n}");
-    });
-
-    it("pretty-prints an empty object", () => {
-        expect(initialObjectText({})).toBe("{}");
-    });
-
-    it("pretty-prints an array default", () => {
-        expect(initialObjectText([1, 2])).toBe("[\n  1,\n  2\n]");
-    });
-});
-
-describe("buildInitialRawTexts", () => {
-    it("returns an empty map when the template and variables are absent", () => {
-        expect(buildInitialRawTexts(undefined, undefined)).toEqual({});
-    });
-
-    it("only tracks object and array fields, not primitives", () => {
-        const variables = {
-            cfg: { type: "object", default: { a: 1 } },
-            note: { type: "string", default: "hi" },
-            count: { type: "integer", default: 3 }
-        };
-        const result = buildInitialRawTexts("{{cfg}} {{note}} {{count}}", variables);
-        expect(Object.keys(result).sort()).toEqual(["cfg"]);
-        expect(result.cfg).toBe("{\n  \"a\": 1\n}");
-    });
-
-    it("preserves an explicit null default as the string 'null'", () => {
-        const variables = { nul: { type: "object", default: null } };
-        const result = buildInitialRawTexts("{{nul}}", variables);
-        expect(result.nul).toBe("null");
-    });
-
-    it("returns an empty string when an object field has no default", () => {
-        const variables = { cfg: { type: "object" } };
-        const result = buildInitialRawTexts("{{cfg}}", variables);
-        expect(result.cfg).toBe("");
-    });
-});
-
-describe("buildInitialPanelState", () => {
-    it("builds values and rawTexts consistently from one pass", () => {
-        const variables = {
-            cfg: { type: "object", default: { a: 1 } },
-            note: { type: "string", default: "hi" },
-            flag: { type: "boolean" }
-        };
-        const state = buildInitialPanelState("{{cfg}} {{note}} {{flag}}", variables);
-        expect(state.values).toEqual({ cfg: { a: 1 }, note: "hi", flag: false });
-        expect(state.rawTexts).toEqual({ cfg: "{\n  \"a\": 1\n}" });
-    });
-
-    it("returns empty maps for absent content", () => {
-        expect(buildInitialPanelState(undefined, undefined)).toEqual({ values: {}, rawTexts: {} });
-    });
-});
-
-describe("parseObjectInput", () => {
-    it("keeps the raw string and flags an error at every incomplete keystroke, then parses", () => {
-        const keystrokes = ["{", "{\"", "{\"a", "{\"a\"", "{\"a\":", "{\"a\":1"];
-        for (const k of keystrokes) {
-            expect(parseObjectInput(k)).toEqual({ value: k, parseError: true });
-        }
-        expect(parseObjectInput("{\"a\":1}")).toEqual({ value: { a: 1 }, parseError: false });
-    });
-
-    it("does not flag empty or whitespace-only text as an error", () => {
-        expect(parseObjectInput("")).toEqual({ value: "", parseError: false });
-        expect(parseObjectInput("   ")).toEqual({ value: "   ", parseError: false });
-    });
-
-    it("parses the literal null", () => {
-        expect(parseObjectInput("null")).toEqual({ value: null, parseError: false });
-    });
-
-    it("parses arrays", () => {
-        expect(parseObjectInput("[1,2]")).toEqual({ value: [1, 2], parseError: false });
     });
 });
 

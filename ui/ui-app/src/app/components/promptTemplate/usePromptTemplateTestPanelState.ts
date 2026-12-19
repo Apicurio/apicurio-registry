@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { GroupsService } from "@services/useGroupsService.ts";
 import { RenderPromptResponse, RenderPromptValidationError } from "@models/RenderPromptResponse.ts";
 import {
     buildContentKey,
-    buildInitialPanelState,
+    buildPanelFields,
+    buildRenderVariables,
     buildVersionIdentity,
-    parseObjectInput,
+    defaultFieldText,
+    FieldState,
+    fieldStateOf,
     renderErrorMessage,
     shouldAcceptRenderResponse,
-    TestPanelInitialState
+    TestPanelField
 } from "./PromptTemplateTestPanel.utils";
 import { VariableSchema } from "./promptTemplateVariables";
 
@@ -25,15 +28,26 @@ export type UsePromptTemplateTestPanelStateArgs = PromptTemplateTestPanelIdentit
 };
 
 export type PromptTemplateTestPanelState = {
-    values: Record<string, any>;
-    rawTexts: Record<string, string>;
-    renderedOutput: string;
+    fields: TestPanelField[];
+    states: Record<string, FieldState>;
+    /** Parse errors of supplied inputs, by name. Render is blocked while any exist. */
+    inputErrors: Record<string, string>;
+    /** Output of the latest accepted Render; undefined until one succeeds, "" for empty output. */
+    renderedOutput: string | undefined;
+    /** Whether inputs changed after the shown result was requested. */
+    isStale: boolean;
     validationErrors: RenderPromptValidationError[];
     isLoading: boolean;
     error: string;
-    setValue: (name: string, value: any) => void;
-    /** Store the raw text of an object/array field and its parsed value in one update. */
-    setObjectText: (name: string, text: string) => void;
+    /** Store what the user typed or chose; editing an input also ticks its Send box. */
+    setFieldText: (name: string, raw: string) => void;
+    /**
+     * Tick or untick Send. Unticked inputs keep their text but are not sent, so the server
+     * applies its default and required checks, and invalid text there does not block Render.
+     */
+    setSupplied: (name: string, supplied: boolean) => void;
+    /** Supply the declared default as an explicit value the user can edit. */
+    applyDefault: (name: string) => void;
     doRender: () => void;
 };
 
@@ -51,11 +65,7 @@ export const usePromptTemplateTestPanelState = (
     const versionIdentityRef = useRef(versionIdentity);
     const renderRequestIdRef = useRef(0);
 
-    // Latest template/variables, read by the reset effect without depending on object identity.
-    const templateRef = useRef(args.template);
-    templateRef.current = args.template;
-    const variablesRef = useRef(args.variables);
-    variablesRef.current = args.variables;
+    const fields = useMemo(() => buildPanelFields(args.template, args.variables), [args.template, args.variables]);
 
     // Re-initialize when the version identity or the content (by value) changes. Comparing
     // content by value means an unmemoized parent cannot wipe in-progress input, while content
@@ -63,15 +73,15 @@ export const usePromptTemplateTestPanelState = (
     const resetKey = `${versionIdentity}|${buildContentKey(args.template, args.variables)}`;
     const resetKeyRef = useRef(resetKey);
 
-    // values and rawTexts live in one state object so they are built in a single pass and
-    // can never drift apart.
-    const [panelState, setPanelState] = useState<TestPanelInitialState>(
-        () => buildInitialPanelState(args.template, args.variables)
-    );
-    const [renderedOutput, setRenderedOutput] = useState<string>("");
+    // Inputs without an entry are omitted, so every input starts omitted and a reset clears the map.
+    const [states, setStates] = useState<Record<string, FieldState>>({});
+    const [renderedOutput, setRenderedOutput] = useState<string | undefined>(undefined);
     const [validationErrors, setValidationErrors] = useState<RenderPromptValidationError[]>([]);
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string>("");
+    // Bumped on every input change; a result remembers the revision it was requested at.
+    const [inputsRevision, setInputsRevision] = useState(0);
+    const [resultRevision, setResultRevision] = useState<number | undefined>(undefined);
 
     useEffect(() => {
         if (resetKeyRef.current === resetKey) {
@@ -80,74 +90,81 @@ export const usePromptTemplateTestPanelState = (
         resetKeyRef.current = resetKey;
         versionIdentityRef.current = versionIdentity;
         renderRequestIdRef.current += 1;
-        setPanelState(buildInitialPanelState(templateRef.current, variablesRef.current));
-        setRenderedOutput("");
+        setStates({});
+        setRenderedOutput(undefined);
         setValidationErrors([]);
         setError("");
         setIsLoading(false);
+        setResultRevision(undefined);
     }, [resetKey]);
 
-    const values = panelState.values;
-    const rawTexts = panelState.rawTexts;
+    const { variables, errors: inputErrors } = useMemo(() => buildRenderVariables(fields, states), [fields, states]);
 
-    const setValue = (name: string, value: any): void => {
-        setPanelState(prev => ({ ...prev, values: { ...prev.values, [name]: value } }));
+    // Any change to what is entered or sent invalidates the shown result (see isStale).
+    const updateField = (name: string, update: (current: FieldState) => FieldState): void => {
+        setStates(prev => ({ ...prev, [name]: update(fieldStateOf(prev, name)) }));
+        setInputsRevision(prev => prev + 1);
     };
 
-    const setObjectText = (name: string, text: string): void => {
-        const parsed = parseObjectInput(text).value;
-        setPanelState(prev => ({
-            values: { ...prev.values, [name]: parsed },
-            rawTexts: { ...prev.rawTexts, [name]: text }
-        }));
+    const setFieldText = (name: string, raw: string): void => {
+        updateField(name, () => ({ supplied: true, raw }));
+    };
+
+    const setSupplied = (name: string, supplied: boolean): void => {
+        updateField(name, current => ({ ...current, supplied }));
+    };
+
+    const applyDefault = (name: string): void => {
+        const field = fields.find(candidate => candidate.name === name);
+        const text = field ? defaultFieldText(field) : undefined;
+        if (text !== undefined) {
+            updateField(name, () => ({ supplied: true, raw: text }));
+        }
     };
 
     const doRender = (): void => {
+        if (Object.keys(inputErrors).length > 0) {
+            return;
+        }
         const requestId = ++renderRequestIdRef.current;
         const requestVersionIdentity = versionIdentityRef.current;
+        const requestRevision = inputsRevision;
         setIsLoading(true);
         setError("");
         setValidationErrors([]);
-        setRenderedOutput("");
+        setRenderedOutput(undefined);
+        setResultRevision(undefined);
 
         let gid: string | null = args.groupId;
         if (gid === "default") {
             gid = null;
         }
 
-        args.groups.renderPromptTemplate(gid, args.artifactId, args.version, values)
+        const isCurrent = (): boolean => shouldAcceptRenderResponse(
+            requestId,
+            renderRequestIdRef.current,
+            requestVersionIdentity,
+            versionIdentityRef.current
+        );
+
+        args.groups.renderPromptTemplate(gid, args.artifactId, args.version, variables)
             .then((response: RenderPromptResponse) => {
-                if (!shouldAcceptRenderResponse(
-                    requestId,
-                    renderRequestIdRef.current,
-                    requestVersionIdentity,
-                    versionIdentityRef.current
-                )) {
+                if (!isCurrent()) {
                     return;
                 }
-                setRenderedOutput(response.rendered || "");
-                if (response.validationErrors && response.validationErrors.length > 0) {
-                    setValidationErrors(response.validationErrors);
-                }
+                setRenderedOutput(response.rendered ?? "");
+                setValidationErrors(response.validationErrors ?? []);
+                setResultRevision(requestRevision);
             })
             .catch((err: any) => {
-                if (!shouldAcceptRenderResponse(
-                    requestId,
-                    renderRequestIdRef.current,
-                    requestVersionIdentity,
-                    versionIdentityRef.current
-                )) {
+                if (!isCurrent()) {
                     return;
                 }
                 setError(renderErrorMessage(err));
+                setResultRevision(requestRevision);
             })
             .finally(() => {
-                if (!shouldAcceptRenderResponse(
-                    requestId,
-                    renderRequestIdRef.current,
-                    requestVersionIdentity,
-                    versionIdentityRef.current
-                )) {
+                if (!isCurrent()) {
                     return;
                 }
                 setIsLoading(false);
@@ -155,14 +172,17 @@ export const usePromptTemplateTestPanelState = (
     };
 
     return {
-        values,
-        rawTexts,
+        fields,
+        states,
+        inputErrors,
         renderedOutput,
+        isStale: resultRevision !== undefined && resultRevision !== inputsRevision,
         validationErrors,
         isLoading,
         error,
-        setValue,
-        setObjectText,
+        setFieldText,
+        setSupplied,
+        applyDefault,
         doRender
     };
 };

@@ -22,6 +22,22 @@
     margin-top: 8px;
 }
 
+.prompt-template-test-panel .test-panel-scope {
+    margin-top: 4px;
+    color: var(--pf-t--global--text--color--subtle);
+}
+
+.prompt-template-test-panel .test-panel-field-actions {
+    display: flex;
+    gap: 1rem;
+}
+
+.prompt-template-test-panel .rendered-output-empty {
+    margin-top: 8px;
+    font-style: italic;
+    color: var(--pf-t--global--text--color--subtle);
+}
+
 .prompt-template-test-panel .label-inline {
     display: inline-flex;
     align-items: center;

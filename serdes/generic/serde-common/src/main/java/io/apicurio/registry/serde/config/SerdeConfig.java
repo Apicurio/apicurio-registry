@@ -160,6 +160,16 @@ public class SerdeConfig extends SchemaResolverConfig {
     public static final String DESERIALIZER_SPECIFIC_VALUE_RETURN_CLASS = "apicurio.registry.deserializer.value.return-class";
 
     /**
+     * Only applicable for deserializers. What to do with a record whose schema cannot be resolved or whose
+     * payload cannot be decoded: {@code fail} (default) throws; {@code skip} logs a warning and returns
+     * {@code null}. Transient registry failures (non-404 responses, network errors) are never skipped.
+     */
+    public static final String DESERIALIZER_ON_ERROR = "apicurio.registry.deserializer.on-error";
+    public static final String DESERIALIZER_ON_ERROR_FAIL = "fail";
+    public static final String DESERIALIZER_ON_ERROR_SKIP = "skip";
+    public static final String DESERIALIZER_ON_ERROR_DEFAULT = DESERIALIZER_ON_ERROR_FAIL;
+
+    /**
      * Boolean used to enable or disable contract rule execution during serialization/deserialization.
      * When enabled, the serializer executes WRITE-mode rules and the deserializer executes READ-mode rules
      * against the registry's rule execution endpoint.

@@ -32,7 +32,7 @@ RUN mvn package -DskipTests -Dmaven.javadoc.skip -Dcheckstyle.skip
 # Build a minimal root file system on top of ubi-micro, which ships no package manager. Only
 # the JRE and the few tools used by the run-java.sh launcher script (gawk, grep, sed, findutils)
 # are installed, instead of the ~120 packages of the ubi10/openjdk-21-runtime image.
-FROM registry.access.redhat.com/ubi10/openjdk-21-runtime@sha256:b92d19aa861724b5ca0ce79b7d33ae1f5e3dd85224e4af03f898bfc12fd514a4 AS launcher
+FROM registry.access.redhat.com/ubi10/openjdk-21-runtime@sha256:bc3591d2be145fa3586506efe66fcac77328601255a596ab6f92454401461c02 AS launcher
 FROM registry.access.redhat.com/ubi10/ubi-micro@sha256:1521ee33ad17174d49e378027232eaf0ca114288e4db3a1d9e6a1a73febfd805 AS micro
 
 FROM registry.access.redhat.com/ubi10/ubi@sha256:9eb2c13b59afb3323196fce465fdb9a5c36234f6de3cf3c687798f16fe995184 AS builder

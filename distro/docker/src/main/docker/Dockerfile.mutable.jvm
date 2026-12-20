@@ -8,7 +8,7 @@
 #   FROM apicurio/apicurio-registry:VERSION-mutable
 #   COPY --chown=1001:0 my-provider.jar /deployments/quarkus-app/providers/
 #   RUN /deployments/build.sh --prune
-FROM registry.access.redhat.com/ubi10/openjdk-21-runtime@sha256:b92d19aa861724b5ca0ce79b7d33ae1f5e3dd85224e4af03f898bfc12fd514a4
+FROM registry.access.redhat.com/ubi10/openjdk-21-runtime@sha256:bc3591d2be145fa3586506efe66fcac77328601255a596ab6f92454401461c02
 
 ENV APP_URL="${docker.app.file.mutable}" \
     JAVA_APP_JAR="quarkus-app/quarkus-run.jar" \

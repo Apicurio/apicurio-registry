@@ -1,4 +1,4 @@
-FROM registry.access.redhat.com/ubi10/openjdk-21-runtime@sha256:b92d19aa861724b5ca0ce79b7d33ae1f5e3dd85224e4af03f898bfc12fd514a4
+FROM registry.access.redhat.com/ubi10/openjdk-21-runtime@sha256:bc3591d2be145fa3586506efe66fcac77328601255a596ab6f92454401461c02
 
 ENV APP_URL="${docker.app.file}" \
     JAVA_OPTIONS="-Dquarkus.http.host=0.0.0.0 -Djava.util.logging.manager=org.jboss.logmanager.LogManager"

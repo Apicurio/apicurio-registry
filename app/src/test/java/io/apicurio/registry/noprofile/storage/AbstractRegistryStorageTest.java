@@ -1268,6 +1268,8 @@ public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBa
                     .forEach(entry -> paged.add(entry.getDetails()));
         }
         Assertions.assertEquals(expected, paged);
+        // SQL Server rejects FETCH NEXT 0 ROWS; keep empty-page semantics consistent across dialects
+        Assertions.assertTrue(storage().getContractAuditLog(GROUP_ID, artifactId, 0, 0).isEmpty());
     }
 
     @Test

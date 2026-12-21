@@ -48,6 +48,9 @@ public class SqlContractAuditRepository {
             int offset, int limit) throws RegistryStorageException {
         log.debug("Getting contract audit log for: {} {} (offset={}, limit={})",
                 groupId, artifactId, offset, limit);
+        if (limit <= 0) {
+            return List.of();
+        }
         // SQL Server pages with OFFSET ... FETCH NEXT, which takes the offset before the limit
         boolean offsetFirst = "mssql".equals(sqlStatements.dbType());
         return handles.withHandle(handle -> handle

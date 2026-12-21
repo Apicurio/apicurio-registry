@@ -143,15 +143,8 @@ public class SchemasResourceImpl extends AbstractResource implements SchemasReso
         Set<Long> seenContentIds = new HashSet<>();
 
         for (SearchedVersionDto version : searchResults.getVersions()) {
-            // Same types as GET /subjects and GET /schemas/types
-            if (!isCcompatManagedType(version.getArtifactType())) {
-                continue;
-            }
-
             String subject = toSubject(version);
-
-            // Filter by subject prefix if provided
-            if (subjectPrefix != null && !subject.startsWith(subjectPrefix)) {
+            if (!isListed(version, subject, subjectPrefix)) {
                 continue;
             }
 
@@ -179,6 +172,12 @@ public class SchemasResourceImpl extends AbstractResource implements SchemasReso
         return cconfig.groupConcatEnabled
                 ? toSubjectWithGroupConcat(version.getGroupId(), version.getArtifactId())
                 : version.getArtifactId();
+    }
+
+    // Same types as GET /subjects and GET /schemas/types, and the subject prefix filter if provided
+    private boolean isListed(SearchedVersionDto version, String subject, String subjectPrefix) {
+        return isCcompatManagedType(version.getArtifactType())
+                && (subjectPrefix == null || subject.startsWith(subjectPrefix));
     }
 
     @Override

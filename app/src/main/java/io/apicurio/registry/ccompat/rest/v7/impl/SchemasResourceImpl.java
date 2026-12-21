@@ -143,6 +143,11 @@ public class SchemasResourceImpl extends AbstractResource implements SchemasReso
         Set<Long> seenContentIds = new HashSet<>();
 
         for (SearchedVersionDto version : searchResults.getVersions()) {
+            // Same types as GET /subjects and GET /schemas/types
+            if (!isCcompatManagedType(version.getArtifactType())) {
+                continue;
+            }
+
             String subject = toSubject(version);
 
             // Filter by subject prefix if provided

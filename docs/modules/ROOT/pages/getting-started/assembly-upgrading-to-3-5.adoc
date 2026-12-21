@@ -37,6 +37,13 @@ Clients that filter by a bare artifact ID must add the group and separator to th
 Without group concatenation, the subject is the artifact ID, and nothing changes.
 For details, see https://github.com/Apicurio/apicurio-registry/issues/9723[#9723].
 
+Artifact types in the Confluent-compatible schema listing::
+`GET /apis/ccompat/v7/schemas` and `GET /apis/ccompat/v8/schemas` now return only Avro, Protobuf, and JSON Schema artifacts, the same types that `GET /apis/ccompat/v7/subjects` lists.
+In 3.2 to 3.4, the listing also returned artifacts of other types that were created through the core API, such as OpenAPI or AsyncAPI.
++
+Clients that need those artifacts must read them through the core API at `/apis/registry/v3`.
+For details, see https://github.com/Apicurio/apicurio-registry/issues/9723[#9723].
+
 [role="_additional-resources"]
 .Additional resources
 * xref:getting-started/assembly-confluent-schema-registry-compatibility.adoc[]

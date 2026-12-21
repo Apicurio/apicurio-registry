@@ -15,7 +15,7 @@ Build the project and run the registry with the in-memory storage variant:
 
  ```
  ./mvnw clean install -Dlocal -DskipTests
- cd app/
+ cd quarkus-app/
  ../mvnw quarkus:dev -Dlocal
  ```
 
@@ -60,14 +60,25 @@ For the full set of runtime configuration options (storage, deployment, and more
 support policy, see [Versioning & Support Policy](#versioning--support-policy) below; for
 authentication, see [Security](#security).
 
+### AI Agent Registry quick start
+
+To try the experimental AI agent features (A2A agent cards, MCP servers and tools, discovery, and
+compatibility rules on agent content), start a stack that comes with a demo catalog:
+
+    docker compose -f distro/docker-compose/ai-agent-registry/docker-compose.yml up -d
+
+See [its README](distro/docker-compose/ai-agent-registry/README.md) for what it contains and what to try.
+The stack is for local evaluation only: it has no authentication.
+
 ## Versioning & Support Policy
 
 Apicurio Registry follows [Semantic Versioning](https://semver.org/):
 
-- **Minor releases** (3.3.0, 3.4.0, ...): new features, enhancements, and bug fixes.
-- **Patch releases** (3.3.1, 3.3.2, ...): CVE and security fixes only. No new features, no bug fixes.
+- **Minor releases** (3.4.0, 3.5.0, ...): new features, enhancements, and bug fixes. One per quarter.
+- **LTS minor releases** (3.3, then 3.7): minor releases with long-term support.
+- **Patch releases** (3.3.5, 3.4.1, ...): security fixes (CVEs) and bug fixes. No new features.
 
-**Support window:** the two most recent minor versions (latest and latest-1) receive patch releases for security issues. Older minors are end-of-life.
+**Support window:** an LTS version is supported until six months after the next LTS version is released (about 18 months). Other minor versions are supported until the next minor version is released. **3.3 is the current LTS version**; 3.2 and earlier are no longer supported, so upgrade to 3.3 to keep receiving security fixes.
 
 **Docker image tags:**
 

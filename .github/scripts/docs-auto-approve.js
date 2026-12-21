@@ -17,7 +17,7 @@ const VERIFY_WORKFLOW_PATH = '.github/workflows/verify.yaml';
 // The Docs Check caller job in verify.yaml; reusable-workflow jobs are named
 // "<caller> / <job>".
 const DOCS_CHECK_JOB_PREFIX = 'Docs Check /';
-const VALIDATED_BASE_BRANCHES = ['main', '3.3.x'];
+const VALIDATED_BASE_BRANCHES = ['main', '3.4.x', '3.3.x'];
 const BOT_LOGIN = 'github-actions[bot]';
 const LIFECYCLE_WORKFLOW_FILE = 'pr-lifecycle.yml';
 
@@ -51,8 +51,12 @@ async function findPrNumber(github, owner, repo, run) {
 }
 
 async function docsCheckPassed(github, owner, repo, runId) {
+  // per_page: 30, not 100 — runId is a Verify run, the same workflow whose
+  // large/multi-attempt runs return a 502 from GitHub at per_page: 100 (see
+  // .github/scripts/pr-lifecycle.js, api.listRunJobs). github.paginate still
+  // fetches every job, just in smaller pages.
   const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
-    owner, repo, run_id: runId, per_page: 100,
+    owner, repo, run_id: runId, per_page: 30,
   });
   const list = Array.isArray(jobs) ? jobs : jobs.jobs;
   const docsJobs = list.filter(j => j.name.startsWith(DOCS_CHECK_JOB_PREFIX));

@@ -155,7 +155,7 @@ takes a shorter path:
 - Auto-approval relies on two repository settings: "Allow GitHub Actions to
   create and approve pull requests" (Settings > Actions > General), and
   "Dismiss stale pull request approvals when new commits are pushed" on the
-  branch protection rule of `main` and `3.3.x`. Without the second, a bot
+  branch protection rules of `main`, `3.4.x` and `3.3.x`. Without the others, a bot
   approval would survive a push that adds non-docs changes.
 
 See "Docs-only PRs" in `.github/workflows/README.md` for the details.

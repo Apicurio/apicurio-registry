@@ -21,6 +21,7 @@ import org.slf4j.Logger;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -74,6 +75,17 @@ public abstract class AbstractPollingRegistryStorage<MARKER extends SourceMarker
     // Tracks whether the first successful data load has completed.
     // Used by isReady() to prevent serving empty results before initial data is available.
     private volatile boolean isReady = false;
+
+    // Set after every poll that completes without throwing, regardless of whether it found
+    // changes or whether a load/switch followed. Deliberately distinct from
+    // status.getLastSuccessfulSync(), which only advances on a successful blue-green switch
+    // (i.e., when there were changes to load) -- using that for staleness would flip a healthy,
+    // idle source (no new commits for a while, which is normal) to not-ready. See isStale().
+    private volatile Instant lastSuccessfulPoll = null;
+
+    // Whether isStale() already logged the current stale period, so it logs once per period
+    // (on the transition into staleness) rather than once per isReady() call.
+    private volatile boolean staleLogged = false;
 
     // When set, the next refresh cycle will poll immediately without waiting
     // for the poll period. Used by requestSync() and K8s watch callbacks.
@@ -143,105 +155,123 @@ public abstract class AbstractPollingRegistryStorage<MARKER extends SourceMarker
                         storageName(), active == green ? "green" : "blue", state);
 
                 switch (state) {
-                    case READY_TO_SWITCH -> {
-                        MARKER completedMarker = pendingResult.getMarker();
-                        if (doSwitch()) {
-                            switchRetryCount = 0;
-                            pendingResult.commit();
-                            pendingResult = null;
-                            var completedResult = pendingProcessingResult;
-                            pendingProcessingResult = null;
-                            status = PollingStorageStatus.builder()
-                                    .syncState(PollingStorageStatus.SyncState.IDLE)
-                                    .sources(completedMarker.toSources())
-                                    .lastSuccessfulSync(Instant.now())
-                                    .lastSyncAttempt(status.getLastSyncAttempt())
-                                    .groupCount(completedResult.getGroupCount())
-                                    .artifactCount(completedResult.getArtifactCount())
-                                    .versionCount(completedResult.getVersionCount())
-                                    .errors(Collections.emptyList())
-                                    .build();
-                            if (!isReady) {
-                                isReady = true;
-                                log.info("{} initial data load completed, storage is now ready", storageName());
-                            }
-                        } else {
-                            switchRetryCount++;
-                            if (switchRetryCount >= MAX_SWITCH_RETRIES) {
-                                log.error("{} failed to acquire write lock after {} attempts, " +
-                                        "discarding pending update to prevent deadlock", storageName(), MAX_SWITCH_RETRIES);
-                                status = status.toBuilder()
-                                        .syncState(PollingStorageStatus.SyncState.ERROR)
-                                        .errors(List.of(new PollingError("Failed to publish update: could not acquire write lock after "
-                                                + MAX_SWITCH_RETRIES + " attempts")))
-                                        .build();
-                                pendingResult = null;
-                                pendingProcessingResult = null;
-                                state = State.READY_TO_WRITE;
-                                switchRetryCount = 0;
-                            } else {
-                                status = status.toBuilder()
-                                        .syncState(PollingStorageStatus.SyncState.SWITCHING)
-                                        .build();
-                            }
-                        }
-                    }
-                    case READY_TO_WRITE -> {
-                        var now = Instant.now();
-                        boolean forceRefresh = syncRequested;
-                        if (forceRefresh) {
-                            syncRequested = false;
-                        }
-                        if (forceRefresh || now.isAfter(lastRefresh.plus(pollingConfig.getPollPeriod()))) {
-                            lastRefresh = now;
-                            status = status.toBuilder()
-                                    .lastSyncAttempt(now)
-                                    .build();
-                            log.debug("Running {} poll. Active database is {} and state is {}.",
-                                    storageName(), active == green ? "green" : "blue", state);
-                            try {
-                                var pollResult = pollingDataSourceManager.poll();
-                                if (pollFailed) {
-                                    pollFailed = false;
-                                    if (!loadErrors.isEmpty()) {
-                                        status = status.toBuilder()
-                                                .syncState(PollingStorageStatus.SyncState.ERROR)
-                                                .errors(loadErrors)
-                                                .build();
-                                    } else {
-                                        status = status.toBuilder()
-                                                .syncState(PollingStorageStatus.SyncState.IDLE)
-                                                .errors(Collections.emptyList())
-                                                .build();
-                                    }
-                                }
-                                if (pollResult.isHasChanges()) {
-                                    debouncer.onChange(pollResult);
-                                }
-                                if (debouncer.isReady()) {
-                                    loadInactive(debouncer.pending());
-                                    debouncer.reset();
-                                }
-                            } catch (Exception e) {
-                                log.error("{} poll/load failed: {}", storageName(), e.getMessage(), e);
-                                pollFailed = true;
-                                final var pollError = new PollingError(
-                                        "Poll failed: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
-                                final var allErrors = new ArrayList<>(loadErrors);
-                                allErrors.add(pollError);
-                                status = status.toBuilder()
-                                        .syncState(PollingStorageStatus.SyncState.ERROR)
-                                        .errors(allErrors)
-                                        .build();
-                            }
-                        }
-                    }
+                    case READY_TO_SWITCH -> handleReadyToSwitch();
+                    case READY_TO_WRITE -> handleReadyToWrite();
                 }
                 log.trace("{} refresh finished. Active database is {} and state is {}.",
                         storageName(), active == green ? "green" : "blue", state);
             } finally {
                 refreshLock.unlock();
             }
+        }
+    }
+
+    private void handleReadyToSwitch() {
+        MARKER completedMarker = pendingResult.getMarker();
+        if (doSwitch()) {
+            switchRetryCount = 0;
+            pendingResult.commit();
+            pendingResult = null;
+            var completedResult = pendingProcessingResult;
+            pendingProcessingResult = null;
+            status = PollingStorageStatus.builder()
+                    .syncState(PollingStorageStatus.SyncState.IDLE)
+                    .sources(completedMarker.toSources())
+                    .lastSuccessfulSync(Instant.now())
+                    .lastSyncAttempt(status.getLastSyncAttempt())
+                    .groupCount(completedResult.getGroupCount())
+                    .artifactCount(completedResult.getArtifactCount())
+                    .versionCount(completedResult.getVersionCount())
+                    .errors(Collections.emptyList())
+                    .build();
+            if (!isReady) {
+                isReady = true;
+                log.info("{} initial data load completed, storage is now ready", storageName());
+            }
+        } else {
+            onSwitchFailed();
+        }
+    }
+
+    private void onSwitchFailed() {
+        switchRetryCount++;
+        if (switchRetryCount >= MAX_SWITCH_RETRIES) {
+            log.error("{} failed to acquire write lock after {} attempts, " +
+                    "discarding pending update to prevent deadlock", storageName(), MAX_SWITCH_RETRIES);
+            status = status.toBuilder()
+                    .syncState(PollingStorageStatus.SyncState.ERROR)
+                    .errors(List.of(new PollingError("Failed to publish update: could not acquire write lock after "
+                            + MAX_SWITCH_RETRIES + " attempts")))
+                    .build();
+            pendingResult = null;
+            pendingProcessingResult = null;
+            state = State.READY_TO_WRITE;
+            switchRetryCount = 0;
+        } else {
+            status = status.toBuilder()
+                    .syncState(PollingStorageStatus.SyncState.SWITCHING)
+                    .build();
+        }
+    }
+
+    private void handleReadyToWrite() {
+        var now = Instant.now();
+        boolean forceRefresh = syncRequested;
+        if (forceRefresh) {
+            syncRequested = false;
+        }
+        if (forceRefresh || now.isAfter(lastRefresh.plus(pollingConfig.getPollPeriod()))) {
+            lastRefresh = now;
+            status = status.toBuilder()
+                    .lastSyncAttempt(now)
+                    .build();
+            log.debug("Running {} poll. Active database is {} and state is {}.",
+                    storageName(), active == green ? "green" : "blue", state);
+            pollAndLoad();
+        }
+    }
+
+    private void pollAndLoad() {
+        try {
+            var pollResult = pollingDataSourceManager.poll();
+            // A poll that returns at all (doesn't throw) means the sync source was reachable
+            // and readable just now, whether or not it had any changes. isStale() uses this,
+            // not lastSuccessfulSync, so an idle-but-healthy source (no new commits, which is
+            // normal) doesn't flip to not-ready just because nothing changed recently -- only a
+            // source that stops being pollable at all does. See isStale() for why this matters.
+            lastSuccessfulPoll = Instant.now();
+            if (pollFailed) {
+                pollFailed = false;
+                if (!loadErrors.isEmpty()) {
+                    status = status.toBuilder()
+                            .syncState(PollingStorageStatus.SyncState.ERROR)
+                            .errors(loadErrors)
+                            .build();
+                } else {
+                    status = status.toBuilder()
+                            .syncState(PollingStorageStatus.SyncState.IDLE)
+                            .errors(Collections.emptyList())
+                            .build();
+                }
+            }
+            if (pollResult.isHasChanges()) {
+                debouncer.onChange(pollResult, pollResult.getMarker().toSources());
+            }
+            if (debouncer.isReady()) {
+                loadInactive(debouncer.pending());
+                debouncer.reset();
+            }
+        } catch (Exception e) {
+            log.error("{} poll/load failed: {}", storageName(), e.getMessage(), e);
+            pollFailed = true;
+            final var pollError = new PollingError(
+                    "Poll failed: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
+            final var allErrors = new ArrayList<>(loadErrors);
+            allErrors.add(pollError);
+            status = status.toBuilder()
+                    .syncState(PollingStorageStatus.SyncState.ERROR)
+                    .errors(allErrors)
+                    .build();
         }
     }
 
@@ -409,9 +439,69 @@ public abstract class AbstractPollingRegistryStorage<MARKER extends SourceMarker
 
     @Override
     public boolean isReady() {
-        return isReady;
+        return isReady && (!pollingConfig.isStaleReadinessEnabled() || !isStale());
     }
 
+    /**
+     * Whether this storage has gone too long without a successful poll to still be
+     * considered ready, per {@link PollingStorageConfig#getStaleAfter()}.
+     * <p>
+     * Before this check existed, {@code isReady()} latched {@code true} forever after the
+     * first successful load: a sync source that stopped working afterward (a load that keeps
+     * failing, or -- less obviously -- a sidecar container that died and stopped producing
+     * any changes to poll at all) left the registry reporting healthy while silently serving
+     * increasingly stale data, with nothing but {@code /admin/gitops/status} and the logs (which
+     * no standard Kubernetes probe reads) showing it.
+     * <p>
+     * This is based on {@code lastSuccessfulPoll} (every poll that completes without throwing),
+     * not on {@code status.getLastSuccessfulSync()} (only successful blue-green switches, i.e.
+     * loads with actual changes to apply) -- otherwise a healthy source that simply has nothing
+     * new to report for a while, which is normal and not a problem, would be indistinguishable
+     * from one that has stopped working, and would incorrectly flip to not-ready.
+     * <p>
+     * KNOWN LIMITATION: for a multi-repository GitOps setup, {@code GitManager.poll()} aggregates
+     * per-repo change detection into one combined result, and a per-repo read failure (e.g. one
+     * sidecar died) is currently swallowed as "no change" rather than surfaced as a poll failure
+     * -- see {@code GitRepo#checkForChanges()}. As long as at least one *other* configured repo
+     * keeps changing more often than {@code stale-after}, a dead repo in the same deployment can
+     * go undetected here indefinitely. Tracked in
+     * <a href="https://github.com/Apicurio/apicurio-registry/issues/11658">#11658</a>: per-repository
+     * freshness, not a single combined timestamp.
+     */
+    private boolean isStale() {
+        var lastPoll = lastSuccessfulPoll;
+        if (lastPoll == null) {
+            // Never polled successfully yet; isReady already covers that case (still false),
+            // nothing to add.
+            return false;
+        }
+        var stale = Instant.now().isAfter(lastPoll.plus(pollingConfig.getStaleAfter()));
+        if (stale) {
+            // Logged once per stale period, not on every isReady() call (a readiness probe hits
+            // this often), so operators see why a pod stopped being ready without the log
+            // filling up while it stays that way.
+            if (!staleLogged) {
+                staleLogged = true;
+                if (log.isWarnEnabled()) {
+                    log.warn(
+                            "{} has not polled its sync source successfully in over {} (since {}); "
+                                    + "reporting not ready until it recovers",
+                            storageName(), pollingConfig.getStaleAfter(), lastPoll);
+                }
+            }
+        } else {
+            staleLogged = false;
+        }
+        return stale;
+    }
+
+    /**
+     * Always {@code true}: a stale sync source means this storage's data may be out of date,
+     * not that the registry process itself is broken. Reflecting staleness in {@link #isReady()}
+     * (a Kubernetes readiness check, which only stops routing traffic here) rather than here (a
+     * liveness check, which restarts the pod) avoids restart loops that wouldn't fix an external
+     * problem like a dead sidecar or an unreachable Git remote.
+     */
     @Override
     public boolean isAlive() {
         return true;
@@ -571,6 +661,17 @@ public abstract class AbstractPollingRegistryStorage<MARKER extends SourceMarker
     public ArtifactVersionMetaDataDto getArtifactVersionMetaData(Long globalId)
             throws VersionNotFoundException, RegistryStorageException {
         return proxy(storage -> storage.getArtifactVersionMetaData(globalId));
+    }
+
+    @Override
+    public VersionWithArtifactMetaDataDto getArtifactVersionWithArtifactMetaData(Long globalId)
+            throws VersionNotFoundException, RegistryStorageException {
+        return proxy(storage -> storage.getArtifactVersionWithArtifactMetaData(globalId));
+    }
+
+    @Override
+    public List<ArtifactMetaDataDto> getArtifactsMetaData(Collection<GA> artifacts) throws RegistryStorageException {
+        return proxy(storage -> storage.getArtifactsMetaData(artifacts));
     }
 
     @Override

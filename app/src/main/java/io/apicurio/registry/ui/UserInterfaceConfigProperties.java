@@ -34,9 +34,9 @@ public class UserInterfaceConfigProperties {
     @ConfigProperty(name = "apicurio.ui.auth.oidc.client-id", defaultValue = "apicurio-registry-ui")
     @Info(category = CATEGORY_UI, description = "The OIDC clientId", availableSince = "3.0.0")
     public String authOidcClientId;
-    @ConfigProperty(name = "apicurio.ui.auth.oidc.logout-url", defaultValue = "f5")
+    @ConfigProperty(name = "apicurio.ui.auth.oidc.logout-url")
     @Info(category = CATEGORY_UI, description = "The OIDC logout URL", availableSince = "3.0.0")
-    public String authOidcLogoutUrl;
+    public Optional<String> authOidcLogoutUrl;
 
     @Dynamic(label = "UI read-only mode", description = "When selected, the UI will present itself in read-only mode.")
     @ConfigProperty(name = "apicurio.ui.features.read-only.enabled", defaultValue = "false")
@@ -49,8 +49,10 @@ public class UserInterfaceConfigProperties {
     @Info(category = CATEGORY_UI, description = "Enabled to show the Settings tab in the UI", availableSince = "3.0.0")
     public String featureSettings;
     @Dynamic(label = "Agents tab", description = "When enabled, the Agents tab will be visible in the UI for A2A Agent discovery.")
+    // Dynamic properties need a fixed default here; application.properties sets the effective one,
+    // which follows apicurio.agents.enabled.
     @ConfigProperty(name = "apicurio.ui.features.agents.enabled", defaultValue = "false")
-    @Info(category = CATEGORY_UI, description = "Enabled to show the Agents tab in the UI", availableSince = "3.2.0", experimental = true)
+    @Info(category = CATEGORY_UI, description = "Enabled to show the Agents tab in the UI. Defaults to apicurio.agents.enabled", dependsOn = "apicurio.agents.enabled", availableSince = "3.2.0", experimental = true)
     public Supplier<Boolean> featureAgents;
 
     @ConfigProperty(name = "apicurio.ui.features.url-import.max-content-length", defaultValue = "5242880")

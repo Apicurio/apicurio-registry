@@ -1,5 +1,7 @@
 package io.apicurio.registry.serde.protobuf;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.protobuf.util.JsonFormat;
 import com.google.protobuf.DescriptorProtos;
 import com.google.protobuf.Descriptors.Descriptor;
 import com.google.protobuf.Descriptors.DescriptorValidationException;
@@ -110,24 +112,21 @@ public class ProtobufDeserializer<U extends Message> extends AbstractDeserialize
      * reason. See {@link ProtobufDeserializerConfig#FALLBACK_ON_SCHEMA_ERROR}.
      */
     @Override
-    public U deserializeData(String topic, byte[] data) {
-        try {
-            return super.deserializeData(topic, data);
-        } catch (ApiException | UncheckedIOException e) {
+    protected U recoverDeserialization(String topic, byte[] data, RuntimeException error) {
+        if (error instanceof ApiException || error instanceof UncheckedIOException) {
             // ApiException: registry HTTP error. UncheckedIOException: network/IO failure.
             // Both are legitimate transient failures we can recover from.
             // Kiota is already a transitive dependency via the resolver chain, so catching
             // ApiException here is not new coupling.
-            return tryFallback(topic, data, e);
-        } catch (IllegalStateException e) {
-            // ProtobufSchemaParser wraps DescriptorValidationException (missing transitive
-            // import, invalid registry descriptor) as IllegalStateException. Only recover
-            // from that shape; config/state errors from DefaultSchemaResolver must propagate.
-            if (e.getCause() instanceof DescriptorValidationException) {
-                return tryFallback(topic, data, e);
-            }
-            throw e;
+            return tryFallback(topic, data, error);
         }
+        // ProtobufSchemaParser wraps DescriptorValidationException (missing transitive
+        // import, invalid registry descriptor) as IllegalStateException. Only recover
+        // from that shape; config/state errors from DefaultSchemaResolver must propagate.
+        if (error instanceof IllegalStateException && error.getCause() instanceof DescriptorValidationException) {
+            return tryFallback(topic, data, error);
+        }
+        return super.recoverDeserialization(topic, data, error);
     }
 
     /**
@@ -417,5 +416,40 @@ public class ProtobufDeserializer<U extends Message> extends AbstractDeserialize
         }
         String msg = cause.getMessage();
         return msg != null ? msg : cause.getClass().getName();
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    protected Map<String, Object> toRuleRecord(U data) {
+        try {
+            String json = JsonFormat.printer().preservingProtoFieldNames().print(data);
+            return new ObjectMapper().readValue(json, Map.class);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * The output of READ TRANSFORM rules only: it keeps the record's message type. A migrated record has
+     * the message type of another schema version, so migrations still return the original record.
+     */
+    @Override
+    protected boolean supportsTransformResult(U data) {
+        return data != null;
+    }
+
+    /**
+     * A message of the same type as the original, built from the canonical JSON form of the rule record.
+     */
+    @Override
+    @SuppressWarnings("unchecked")
+    protected U fromRuleRecord(Map<String, Object> record, ParsedSchema<ProtobufSchema> schema, U original) {
+        try {
+            Message.Builder builder = original.newBuilderForType();
+            JsonFormat.parser().ignoringUnknownFields().merge(new ObjectMapper().writeValueAsString(record), builder);
+            return (U) builder.build();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 }

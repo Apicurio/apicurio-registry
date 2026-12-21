@@ -1,0 +1,39 @@
+# GitOps Push Mode with a Persistent Volume
+#
+# Same as example-push.yaml, but with spec.app.storage.gitops.persistence set,
+# so the SSH sidecar's data survives the pod being replaced (a rollout, a node
+# drain, or an eviction all delete the default emptyDir). See #11132.
+#
+# This example lets the operator create and manage the PersistentVolumeClaim
+# (via "size"). To use an existing claim instead, set "existingClaim" to its
+# name and omit "size"/"storageClassName".
+apiVersion: registry.apicur.io/v1
+kind: ApicurioRegistry3
+metadata:
+  name: gitops-push-persistent
+spec:
+  app:
+    storage:
+      type: gitops
+      gitops:
+        mode: push
+        registryId: prod
+        push:
+          authorizedKeys:
+            name: gitops-push-authorized-keys
+            key: authorized_keys
+        persistence:
+          size: 2Gi
+          storageClassName: standard
+    podTemplateSpec:
+      spec:
+        containers:
+          - name: apicurio-registry-gitops-sync
+            env:
+              - name: APICURIO_GITOPS_SECURITY
+                value: dev
+    ingress:
+      host: gitops-push-persistent-app.apps.cluster.example
+  ui:
+    ingress:
+      host: gitops-push-persistent-ui.apps.cluster.example

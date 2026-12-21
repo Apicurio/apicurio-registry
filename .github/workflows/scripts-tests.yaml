@@ -15,7 +15,7 @@ name: Scripts Tests
 on:
   pull_request:
     types: [opened, reopened, synchronize]
-    branches: [main, '3.3.x']
+    branches: [main, '3.4.x', '3.3.x']
     paths:
       - '.github/scripts/**'
       - '.github/actions/newer-than-published/**'
@@ -45,14 +45,14 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 24.22.2
+          node-version: 24.24.0
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: '3.15.2'
+          python-version: '3.15.3'
 
       # classify.py's unit tests need only these two. sentence-transformers is
       # deliberately not installed: classify.py imports it lazily, so the
@@ -82,6 +82,8 @@ jobs:
       - name: Run shell script tests
         run: |
           bash .github/scripts/scalpel-summary.test.sh
+          bash .github/scripts/discover-examples.test.sh
+          bash .github/scripts/shard-examples.test.sh
           bash .github/actions/newer-than-published/newer-than-published.test.sh
 
       # test_classify.py (no _unit suffix) is deliberately not run here — it is

@@ -111,6 +111,16 @@ public class SQLServerSqlStatements extends CommonSqlStatements {
     }
 
     @Override
+    public int[] pagingParameters(int offset, int limit) {
+        if (limit <= 0) {
+            // SQL Server rejects FETCH NEXT 0 ROWS (the row count must be >= 1). An empty page is
+            // expressed as a valid one-row fetch starting past the last possible row.
+            return new int[] { Integer.MAX_VALUE, 1 };
+        }
+        return new int[] { offset, limit };
+    }
+
+    @Override
     public String deleteAllOrphanedContent() {
         return "DELETE FROM content WHERE NOT EXISTS (SELECT 1 FROM versions v WHERE v.contentId = content.contentId)";
     }

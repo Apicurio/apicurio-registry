@@ -593,13 +593,9 @@ public class SqlSearchRepository {
     }
 
     private void bindPaging(Query query, int idx, int offset, int limit) {
-        if ("mssql".equals(sqlStatements.dbType())) {
-            query.bind(idx, offset);
-            query.bind(idx + 1, limit);
-        } else {
-            query.bind(idx, limit);
-            query.bind(idx + 1, offset);
-        }
+        int[] paging = sqlStatements.pagingParameters(offset, limit);
+        query.bind(idx, paging[0]);
+        query.bind(idx + 1, paging[1]);
     }
 
     private static String equalityOperator(boolean not) {

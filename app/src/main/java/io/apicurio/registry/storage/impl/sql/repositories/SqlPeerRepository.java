@@ -116,11 +116,8 @@ public class SqlPeerRepository {
             String countQuery = sqlStatements.countPeers();
 
             var peersQuery = handle.createQuery(query);
-            if ("mssql".equals(sqlStatements.dbType())) {
-                peersQuery.bind(0, offset).bind(1, limit);
-            } else {
-                peersQuery.bind(0, limit).bind(1, offset);
-            }
+            int[] paging = sqlStatements.pagingParameters(offset, limit);
+            peersQuery.bind(0, paging[0]).bind(1, paging[1]);
             List<PeerDto> peers = peersQuery.map(PeerDtoMapper.instance).list();
 
             Integer count = handle.createQuery(countQuery)

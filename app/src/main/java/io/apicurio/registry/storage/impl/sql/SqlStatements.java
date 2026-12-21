@@ -814,6 +814,15 @@ public interface SqlStatements {
     String selectTableTemplate(String columns, String tableName, String alias, String whereClause,
             String orderBy);
 
+    /**
+     * Returns the values to bind, in placeholder order, to the pagination placeholders of a paged
+     * statement (such as {@link #selectTableTemplate}). Dialects whose pagination clause orders the
+     * placeholders differently, or cannot express an empty page directly, override this.
+     */
+    default int[] pagingParameters(int offset, int limit) {
+        return new int[] { limit, offset };
+    }
+
     // ========== Database Initialization Locks ==========
 
     /**

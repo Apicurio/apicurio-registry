@@ -365,13 +365,9 @@ public class SqlGroupRepository {
                 idx++;
             }
 
-            if ("mssql".equals(sqlStatements.dbType())) {
-                groupsQuery.bind(idx++, offset);
-                groupsQuery.bind(idx++, limit);
-            } else {
-                groupsQuery.bind(idx++, limit);
-                groupsQuery.bind(idx++, offset);
-            }
+            int[] paging = sqlStatements.pagingParameters(offset, limit);
+            groupsQuery.bind(idx++, paging[0]);
+            groupsQuery.bind(idx++, paging[1]);
 
             // Execute queries
             List<SearchedGroupDto> groups = groupsQuery.map(SearchedGroupMapper.instance).list();

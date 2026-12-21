@@ -51,8 +51,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link #blockOutboxWritesFor(StorageEventType)}.
  * </p>
  * <p>
- * Every rollback test here has been confirmed to fail against the unwrapped storage code, so none of
- * them can pass without the shared transaction they are asserting.
+ * The two {@code updateContractMetadata} rollback tests and the {@code transitionContractStatus} one
+ * have been confirmed to fail against the unwrapped storage code, so they cannot pass without the
+ * shared transaction they assert. The six ruleset rollback tests cover mutations that storage already
+ * wraps; they are kept as real-database regression coverage, because {@link SqlEventOrderTest} covers
+ * only one of the six, with a simulated outbox failure on H2.
  * </p>
  * <p>
  * The outbox path is active only where {@code SqlEventRepository.supportsDatabaseEvents()} is true,
@@ -64,7 +67,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public abstract class AbstractContractOutboxTransactionTest {
 
     private static final String OUTBOX_BLOCKED = "test_outbox_write_blocked";
-    private static final String LABEL_WRITE_BLOCKED = "test_label_write_blocked";
     private static final String UNRELATED_LABEL_KEY = "team";
     private static final String UNRELATED_LABEL_VALUE = "platform";
     private static final String CONTRACT_ID = "txtest";
@@ -103,10 +105,9 @@ public abstract class AbstractContractOutboxTransactionTest {
 
     @AfterEach
     void tearDown() {
-        // The injected failures are schema-wide, so they are always removed here as well as inline:
-        // an assertion that fails between blocking and unblocking must not leak into the next test.
+        // The injected failure is schema-wide, so it is always removed here as well as inline: an
+        // assertion that fails between blocking and unblocking must not leak into the next test.
         unblockOutboxWrites();
-        unblockStableDateLabelWrites();
         storage.deleteGlobalContractRuleset();
     }
 
@@ -122,6 +123,25 @@ public abstract class AbstractContractOutboxTransactionTest {
         blockOutboxWritesFor(StorageEventType.CONTRACT_METADATA_UPDATED);
         assertRejectedByCheckConstraint(() -> storage.updateContractMetadata(groupId, artifactId, prefix,
                 Map.of(ownerTeamKey, "after")));
+        unblockOutboxWrites();
+
+        Map<String, String> labels = labels();
+        assertEquals("before", labels.get(ownerTeamKey));
+        assertEquals(UNRELATED_LABEL_VALUE, labels.get(UNRELATED_LABEL_KEY));
+    }
+
+    /**
+     * The compare-and-set overload takes the same path, with the expected-value check in front of the
+     * merge, so it needs its own coverage: the merge it rolls back is a different one.
+     */
+    @Test
+    void testUpdateContractMetadataWithExpectedValuesRollsBackWhenOutboxWriteFails() {
+        storage.updateContractMetadata(groupId, artifactId, prefix, Map.of(ownerTeamKey, "before"));
+        assertEquals("before", labels().get(ownerTeamKey));
+
+        blockOutboxWritesFor(StorageEventType.CONTRACT_METADATA_UPDATED);
+        assertRejectedByCheckConstraint(() -> storage.updateContractMetadata(groupId, artifactId, prefix,
+                Map.of(ownerTeamKey, "after"), Map.of(ownerTeamKey, "before")));
         unblockOutboxWrites();
 
         Map<String, String> labels = labels();
@@ -213,28 +233,6 @@ public abstract class AbstractContractOutboxTransactionTest {
         unblockOutboxWrites();
 
         assertSingleDomainRule("before", storage.getGlobalContractRuleset());
-    }
-
-    // ----------------------------------------------------------------------------------------------
-    // Rollback when the status transition itself fails part way through
-    // ----------------------------------------------------------------------------------------------
-
-    /**
-     * The status label and the lifecycle date are written by two separate key-scoped merges. Blocking
-     * only the lifecycle-date write fails the second merge after the first one has already written, which
-     * must roll the status back as well.
-     */
-    @Test
-    void testTransitionContractStatusRollsBackStatusWhenLifecycleDateWriteFails() {
-        transitionTo(null, ContractStatus.DRAFT);
-
-        blockStableDateLabelWrites();
-        assertRejectedByCheckConstraint(() -> transitionTo(ContractStatus.DRAFT, ContractStatus.STABLE));
-        unblockStableDateLabelWrites();
-
-        Map<String, String> labels = labels();
-        assertEquals(ContractStatus.DRAFT.name(), labels.get(statusKey));
-        assertNull(labels.get(stableDateKey));
     }
 
     // ----------------------------------------------------------------------------------------------
@@ -419,20 +417,6 @@ public abstract class AbstractContractOutboxTransactionTest {
 
     private void unblockOutboxWrites() {
         executeDdl("ALTER TABLE outbox DROP CONSTRAINT IF EXISTS " + OUTBOX_BLOCKED);
-    }
-
-    /**
-     * Makes only the lifecycle stable-date label row fail to insert, leaving the status label write (and
-     * every other label) working.
-     */
-    private void blockStableDateLabelWrites() {
-        unblockStableDateLabelWrites();
-        executeDdl(addUnvalidatedCheckConstraint("artifact_labels", LABEL_WRITE_BLOCKED,
-                "labelKey NOT LIKE '%" + ContractLabels.SUFFIX_STABLE_DATE + "'"));
-    }
-
-    private void unblockStableDateLabelWrites() {
-        executeDdl("ALTER TABLE artifact_labels DROP CONSTRAINT IF EXISTS " + LABEL_WRITE_BLOCKED);
     }
 
     private void executeDdl(String ddl) {

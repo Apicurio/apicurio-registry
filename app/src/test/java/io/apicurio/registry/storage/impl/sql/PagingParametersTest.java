@@ -22,11 +22,9 @@ class PagingParametersTest {
 
     @Test
     void testSqlServerZeroLimitNeverFetchesZeroRows() {
-        int[] params = new SQLServerSqlStatements().pagingParameters(0, 0);
-        int fetchCount = params[1];
-        Assertions.assertTrue(fetchCount > 0, "FETCH NEXT must be > 0 on SQL Server, got " + fetchCount);
-        // The page must still be empty: the offset has to skip past every possible row.
-        Assertions.assertEquals(Integer.MAX_VALUE, params[0]);
+        // An empty page is a one-row fetch starting past the last possible row: FETCH NEXT must be > 0.
+        Assertions.assertArrayEquals(new int[] { Integer.MAX_VALUE, 1 },
+                new SQLServerSqlStatements().pagingParameters(0, 0));
     }
 
     @Test

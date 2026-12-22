@@ -149,6 +149,27 @@ public class SqlConcurrentCreateTest {
         assertArrayEquals(expectedBytes, storage.getContentById(contentIds.get(0)).getContent().bytes());
     }
 
+    @Test
+    void concurrentDryRunsAndCreatesWithSameContentAllSucceed() throws Exception {
+        // A dry run holds the lock of the content row it inserted until it rolls back. The other creates
+        // of the same content wait for it, and on MySQL the waiters can deadlock when the row is rolled
+        // back; the bounded deadlock retry must absorb that.
+        String groupId = uniqueId("concurrent-dry-run");
+        ContentWrapperDto content = avro(groupId);
+
+        List<Throwable> outcomes = runConcurrently(THREADS, i -> {
+            storage.createArtifact(groupId, "a" + i, ArtifactType.AVRO, null, null, content, null,
+                    Collections.emptyList(), false, i % 2 == 0, "owner");
+            return null;
+        });
+
+        assertEquals(Collections.nCopies(THREADS, null), outcomes, "outcomes: " + outcomes);
+        for (int i = 0; i < THREADS; i++) {
+            String artifactId = "a" + i;
+            assertEquals(i % 2 != 0, storage.isArtifactExists(groupId, artifactId), artifactId);
+        }
+    }
+
     @FunctionalInterface
     protected interface IndexedTask {
         Void run(int index) throws Exception;

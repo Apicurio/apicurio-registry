@@ -2,6 +2,7 @@ package io.apicurio.registry.storage.impl.sql;
 
 import io.apicurio.registry.cdi.Current;
 import io.apicurio.registry.content.ContentHandle;
+import io.apicurio.registry.content.TypedContent;
 import io.apicurio.registry.storage.RegistryStorage;
 import io.apicurio.registry.storage.dto.ArtifactMetaDataDto;
 import io.apicurio.registry.storage.dto.ArtifactVersionMetaDataDto;
@@ -10,13 +11,21 @@ import io.apicurio.registry.storage.dto.GroupMetaDataDto;
 import io.apicurio.registry.storage.error.GroupAlreadyExistsException;
 import io.apicurio.registry.types.ArtifactType;
 import io.apicurio.registry.types.ContentTypes;
+import io.quarkus.arc.Arc;
+import io.quarkus.arc.ManagedContext;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
+import jakarta.validation.ValidationException;
 import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.Test;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -37,6 +46,12 @@ public class SqlWriteTransactionTest {
 
     @Inject
     protected HandleFactory handles;
+
+    @Inject
+    protected SqlStatements sqlStatements;
+
+    @Inject
+    protected RegistryStorageContentUtils contentUtils;
 
     protected static String uniqueId(String prefix) {
         return prefix + "-" + UUID.randomUUID();
@@ -59,6 +74,27 @@ public class SqlWriteTransactionTest {
         return handles.withHandleNoException(handle -> {
             return handle.createQuery(sql).bind(0, param).mapTo(Long.class).one();
         });
+    }
+
+    /**
+     * The number of content rows with this content's hash. Counting only this test's own content keeps the
+     * count independent of other tests and of the background orphaned-content cleanup.
+     */
+    protected long countContentRows(ContentWrapperDto content) {
+        String contentHash = contentUtils.getContentHash(
+                TypedContent.create(content.getContent(), content.getContentType()), null);
+        return countRows("SELECT COUNT(*) FROM content WHERE contentHash = ?", contentHash);
+    }
+
+    /**
+     * The number of outbox rows for the group's artifacts (aggregate id "groupId-artifactId"). H2 has no
+     * outbox table.
+     */
+    protected long countOutboxRows(String groupId) {
+        if ("h2".equals(sqlStatements.dbType())) {
+            return 0;
+        }
+        return countRows("SELECT COUNT(*) FROM outbox WHERE aggregateid LIKE ?", groupId + "-%");
     }
 
     protected static GroupMetaDataDto group(String groupId) {
@@ -111,8 +147,7 @@ public class SqlWriteTransactionTest {
         String groupId = uniqueId("dry-run");
         String artifactId = uniqueId("a");
         ContentWrapperDto content = avro(artifactId);
-        long contentRowsBefore = countRows("SELECT COUNT(*) FROM content WHERE contentType = ?",
-                ContentTypes.APPLICATION_JSON);
+        assertEquals(0L, countContentRows(content));
 
         Pair<ArtifactMetaDataDto, ArtifactVersionMetaDataDto> result = create(groupId, artifactId, content,
                 true);
@@ -121,8 +156,25 @@ public class SqlWriteTransactionTest {
         assertEquals("1", result.getRight().getVersion());
         assertFalse(storage.isGroupExists(groupId));
         assertFalse(storage.isArtifactExists(groupId, artifactId));
-        assertEquals(contentRowsBefore, countRows("SELECT COUNT(*) FROM content WHERE contentType = ?",
-                ContentTypes.APPLICATION_JSON));
+        assertEquals(0L, countContentRows(content));
+    }
+
+    @Test
+    void failureMidCreateLeavesNothingHalfCreated() {
+        String groupId = uniqueId("mid-create");
+        ContentWrapperDto content = avro(groupId);
+        // The invalid branch fails after the group, content, artifact and version rows are inserted and
+        // the ARTIFACT_CREATED event is written to the outbox.
+        List<String> invalidBranches = List.of("not a valid branch");
+
+        assertThrows(ValidationException.class, () -> storage.createArtifact(groupId, "a1",
+                ArtifactType.AVRO, null, null, content, null, invalidBranches, false, false, "owner"));
+
+        // Checked from another connection, so only committed rows are counted.
+        assertFalse(onOtherThread(() -> storage.isGroupExists(groupId)));
+        assertFalse(onOtherThread(() -> storage.isArtifactExists(groupId, "a1")));
+        assertEquals(0L, (long) onOtherThread(() -> countContentRows(content)));
+        assertEquals(0L, (long) onOtherThread(() -> countOutboxRows(groupId)));
     }
 
     @Test
@@ -135,5 +187,27 @@ public class SqlWriteTransactionTest {
 
         assertTrue(storage.isGroupExists(groupId));
         assertEquals(1L, storage.countArtifactVersions(groupId, artifactId));
+    }
+
+    /**
+     * Runs the call on another thread, which uses its own connection, in a request context.
+     */
+    protected static <T> T onOtherThread(Callable<T> call) {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            return executor.submit(() -> {
+                ManagedContext requestContext = Arc.container().requestContext();
+                requestContext.activate();
+                try {
+                    return call.call();
+                } finally {
+                    requestContext.terminate();
+                }
+            }).get(60, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException("The call on the other thread failed", e);
+        } finally {
+            executor.shutdownNow();
+        }
     }
 }

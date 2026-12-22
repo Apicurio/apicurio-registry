@@ -566,6 +566,11 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
         try {
             // One transaction for the group, the content and the artifact rows, so a create that fails
             // (or a dryRun) leaves none of them behind.
+            // A dryRun therefore holds the locks of the content row it inserts until it rolls back, like
+            // any other create. Concurrent inserts of the same content wait for it, and on MySQL the
+            // waiters can deadlock when the row they waited for is rolled back (InnoDB's duplicate-key
+            // pattern); withHandle's bounded deadlock retry re-runs the loser. See
+            // SqlConcurrentCreateTest#concurrentDryRunsAndCreatesWithSameContentAllSucceed.
             return handles.withHandle(handle -> {
                 // Always roll back the transaction if this is a dryRun
                 if (dryRun) {
@@ -846,10 +851,15 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
                     handle.setRollback(true);
                 }
 
+                // Lock the artifact before any other statement, as every version write does (draft
+                // publish included): a consistent lock order (artifact, then content) avoids deadlocks,
+                // and on MySQL the first plain read fixes the REPEATABLE READ snapshot, so it must come
+                // after the lock to see versions committed while this transaction waited for it.
+                lockArtifactForVersionWrite(handle, groupId, artifactId);
+
                 // Put the content in the DB and get the unique content ID back.
                 long contentId = ensureContentAndGetId(artifactType, content, isDraft);
 
-                lockArtifactForVersionWrite(handle, groupId, artifactId);
                 boolean isFirstVersion = countArtifactVersionsRaw(handle, groupId, artifactId) == 0;
                 indexNewVersionBeforeGlobalIdRaw(handle, groupId, artifactId, content, isDraft);
 
@@ -877,11 +887,12 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
         Date createdOn = new Date();
         try {
             return handles.withHandle(handle -> {
-                // The content is stored in the same transaction as the version.
-                long contentId = ensureContentAndGetId(artifactType, content, isDraft);
                 // Lock a stable parent row before selecting the version set. Locking only existing
                 // versions lets a waiting statement miss a concurrently inserted version on PostgreSQL.
+                // The lock is the first statement, before the content is stored: see createArtifactVersion.
                 lockArtifactForVersionWrite(handle, groupId, artifactId);
+                // The content is stored in the same transaction as the version.
+                long contentId = ensureContentAndGetId(artifactType, content, isDraft);
                 Integer currentMax = handle
                         .createQuery(sqlStatements.selectMaxVersionOrderForUpdate())
                         .bind(0, normalizeGroupId(groupId)).bind(1, artifactId).mapTo(Integer.class)
@@ -1365,12 +1376,13 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
 
         log.debug("Updating content for artifact version: {} {} @ {}", groupId, artifactId, version);
 
-        // Store the new content, then update the version content and its structured-content index, in a
+        // Store the new content, update the version content and its structured-content index, in a
         // single transaction so the index can never be left pointing at a previous version's content.
         handles.withHandleNoException(handle -> {
+            // Lock first, then store the content: see createArtifactVersion.
+            lockArtifactForVersionWrite(handle, groupId, artifactId);
             // Put the new content in the DB and get the unique content ID back.
             long contentId = ensureContentAndGetId(artifactType, content, true);
-            lockArtifactForVersionWrite(handle, groupId, artifactId);
             versionRepository.updateArtifactVersionContentRaw(handle, groupId, artifactId, version,
                     contentId);
             // The structured-content index is artifact-scoped and reflects the artifact's latest version.

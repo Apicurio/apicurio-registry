@@ -14,6 +14,7 @@ import io.apicurio.registry.storage.error.ArtifactAlreadyExistsException;
 import io.apicurio.registry.storage.error.ArtifactNotFoundException;
 import io.apicurio.registry.storage.error.GroupAlreadyExistsException;
 import io.apicurio.registry.storage.error.ReadOnlyStorageException;
+import io.apicurio.registry.storage.error.RegistryStorageException;
 import io.apicurio.registry.types.ArtifactType;
 import io.apicurio.registry.types.ContentTypes;
 import io.quarkus.arc.Arc;
@@ -39,6 +40,7 @@ import java.util.concurrent.TimeoutException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -64,6 +66,9 @@ public class SqlWriteTransactionTest {
 
     @Inject
     protected RegistryStorageContentUtils contentUtils;
+
+    @Inject
+    protected MultiCallStorageOperation multiCallOperation;
 
     protected static String uniqueId(String prefix) {
         return prefix + "-" + UUID.randomUUID();
@@ -319,6 +324,52 @@ public class SqlWriteTransactionTest {
         assertFalse(onOtherThread(() -> storage.isGroupExists(groupId)));
         assertFalse(onOtherThread(() -> storage.isArtifactExists(groupId, "a1")));
         assertEquals(0L, (long) onOtherThread(() -> countContentRows(content)));
+    }
+
+    @Test
+    void caughtFailureOfAMultiCallOperationInsideUnitOfWorkUndoesAllOfIt() throws Exception {
+        // The operation's first two calls succeed and the third fails. Each of its calls is a handle call
+        // of its own, but the savepoint covers the whole operation, so none of them is committed.
+        String groupId = uniqueId("uow-multi-call");
+        storage.createGroup(group(groupId + "-existing"));
+
+        storage.inUnitOfWork(() -> {
+            assertThrows(GroupAlreadyExistsException.class, () -> multiCallOperation.createGroups(List.of(
+                    group(groupId + "-1"), group(groupId + "-2"), group(groupId + "-existing"))));
+            storage.createGroup(group(groupId + "-after"));
+            return null;
+        });
+
+        assertFalse(onOtherThread(() -> storage.isGroupExists(groupId + "-1")));
+        assertFalse(onOtherThread(() -> storage.isGroupExists(groupId + "-2")));
+        assertTrue(onOtherThread(() -> storage.isGroupExists(groupId + "-after")));
+    }
+
+    @Test
+    void errorCaughtInsideNestedUnitOfWorkRollsBackTheWholeUnit() throws Exception {
+        String groupId = uniqueId("uow-error");
+        AssertionError error = new AssertionError("an Error, not an Exception");
+
+        RegistryStorageException failure = assertThrows(RegistryStorageException.class,
+                () -> storage.inUnitOfWork(() -> {
+                    storage.createGroup(group(groupId + "-outer"));
+                    storage.inUnitOfWork(() -> {
+                        try {
+                            storage.inUnitOfWork(() -> {
+                                storage.createGroup(group(groupId + "-inner"));
+                                throw error;
+                            });
+                        } catch (AssertionError e) {
+                            // Caught by the work: the transaction must still not commit.
+                        }
+                        return null;
+                    });
+                    return null;
+                }));
+
+        assertSame(error, failure.getCause());
+        assertFalse(onOtherThread(() -> storage.isGroupExists(groupId + "-outer")));
+        assertFalse(onOtherThread(() -> storage.isGroupExists(groupId + "-inner")));
     }
 
     @Test

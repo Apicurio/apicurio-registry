@@ -16,6 +16,7 @@ import jakarta.inject.Inject;
 @PersistenceTimeoutReadinessApply
 @StorageMetricsApply
 @Logged
+@UnitOfWorkCallApply
 public class SqlRegistryStorage extends AbstractSqlRegistryStorage {
 
     @Inject

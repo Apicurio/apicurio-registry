@@ -34,6 +34,12 @@ public final class Priorities {
          */
         public static final int CACHE = Interceptor.Priority.APPLICATION + 100; // 2100
 
+        /**
+         * Priority for {@link io.apicurio.registry.storage.impl.sql.UnitOfWorkCallInterceptor}: innermost of
+         * the storage interceptors, so the savepoint wraps only the storage method itself.
+         */
+        public static final int UNIT_OF_WORK_CALL = Interceptor.Priority.APPLICATION + 200; // 2200
+
         private Interceptors() {
         }
     }

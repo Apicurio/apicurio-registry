@@ -332,6 +332,10 @@ public abstract class AbstractHandleFactory implements HandleFactory {
     public <R> R inUnitOfWork(Supplier<R> work) {
         return withHandleNoException(handle -> {
             LocalState state = state();
+            if (state.level == 0) {
+                // This unit opened the transaction, and no statement has run in it yet.
+                useReadCommitted(state.handle.getConnection());
+            }
             int enclosingUnitLevel = state.unitLevel;
             state.unitLevel = state.level;
             try {
@@ -340,6 +344,19 @@ public abstract class AbstractHandleFactory implements HandleFactory {
                 state.unitLevel = enclosingUnitLevel;
             }
         });
+    }
+
+    /**
+     * Runs the unit's transaction at READ COMMITTED when the connection uses a stricter level (MySQL's
+     * default REPEATABLE READ). A unit catches failures and carries on: after losing a race (e.g. a create
+     * that fails with ArtifactAlreadyExistsException) it must be able to read the winner's committed rows,
+     * which a REPEATABLE READ snapshot taken earlier in the unit hides. PostgreSQL, SQL Server and H2
+     * already default to READ COMMITTED. The pool restores the connection's level when it is returned.
+     */
+    private static void useReadCommitted(Connection connection) throws SQLException {
+        if (connection.getTransactionIsolation() > Connection.TRANSACTION_READ_COMMITTED) {
+            connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+        }
     }
 
     @Override

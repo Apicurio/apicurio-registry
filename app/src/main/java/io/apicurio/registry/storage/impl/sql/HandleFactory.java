@@ -49,6 +49,10 @@ public interface HandleFactory {
      * side effects other than its handle calls. If the work catches another failure whose savepoint could
      * not be rolled back to, the unit fails and is not retried.</li>
      * </ul>
+     * A unit that opens the transaction runs it at READ COMMITTED (on MySQL, instead of the default
+     * REPEATABLE READ), so that after a caught failure such as losing a race to create a row, the work can
+     * read the rows committed by the winner.
+     * <p>
      * Outside units, handle calls behave as before. The work must stay on the calling thread.
      * <p>
      * On SQL Server, savepoints are not released (the driver does not support it): each call inside the

@@ -47,6 +47,11 @@
       <groupId>io.modelcontextprotocol.sdk</groupId>
       <artifactId>mcp-core</artifactId>
     </dependency>
+    <!-- JWS verification of signed A2A Agent Cards; the version is managed by the Quarkus BOM. -->
+    <dependency>
+      <groupId>org.bitbucket.b_c</groupId>
+      <artifactId>jose4j</artifactId>
+    </dependency>
 
 <!-- Test Only -->
     <!-- Shared test base classes, profiles and resources of the app module -->
@@ -333,6 +338,9 @@
       </resource>
     </resources>
     <testResources>
+      <testResource>
+        <directory>src/test/resources</directory>
+      </testResource>
       <!-- Quarkus reads META-INF/web.xml only from the root application archive; in this module's
            tests that is the agents module, so its tests need the same filters and servlet as the server. -->
       <testResource>

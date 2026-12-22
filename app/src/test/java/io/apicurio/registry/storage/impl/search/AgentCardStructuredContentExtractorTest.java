@@ -1,5 +1,7 @@
 package io.apicurio.registry.storage.impl.search;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -304,5 +306,63 @@ class AgentCardStructuredContentExtractorTest {
         List<StructuredElement> elements = extractor.extract(ContentHandle.create(agentCard));
 
         assertEquals(0, elements.size());
+    }
+
+    @Test
+    void testExtractClaimedSignerKids() {
+        // Protected headers: {"alg":"ES256","typ":"JOSE","kid":"key-1"}, the same kid again,
+        // {"alg":"ES256","kid":"Key:Two"}, {"alg":"ES256"} (no kid), and two malformed values.
+        String agentCard = """
+                {
+                  "name": "Signed Agent",
+                  "signatures": [
+                    { "protected": "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpPU0UiLCJraWQiOiJrZXktMSJ9", "signature": "AA" },
+                    { "protected": "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpPU0UiLCJraWQiOiJrZXktMSJ9", "signature": "AB" },
+                    { "protected": "eyJhbGciOiJFUzI1NiIsImtpZCI6IktleTpUd28ifQ", "signature": "AC" },
+                    { "protected": "eyJhbGciOiJFUzI1NiJ9", "signature": "AD" },
+                    { "protected": "not base64 !", "signature": "AE" },
+                    { "protected": 42, "signature": "AF" }
+                  ]
+                }
+                """;
+
+        List<StructuredElement> signers = extractor.extract(ContentHandle.create(agentCard)).stream()
+                .filter(e -> e.kind().equals("signer")).toList();
+
+        assertEquals(List.of(new StructuredElement("signer", "key-1"), new StructuredElement("signer", "Key:Two")),
+                signers);
+    }
+
+    @Test
+    void testExtractClaimedJkuSignerIdentities() {
+        // Protected headers: {"alg":"ES256","kid":"key-1","jku":"https://keys.example.com/jwks.json"},
+        // {"alg":"ES256","kid":"key-1","jku":"https://other.example.com/jwks.json#frag"} and
+        // {"alg":"ES256","kid":"key-2"} (no jku).
+        String agentCard = """
+                {
+                  "name": "Signed Agent",
+                  "signatures": [
+                    { "protected": "%s", "signature": "AA" },
+                    { "protected": "%s", "signature": "AB" },
+                    { "protected": "%s", "signature": "AC" }
+                  ]
+                }
+                """.formatted(
+                encode("{\"alg\":\"ES256\",\"kid\":\"key-1\",\"jku\":\"https://keys.example.com/jwks.json\"}"),
+                encode("{\"alg\":\"ES256\",\"kid\":\"key-1\",\"jku\":\"https://other.example.com/jwks.json#frag\"}"),
+                encode("{\"alg\":\"ES256\",\"kid\":\"key-2\"}"));
+
+        List<StructuredElement> elements = extractor.extract(ContentHandle.create(agentCard));
+
+        assertEquals(List.of(new StructuredElement("signer", "key-1"), new StructuredElement("signer", "key-2")),
+                elements.stream().filter(e -> e.kind().equals("signer")).toList());
+        assertEquals(List.of(new StructuredElement("signer-jku", "https://keys.example.com/jwks.json#key-1"),
+                new StructuredElement("signer-jku", "https://other.example.com/jwks.json#key-1")),
+                elements.stream().filter(e -> e.kind().equals("signer-jku")).toList());
+    }
+
+    private static String encode(String header) {
+        return Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(header.getBytes(StandardCharsets.UTF_8));
     }
 }

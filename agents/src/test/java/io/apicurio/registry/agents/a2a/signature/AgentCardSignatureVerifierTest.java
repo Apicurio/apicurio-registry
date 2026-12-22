@@ -15,10 +15,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -297,6 +299,65 @@ class AgentCardSignatureVerifierTest {
         assertEquals(List.of(outcome(0, "unknown", Failure.UNKNOWN_KEY),
                 outcome(1, "trusted", null)), brief(result));
         assertEquals(List.of("trusted"), kids(result));
+    }
+
+    @Test
+    void atMostMaxSignaturesAreVerified() {
+        PublicJsonWebKey key = TestCardSigner.generateKey("ES256", "key-1");
+        String atLimit = CARD;
+        for (int i = 0; i < AgentCardSignatureVerifier.MAX_SIGNATURES; i++) {
+            atLimit = TestCardSigner.sign(atLimit, key, "ES256");
+        }
+        AtomicInteger lookups = new AtomicInteger();
+        AgentCardSignatureVerifier.KeyLookup counting = (kid, jku) -> {
+            lookups.incrementAndGet();
+            return lookup(publicOnly(key)).keys(kid, jku);
+        };
+
+        Result accepted = AgentCardSignatureVerifier.verify(atLimit, counting, DEFAULT_ALGS);
+        assertEquals(16, accepted.outcomes().size());
+        assertTrue(accepted.outcomes().stream().allMatch(SignatureOutcome::verified));
+
+        lookups.set(0);
+        Result rejected = AgentCardSignatureVerifier.verify(TestCardSigner.sign(atLimit, key, "ES256"), counting,
+                DEFAULT_ALGS);
+
+        assertTrue(rejected.signed());
+        assertEquals(List.of(outcome(16, null, Failure.TOO_MANY_SIGNATURES)), brief(rejected));
+        assertFalse(rejected.anyVerified());
+        assertEquals(0, lookups.get());
+    }
+
+    @Test
+    void atMostMaxDistinctJkusAreLookedUp() {
+        PublicJsonWebKey key = TestCardSigner.generateKey("ES256", "key-1");
+        String atLimit = CARD;
+        for (int i = 0; i < AgentCardSignatureVerifier.MAX_JKUS; i++) {
+            atLimit = TestCardSigner.sign(atLimit, key, "ES256",
+                    header("alg", "ES256", "typ", "JOSE", "kid", "key-1", "jku", "https://k" + i + ".example.com/jwks"));
+        }
+        // A jku already named does not count again.
+        atLimit = TestCardSigner.sign(atLimit, key, "ES256",
+                header("alg", "ES256", "typ", "JOSE", "kid", "key-1", "jku", "https://k0.example.com/jwks"));
+        Set<String> looked = new HashSet<>();
+        AgentCardSignatureVerifier.KeyLookup recording = (kid, jku) -> {
+            looked.add(jku);
+            return lookup(publicOnly(key)).keys(kid, jku);
+        };
+
+        Result accepted = AgentCardSignatureVerifier.verify(atLimit, recording, DEFAULT_ALGS);
+        assertEquals(5, accepted.outcomes().size());
+        assertTrue(accepted.anyVerified());
+        assertEquals(4, looked.size());
+
+        looked.clear();
+        String overLimit = TestCardSigner.sign(atLimit, key, "ES256",
+                header("alg", "ES256", "typ", "JOSE", "kid", "key-1", "jku", "https://k4.example.com/jwks"));
+        Result rejected = AgentCardSignatureVerifier.verify(overLimit, recording, DEFAULT_ALGS);
+
+        assertEquals(List.of(outcome(5, null, Failure.TOO_MANY_JKUS)), brief(rejected));
+        assertFalse(rejected.anyVerified());
+        assertEquals(Set.of(), looked);
     }
 
     @Test

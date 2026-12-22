@@ -54,6 +54,24 @@ class JsonCanonicalizerTest {
         assertEquals(expected, JsonCanonicalizer.formatNumber(value));
     }
 
+    /** Whole numbers below 2^53 take a shortcut; around it, the output must not change. */
+    @ParameterizedTest(name = "{0} -> {1}")
+    @CsvSource({
+            "1, 1",
+            "-1, -1",
+            "42, 42",
+            "1000000000000000, 1000000000000000",
+            "9007199254740991, 9007199254740991",
+            "-9007199254740991, -9007199254740991",
+            "9007199254740992, 9007199254740992",
+            "0.5, 0.5",
+            "-2.5, -2.5",
+            "1e21, 1e+21"
+    })
+    void wholeNumbersBelowTwoToThe53(double value, String expected) {
+        assertEquals(expected, JsonCanonicalizer.formatNumber(value));
+    }
+
     @ParameterizedTest(name = "{0}")
     @CsvSource({ "7fffffffffffffff", "7ff0000000000000", "fff0000000000000" })
     void appendixBRefusesNaNAndInfinity(String ieee754Hex) {

@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -29,6 +30,8 @@ public final class JsonCanonicalizer {
 
     /** Containers nested deeper than this are refused, so hostile input cannot exhaust the stack. */
     public static final int MAX_DEPTH = 64;
+
+    private static final double TWO_TO_THE_53 = 0x1p53;
 
     private static final ObjectMapper STRICT_MAPPER = JsonMapper.builder()
             .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
@@ -152,7 +155,7 @@ public final class JsonCanonicalizer {
                     break;
                 default:
                     if (c < 0x20) {
-                        out.append(String.format("\\u%04x", (int) c));
+                        out.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
                     } else {
                         out.append(c);
                     }
@@ -172,6 +175,11 @@ public final class JsonCanonicalizer {
         }
         if (value == 0) {
             return "0";
+        }
+        // Whole numbers below 2^53 are exact in a double and print as their digits: skip the search for
+        // the shortest decimal, the common case (versions, counts, ports) and the costly one otherwise.
+        if (Math.abs(value) < TWO_TO_THE_53 && value == Math.rint(value)) {
+            return Long.toString((long) value);
         }
         if (value < 0) {
             return "-" + formatNumber(-value);

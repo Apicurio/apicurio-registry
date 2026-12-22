@@ -285,7 +285,7 @@ if [ "$USE_DEV_MODE" = "true" ]; then
     if ! curl -sf "${REGISTRY_MANAGEMENT_URL}/health/live" > /dev/null 2>&1; then
         print_error "Registry is not running at ${REGISTRY_URL}"
         print_info "In dev mode, you need to start Registry manually:"
-        print_info "cd app & mvn quarkus:dev -Dapicurio.rest.mutability.artifact-version-content.enabled=true"
+        print_info "cd quarkus-app && mvn quarkus:dev -Dapicurio.rest.mutability.artifact-version-content.enabled=true"
         exit 1
     fi
     print_success "Registry is running"

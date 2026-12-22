@@ -112,12 +112,12 @@ add outside the registry.
 |---|---|---|
 | REST | [`GroupsResourceImpl`](../app/src/main/java/io/apicurio/registry/rest/v3/impl/GroupsResourceImpl.java) (`syncAgentInventory`) | Authorization, audit, dispatch |
 | Extension point | [`AgentInventorySyncHandler`](../app/src/main/java/io/apicurio/registry/extensions/AgentInventorySyncHandler.java) | Core-to-agents boundary |
-| Reconciliation | [`AgentInventorySyncService`](../app/src/main/java/io/apicurio/registry/agents/inventory/AgentInventorySyncService.java) | Statuses, missing detection, tool import |
-| Ownership | [`AgentInventoryLabels`](../app/src/main/java/io/apicurio/registry/agents/inventory/AgentInventoryLabels.java) | Reserved labels |
-| Sources | [`InventorySource`](../app/src/main/java/io/apicurio/registry/agents/inventory/InventorySource.java), [`KubernetesInventory`](../app/src/main/java/io/apicurio/registry/agents/inventory/KubernetesInventory.java), [`KubernetesMcpServerSource`](../app/src/main/java/io/apicurio/registry/agents/inventory/KubernetesMcpServerSource.java), [`KubernetesAgentCardSource`](../app/src/main/java/io/apicurio/registry/agents/inventory/KubernetesAgentCardSource.java), [`GoogleAgentRegistrySource`](../app/src/main/java/io/apicurio/registry/agents/inventory/GoogleAgentRegistrySource.java) | Listing and mapping |
-| Mapping | [`AgentCards`](../app/src/main/java/io/apicurio/registry/agents/inventory/AgentCards.java), [`InventoryItem`](../app/src/main/java/io/apicurio/registry/agents/inventory/InventoryItem.java) | A2A normalization; item model |
-| Errors, headers | [`InventorySourceException`](../app/src/main/java/io/apicurio/registry/agents/inventory/InventorySourceException.java), [`OutboundHeaders`](../app/src/main/java/io/apicurio/registry/agents/OutboundHeaders.java) | Fixed messages; header validation |
-| Configuration | [`AgentInventoryConfig`](../app/src/main/java/io/apicurio/registry/agents/inventory/AgentInventoryConfig.java) | Properties above |
+| Reconciliation | [`AgentInventorySyncService`](../agents/src/main/java/io/apicurio/registry/agents/inventory/AgentInventorySyncService.java) | Statuses, missing detection, tool import |
+| Ownership | [`AgentInventoryLabels`](../agents/src/main/java/io/apicurio/registry/agents/inventory/AgentInventoryLabels.java) | Reserved labels |
+| Sources | [`InventorySource`](../agents/src/main/java/io/apicurio/registry/agents/inventory/InventorySource.java), [`KubernetesInventory`](../agents/src/main/java/io/apicurio/registry/agents/inventory/KubernetesInventory.java), [`KubernetesMcpServerSource`](../agents/src/main/java/io/apicurio/registry/agents/inventory/KubernetesMcpServerSource.java), [`KubernetesAgentCardSource`](../agents/src/main/java/io/apicurio/registry/agents/inventory/KubernetesAgentCardSource.java), [`GoogleAgentRegistrySource`](../agents/src/main/java/io/apicurio/registry/agents/inventory/GoogleAgentRegistrySource.java) | Listing and mapping |
+| Mapping | [`AgentCards`](../agents/src/main/java/io/apicurio/registry/agents/inventory/AgentCards.java), [`InventoryItem`](../agents/src/main/java/io/apicurio/registry/agents/inventory/InventoryItem.java) | A2A normalization; item model |
+| Errors, headers | [`InventorySourceException`](../agents/src/main/java/io/apicurio/registry/agents/inventory/InventorySourceException.java), [`OutboundHeaders`](../agents/src/main/java/io/apicurio/registry/agents/OutboundHeaders.java) | Fixed messages; header validation |
+| Configuration | [`AgentInventoryConfig`](../agents/src/main/java/io/apicurio/registry/agents/inventory/AgentInventoryConfig.java) | Properties above |
 
 ## Limitations and open work
 
@@ -169,7 +169,7 @@ add outside the registry.
 | Outbound headers | `OutboundHeadersTest` (app) |
 
 ```bash
-./mvnw test -pl app -Dtest='AgentInventory*Test,InventoryMappingTest,OutboundHeadersTest'
+./mvnw test -pl agents -Dtest='AgentInventory*Test,InventoryMappingTest,OutboundHeadersTest'
 ```
 
 ## History

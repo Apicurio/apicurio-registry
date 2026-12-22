@@ -33,7 +33,7 @@ public class KafkaSqlAuth {
 
         if (clientSecret.isValid()) {
             getKafkaSqlAuthSpec(primary)
-                    .filter(KafkaSqlAuthSpec::getEnabled)
+                    .filter(auth -> Boolean.TRUE.equals(auth.getEnabled()))
                     .ifPresent(kafkaSqlAuthSpec -> {
                         addEnvVar(env, APICURIO_KAFKASQL_SECURITY_SASL_ENABLED, kafkaSqlAuthSpec.getEnabled().toString());
                         addEnvVar(env, APICURIO_KAFKASQL_SECURITY_SASL_MECHANISM, kafkaSqlAuthSpec.getMechanism());

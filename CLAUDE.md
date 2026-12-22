@@ -100,6 +100,7 @@ Full contribution guidelines are in [CONTRIBUTING.md](CONTRIBUTING.md).
 - [ ] **Don't assume APIs exist** — before proposing a system property, annotation parameter, or config mechanism, verify it actually works by checking the library source. Hallucinated flags (e.g., `-Dawaitility.defaultTimeout`) waste review cycles.
 - [ ] **No redundant guards** — don't add null checks for methods that already handle null (e.g., `Boolean.parseBoolean(null)` returns `false`). Don't call the same method twice when caching the result suffices.
 - [ ] Don't change default config values unless that is the explicit goal of the PR.
+- [ ] **Upgrade impact** — if users who upgrade will notice the change (REST or serdes behavior, CRD fields, deprecated properties or changed defaults, database upgrades that change data or add constraints, abstract methods on SPIs implemented outside Registry, stricter limits or validation), add an entry to the version's upgrade page (e.g. `assembly-upgrading-to-3-4.adoc`) in the same PR. See `docs/dev/compatibility.md` and `.claude/rules/upgrade-impact.md`.
 - [ ] Use Fabric8 Kubernetes client API idiomatically (`ex.getStatus().getReason()`, not `ex.getMessage().contains(...)`).
 - [ ] No `synchronized` in reactive/async code paths (`Uni<>`, Mutiny) — use `AtomicReference` + CAS or framework-provided mechanisms.
 
@@ -127,9 +128,10 @@ Full contribution guidelines are in [CONTRIBUTING.md](CONTRIBUTING.md).
 - Integration tests need running infrastructure (use testcontainers or profiles)
 - `APICURIO_STORAGE_SQL_KIND` selects the SQL dialect (postgresql, mysql, mssql)
 - Agent registry code (A2A, MCP tools and MCP Registry, AI Catalog, ARD, prompt rendering) lives in
-  `io.apicurio.registry.agents..` (app) and `schema-util/agents`. Core must not reference it: reach it
-  through `io.apicurio.registry.extensions` instead. `AgentsBoundaryTest` (ArchUnit) fails the build
-  otherwise.
+  `io.apicurio.registry.agents..` in the `agents` module and in `schema-util/agents`. `app` must not
+  reference it: reach it through `io.apicurio.registry.extensions` instead. Maven rejects compile-time
+  references, and `AgentsBoundaryTest` (ArchUnit, in `agents`) catches the rest. The runnable server is
+  built by `quarkus-app`, which combines `app` and `agents` (see "Server modules" in DEVELOPING.md).
 - New components must be wired into the Verify → Decide → Verification Gate CI pipeline, not standalone workflows. A standalone workflow that doesn't block merges is an incomplete integration.
 
 ## Claude Code Configuration

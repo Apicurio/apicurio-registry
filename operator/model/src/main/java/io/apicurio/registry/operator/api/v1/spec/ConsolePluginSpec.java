@@ -32,7 +32,9 @@ public class ConsolePluginSpec {
 
     /**
      * Indicates whether the operator should deploy the OpenShift Console Plugin component. Defaults to
-     * <code>false</code>.
+     * <code>false</code>. Requires operator-level opt-in
+     * (<code>apicurio.operator.console-plugin.enabled=true</code>) and the CR to reside in an allowed
+     * namespace.
      */
     @JsonProperty("enabled")
     @JsonPropertyDescription("""

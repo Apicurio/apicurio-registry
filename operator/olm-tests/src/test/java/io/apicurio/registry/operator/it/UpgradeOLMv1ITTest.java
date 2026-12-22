@@ -188,6 +188,17 @@ public class UpgradeOLMv1ITTest implements OperatorTestContext {
                     entry.getVersion(), rollingChannel(), MIN_OLM_V1_OPERATOR_VERSION);
             return false;
         }
+        // OLM v1 upgrades only to a direct successor of the installed version. Once a release of
+        // this minor is in the channel (for example 3.3.6 -> 3.4.0 -> 3.4.1-snapshot), the head is
+        // not a direct successor of the previous minor's release, so the upgrade cannot happen in
+        // one step; the hop across minors is then between two releases, not to this build.
+        var previous = catalog.getPreviousEntry(rollingChannel());
+        if (previous == null || !previous.getVersion().isEqualTo(entry.getVersion())) {
+            log.info("Condition not met: cross-minor entry {} in {} is not the direct predecessor of the "
+                    + "head ({}), so OLM v1 cannot upgrade from it in one step",
+                    entry.getVersion(), rollingChannel(), previous == null ? null : previous.getVersion());
+            return false;
+        }
         return true;
     }
 

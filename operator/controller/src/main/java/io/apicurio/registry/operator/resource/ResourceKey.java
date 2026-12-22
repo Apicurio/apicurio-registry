@@ -1,6 +1,8 @@
 package io.apicurio.registry.operator.resource;
 
 import io.apicurio.registry.operator.api.v1.ApicurioRegistry3;
+import io.fabric8.kubernetes.api.model.Secret;
+import io.fabric8.kubernetes.api.model.PersistentVolumeClaim;
 import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.api.model.ServiceAccount;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
@@ -39,6 +41,8 @@ public class ResourceKey<R> {
     public static final String APP_ROLE_ID = "AppRoleResource";
     public static final String APP_ROLE_BINDING_ID = "AppRoleBindingResource";
     public static final String GITOPS_SSH_SERVICE_ID = "GitOpsSshServiceResource";
+    public static final String GITOPS_VALIDATE_HMAC_SECRET_ID = "GitOpsValidateHmacSecretResource";
+    public static final String GITOPS_PERSISTENT_VOLUME_CLAIM_ID = "GitOpsPersistentVolumeClaimResource";
 
     public static final String CONSOLE_PLUGIN_DEPLOYMENT_ID = "ConsolePluginDeploymentResource";
     public static final String CONSOLE_PLUGIN_SERVICE_ID = "ConsolePluginServiceResource";
@@ -71,6 +75,9 @@ public class ResourceKey<R> {
     public static final ResourceKey<Role> APP_ROLE_KEY = new ResourceKey<>(APP_ROLE_ID, Role.class, COMPONENT_APP, null);
 
     public static final ResourceKey<RoleBinding> APP_ROLE_BINDING_KEY = new ResourceKey<>(APP_ROLE_BINDING_ID, RoleBinding.class, COMPONENT_APP, null);
+
+    public static final ResourceKey<Secret> GITOPS_VALIDATE_HMAC_SECRET_KEY = new ResourceKey<>(GITOPS_VALIDATE_HMAC_SECRET_ID, Secret.class, COMPONENT_APP, null);
+    public static final ResourceKey<PersistentVolumeClaim> GITOPS_PERSISTENT_VOLUME_CLAIM_KEY = new ResourceKey<>(GITOPS_PERSISTENT_VOLUME_CLAIM_ID, PersistentVolumeClaim.class, COMPONENT_APP, null);
 
     // ===== Registry UI
 

@@ -617,17 +617,17 @@ public class SqlVersionRepository {
         // ENABLED head of 'latest', a draft only joins 'drafts'. If that changes, update
         // createArtifact/indexNewVersionBeforeGlobalIdRaw too (StructuredContentSearchTest fails).
         if (isDraft) {
-            branchRepository.createOrUpdateBranchRaw(handle, gav, BranchId.DRAFTS, true);
+            branchRepository.createOrUpdateBranchRaw(handle, gav, BranchId.DRAFTS, true, firstVersion);
         } else {
-            branchRepository.createOrUpdateBranchRaw(handle, gav, BranchId.LATEST, true);
-            branchRepository.createOrUpdateSemverBranchesRaw(handle, gav);
+            branchRepository.createOrUpdateBranchRaw(handle, gav, BranchId.LATEST, true, firstVersion);
+            branchRepository.createOrUpdateSemverBranchesRaw(handle, gav, firstVersion);
         }
 
         // Create any user defined branches
         if (branches != null && !branches.isEmpty()) {
             branches.forEach(branch -> {
                 BranchId branchId = new BranchId(branch);
-                branchRepository.createOrUpdateBranchRaw(handle, gav, branchId, false);
+                branchRepository.createOrUpdateBranchRaw(handle, gav, branchId, false, firstVersion);
             });
         }
 

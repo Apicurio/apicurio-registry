@@ -4,7 +4,9 @@
 - **Decision date:** 2026-11-12.
 - **Author:** Apicurio Registry maintainers.
 - **Tracking:** [#11079](https://github.com/Apicurio/apicurio-registry/issues/11079) and
-  [#11080](https://github.com/Apicurio/apicurio-registry/issues/11080) (both fixed).
+  [#11080](https://github.com/Apicurio/apicurio-registry/issues/11080), fixed by
+  [#11175](https://github.com/Apicurio/apicurio-registry/pull/11175); no longer listed under
+  "Limitations and open work" below.
 - **Scope:** How the registry stores its data: the storage variants, how one is selected, the
   decorator chain around it, and what each variant guarantees (consistency, replicas, upgrades,
   read-only behaviour, events). Search indexing, events and caching details have their own records;
@@ -84,7 +86,8 @@ refuses writes, so every change goes through the source's own review.
 
 ### GitOps and KubernetesOps
 
-- Data is a set of files with a `$type` (`registry-v0`, `group-v0`, `artifact-v0`, `content-v0`);
+- Data is a set of files with a `$type` (`registry-v1`, `group-v1`, `artifact-v1`, `content-v1`;
+  the format versions and their lifecycle are in [ADR-0029](0029-gitops-data-format-versions.md));
   a file is loaded by registries whose `apicurio.polling-storage.id` is in its `registryIds`.
 - GitOps reads a local checkout (`apicurio.gitops.workspace`, one or several repositories) and never
   fetches; a sidecar or a volume keeps it current. KubernetesOps lists labelled ConfigMaps in a
@@ -94,7 +97,8 @@ refuses writes, so every change goes through the source's own review.
   two databases (blue/green), validated with the registry's rules, and published by switching. A
   failed load keeps the last good data and is reported (`GET /admin/gitops/status`).
 - IDs are deterministic (SHA-256 of content, and of coordinates), so replicas and restarts agree.
-- Both are experimental: they need `apicurio.features.experimental.enabled`.
+- GitOps is supported since 3.4.0. KubernetesOps is experimental: it needs
+  `apicurio.features.experimental.enabled`.
 
 ### Behaviour across storage variants
 
@@ -139,7 +143,7 @@ refuses writes, so every change goes through the source's own review.
 
 1. KafkaSQL replicas are eventually consistent: a client may not read its write on another replica.
 2. Every KafkaSQL start replays the journal; startup time grows with it unless snapshots are used.
-3. GitOps and KubernetesOps are experimental; KubernetesOps has no status endpoint.
+3. KubernetesOps is experimental and has no status endpoint; GitOps is a supported feature.
 
 ## Alternatives
 

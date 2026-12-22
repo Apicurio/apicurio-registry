@@ -49,15 +49,23 @@ class FakeRegistry(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    @staticmethod
+    def display_name(body):
+        content = body["firstVersion"]["content"]["content"]
+        try:
+            parsed = json.loads(content)
+        except json.JSONDecodeError:
+            # Non-JSON artifacts (SKILL.md) use the frontmatter name, which is the artifact ID.
+            return body["artifactId"]
+        return parsed.get("title") or parsed["name"]
+
     def do_GET(self):
         if self.path == "/apis/registry/v3/system/info":
             self.reply(200, {"name": "fake"})
         elif self.path == "/.well-known/ard.json":
             names = FakeRegistry.published_names
             if names is None:
-                names = [json.loads(c["firstVersion"]["content"]["content"]).get("title")
-                         or json.loads(c["firstVersion"]["content"]["content"])["name"]
-                         for _, c in FakeRegistry.created]
+                names = [self.display_name(body) for _, body in FakeRegistry.created]
             self.reply(200, {"entries": [{"displayName": n} for n in names]})
         else:
             self.reply(404, {})
@@ -121,6 +129,8 @@ class ArdConformanceRunnerTest(unittest.TestCase):
             artifact = next(a for a in index["artifacts"] if a["artifactId"] == body["artifactId"])
             self.assertEqual(body["artifactType"], artifact["artifactType"])
             self.assertEqual(body["firstVersion"]["content"]["content"], (SEED_DIR / artifact["file"]).read_text())
+            self.assertEqual(body["firstVersion"]["content"]["contentType"],
+                             artifact.get("contentType", "application/json"))
         self.assertEqual(self.cli_calls(), [["manifest", f"{self.url}/.well-known/ard.json"],
                                             ["registry", f"{self.url}/.well-known/ard"]])
         report = self.report.read_text()
@@ -248,10 +258,19 @@ class SeedContentTest(unittest.TestCase):
     def test_index_matches_seed_files(self):
         index = json.loads((SEED_DIR / "seed.json").read_text())
         files = {a["file"] for a in index["artifacts"]}
-        self.assertEqual(files, {p.name for p in SEED_DIR.glob("*.json")} - {"seed.json"})
-        self.assertEqual(sorted(a["artifactType"] for a in index["artifacts"]), ["AGENT_CARD"] * 4 + ["MCP_TOOL"])
+        self.assertEqual(files, {p.name for p in SEED_DIR.iterdir()
+                                 if p.is_file() and p.name != "seed.json"})
+        self.assertEqual(sorted(a["artifactType"] for a in index["artifacts"]),
+                         ["AGENT_CARD"] * 4 + ["MCP_TOOL", "SKILL"])
         for artifact in index["artifacts"]:
-            content = json.loads((SEED_DIR / artifact["file"]).read_text())
+            raw = (SEED_DIR / artifact["file"]).read_text()
+            if artifact["artifactType"] == "SKILL":
+                # SKILL.md: the frontmatter name is the display name used by discovery.
+                frontmatter = raw.split("---\n")[1]
+                fields = dict(line.split(": ", 1) for line in frontmatter.splitlines() if ": " in line)
+                self.assertEqual(fields["name"], artifact["name"])
+                continue
+            content = json.loads(raw)
             # The published-content check compares against these names.
             self.assertEqual(content.get("title", content["name"]), artifact["name"])
             if artifact["artifactType"] == "AGENT_CARD":

@@ -103,12 +103,12 @@ part "Step 4: plain HTTP: redirected (registry) or off (registry-mtls)"
 check "registry, plain HTTP: 301" 301 "$(code "$REGISTRY_HTTP$V3/system/info")"
 location=$(curl -s -o /dev/null -w '%{redirect_url}' "$REGISTRY_HTTP$V3/system/info" || true)
 check "... to the HTTPS URL" "https://localhost:8443$V3/system/info" "$location"
-check "registry-mtls, plain HTTP inside its container: connection refused (exit 7)" 7 \
-  "$(docker compose exec -T registry-mtls sh -c 'curl -s -o /dev/null http://localhost:8080/apis/registry/v3/system/info; echo $?' | tr -d '\r')"
-check "registry-mtls, HTTPS inside its container: 200" 200 \
-  "$(docker compose exec -T registry-mtls curl -s -o /dev/null -w '%{http_code}' --cacert /certs/ca-cert.pem https://localhost:8443/apis/registry/v3/system/info)"
+check "registry-mtls, plain HTTP inside the compose network: connection refused (exit 7)" 7 \
+  "$(docker compose exec -T mtls-proxy sh -c 'curl -s -o /dev/null http://registry-mtls:8080/apis/registry/v3/system/info; echo $?' | tr -d '\r')"
+check "registry-mtls, HTTPS inside the compose network: 200" 200 \
+  "$(docker compose exec -T mtls-proxy curl -s -o /dev/null -w '%{http_code}' --cacert /certs/ca-cert.pem https://registry-mtls:8443/apis/registry/v3/system/info)"
 check "the management port (health, metrics) serves HTTPS too: 200" 200 \
-  "$(docker compose exec -T registry curl -s -o /dev/null -w '%{http_code}' --cacert /certs/ca-cert.pem https://localhost:9000/health/ready)"
+  "$(docker compose exec -T mtls-proxy curl -s -o /dev/null -w '%{http_code}' --cacert /certs/ca-cert.pem https://registry:9000/health/ready)"
 
 # ------------------------------------------------------------------------------ step 5
 part "Step 5: mutual TLS (mtls-proxy -> registry-mtls)"

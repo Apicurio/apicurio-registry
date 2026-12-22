@@ -28,8 +28,16 @@ For non-security issues, please use
 
 ## Supported Versions
 
-Depending on the severity of the vulnerability, the project provides the fix either as a
-patch release of the current minor release or in the next minor release.
+| Version | Supported |
+|---|---|
+| 3.3 (LTS) | Yes, until six months after the next LTS version (3.7) is released |
+| Latest minor version (non-LTS) | Yes, until the next minor version is released |
+| 3.2 and earlier | No. Upgrade to 3.3, the current LTS version |
+
+Depending on the severity of the vulnerability, the project provides the fix as a patch release
+of the supported versions or in the next minor release. See the
+[versioning and support policy](docs/modules/ROOT/pages/getting-started/assembly-versioning-support-policy.adoc)
+for details.
 
 ## Published Security Advisories
 

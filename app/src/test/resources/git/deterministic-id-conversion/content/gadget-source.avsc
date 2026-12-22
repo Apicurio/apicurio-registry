@@ -1,0 +1,9 @@
+{
+  "type": "record",
+  "name": "Gadget",
+  "namespace": "com.example",
+  "fields": [
+    { "name": "id", "type": "string" },
+    { "name": "count", "type": "int" }
+  ]
+}

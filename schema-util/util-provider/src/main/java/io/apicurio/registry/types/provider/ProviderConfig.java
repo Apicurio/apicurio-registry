@@ -11,6 +11,7 @@ import io.apicurio.registry.content.canon.NoOpContentCanonicalizer;
 import io.apicurio.registry.content.dereference.ContentDereferencer;
 import io.apicurio.registry.content.dereference.NoopContentDereferencer;
 import io.apicurio.registry.content.extract.ContentExtractor;
+import io.apicurio.registry.content.extract.ContentNameResolver;
 import io.apicurio.registry.content.extract.NoopContentExtractor;
 import io.apicurio.registry.content.extract.NoopStructuredContentExtractor;
 import io.apicurio.registry.content.extract.StructuredContentExtractor;
@@ -35,6 +36,7 @@ public final class ProviderConfig {
     private final Set<String> contentTypes;
     private final Set<String> fileExtensions;
     private final boolean supportsReferencesWithContext;
+    private final Supplier<ContentNameResolver> contentNameResolver;
     private final Supplier<ContentAccepter> accepter;
     private final Supplier<CompatibilityChecker> compatibilityChecker;
     private final Supplier<ContentCanonicalizer> canonicalizer;
@@ -49,6 +51,7 @@ public final class ProviderConfig {
         this.contentTypes = builder.contentTypes;
         this.fileExtensions = builder.fileExtensions;
         this.supportsReferencesWithContext = builder.supportsReferencesWithContext;
+        this.contentNameResolver = builder.contentNameResolver;
         this.accepter = builder.accepter;
         this.compatibilityChecker = builder.compatibilityChecker;
         this.canonicalizer = builder.canonicalizer;
@@ -85,6 +88,16 @@ public final class ProviderConfig {
      */
     public boolean supportsReferencesWithContext() {
         return supportsReferencesWithContext;
+    }
+
+    /**
+     * Returns the configured content name resolver, or {@code null} when the artifact ID is not bound to the
+     * content.
+     *
+     * @return the content name resolver supplier, or {@code null}
+     */
+    public Supplier<ContentNameResolver> getContentNameResolver() {
+        return contentNameResolver;
     }
 
     /**
@@ -175,6 +188,7 @@ public final class ProviderConfig {
         private Set<String> contentTypes = Set.of();
         private Set<String> fileExtensions = Set.of();
         private boolean supportsReferencesWithContext = false;
+        private Supplier<ContentNameResolver> contentNameResolver = null;
         private Supplier<ContentAccepter> accepter = () -> NoOpContentAccepter.INSTANCE;
         private Supplier<CompatibilityChecker> compatibilityChecker = () -> NoopCompatibilityChecker.INSTANCE;
         private Supplier<ContentCanonicalizer> canonicalizer = () -> NoOpContentCanonicalizer.INSTANCE;
@@ -215,6 +229,18 @@ public final class ProviderConfig {
          */
         public Builder supportsReferencesWithContext(boolean supports) {
             this.supportsReferencesWithContext = supports;
+            return this;
+        }
+
+        /**
+         * Binds the artifact ID to the name that the content declares, as resolved by the given resolver.
+         *
+         * @param resolver the content name resolver supplier
+         * @return this builder
+         * @see ArtifactTypeUtilProvider#getContentNameResolver()
+         */
+        public Builder contentNameResolver(Supplier<ContentNameResolver> resolver) {
+            this.contentNameResolver = resolver;
             return this;
         }
 

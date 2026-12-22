@@ -17,6 +17,7 @@ import io.apicurio.registry.operator.feat.SearchIndex;
 import io.apicurio.registry.operator.feat.SqlStorage;
 import io.apicurio.registry.operator.feat.TLS;
 import io.apicurio.registry.operator.feat.security.Auth;
+import io.apicurio.registry.operator.resource.RegistryDeploymentResource;
 import io.apicurio.registry.operator.status.ReadyConditionManager;
 import io.apicurio.registry.operator.status.StatusManager;
 import io.apicurio.registry.operator.utils.JavaOptsAppend;
@@ -28,7 +29,6 @@ import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.client.dsl.base.PatchContext;
 import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
-import io.javaoperatorsdk.operator.processing.dependent.kubernetes.CRUDKubernetesDependentResource;
 import io.javaoperatorsdk.operator.processing.dependent.kubernetes.KubernetesDependent;
 import io.javaoperatorsdk.operator.processing.event.ResourceID;
 import org.slf4j.Logger;
@@ -47,12 +47,12 @@ import static java.util.Objects.requireNonNull;
 import static java.util.Optional.ofNullable;
 
 @KubernetesDependent
-public class AppDeploymentResource extends CRUDKubernetesDependentResource<Deployment, ApicurioRegistry3> {
+public class AppDeploymentResource extends RegistryDeploymentResource {
 
     private static final Logger log = LoggerFactory.getLogger(AppDeploymentResource.class);
 
     public AppDeploymentResource() {
-        super(Deployment.class);
+        super(ApicurioRegistry3Spec::getApp);
     }
 
     @Override

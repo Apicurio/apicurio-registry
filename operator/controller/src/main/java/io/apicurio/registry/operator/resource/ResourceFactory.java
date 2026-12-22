@@ -83,7 +83,7 @@ public class ResourceFactory {
                         .recordError("Both spec.%s.replicas and spec.%s.autoscaling are configured. "
                                 + "The replicas field will be ignored when autoscaling is enabled.", component, component);
             }
-            // Omit spec.replicas from server-side apply so the HPA owns the replica count.
+            // RegistryDeploymentResource hands off ownership before applying this omission.
             return null;
         }
         return replicas.orElse(DEFAULT_REPLICAS);

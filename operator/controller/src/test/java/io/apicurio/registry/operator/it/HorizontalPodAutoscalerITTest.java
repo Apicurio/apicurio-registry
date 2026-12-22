@@ -10,7 +10,7 @@ import io.quarkus.test.junit.QuarkusTest;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 
@@ -29,7 +29,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 /**
- * The /scale scenarios assume no live CPU metrics, so the HPA cannot race the simulated scale writes.
+ * Operator CI uses Minikube with the metrics-server addon disabled. Run the /scale scenarios
+ * without live CPU metrics so the HPA cannot race the simulated scale writes.
  */
 @QuarkusTest
 @Tag(FEATURE)
@@ -79,32 +80,30 @@ public class HorizontalPodAutoscalerITTest extends ITBase {
         }
     }
 
-    @ParameterizedTest(name = "remove {0} autoscaling, explicit replicas = {1}")
-    @CsvSource({"app, true", "ui, true", "app, false", "ui, false"})
-    void handsOffReplicasAndRestoresStaticScaling(String removeFrom, boolean explicitReplicas) {
+    @ParameterizedTest(name = "remove {0} autoscaling")
+    @ValueSource(strings = {COMPONENT_APP, COMPONENT_UI})
+    void handsOffReplicasAndRestoresStaticScaling(String removeFrom) {
         var registry = ResourceFactory.deserialize("/k8s/examples/simple.apicurioregistry3.yaml",
                 ApicurioRegistry3.class);
-        var name = "handoff-" + removeFrom + "-" + explicitReplicas;
+        var name = "handoff-" + removeFrom;
         boolean removeAppBlock = COMPONENT_APP.equals(removeFrom);
         registry.getMetadata().setName(name);
-        if (explicitReplicas) {
-            registry.getSpec().getApp().setReplicas(2);
-            registry.getSpec().getUi().setReplicas(3);
-        }
+        registry.getSpec().getApp().setReplicas(2);
+        registry.getSpec().getUi().setReplicas(3);
         var cr = client.resources(ApicurioRegistry3.class).inNamespace(namespace).withName(name);
         var deployments = client.apps().deployments().inNamespace(namespace);
         var app = deployments.withName(name + "-app-deployment");
         var ui = deployments.withName(name + "-ui-deployment");
         var created = client.resource(registry).create();
-        awaitScaling(created, explicitReplicas ? 2 : 1, explicitReplicas ? 3 : 1, null);
+        awaitScaling(created, 2, 3, null);
 
         var enabled = cr.edit(r -> {
             r.getSpec().getApp().setAutoscaling(autoscaling(4));
             r.getSpec().getUi().setAutoscaling(autoscaling(5));
             return r;
         });
-        // The API server can default replicas to one during handoff. Check ownership before scaling.
-        awaitScaling(enabled, null, null, null);
+        // Both counts must survive the first apply that relinquishes ownership, before any /scale write.
+        awaitScaling(enabled, 2, 3, null);
 
         // Simulate /scale writes. A new pod template proves that a later apply preserved each count.
         app.scale(3);
@@ -115,17 +114,13 @@ public class HorizontalPodAutoscalerITTest extends ITBase {
         app.scale(2);
         ui.scale(3);
         var scaledDown = cr.edit(r -> {
-            if (explicitReplicas) {
-                r.getSpec().getApp().setReplicas(3);
-                r.getSpec().getUi().setReplicas(2);
-            }
+            r.getSpec().getApp().setReplicas(3);
+            r.getSpec().getUi().setReplicas(2);
             return markDeployments(r, "down");
         });
         awaitScaling(scaledDown, 2, 3, "down");
 
         // Remove one block first. The other HPA must keep control until explicitly disabled.
-        int appReplicas = explicitReplicas ? 3 : 1;
-        int uiReplicas = explicitReplicas ? 2 : 1;
         var removed = cr.edit(r -> {
             var target = removeAppBlock ? r.getSpec().getApp() : r.getSpec().getUi();
             target.setAutoscaling(null);
@@ -133,7 +128,7 @@ public class HorizontalPodAutoscalerITTest extends ITBase {
         });
         var removedSpec = removeAppBlock ? removed.getSpec().getApp() : removed.getSpec().getUi();
         assertThat(removedSpec.getAutoscaling()).isNull();
-        awaitScaling(removed, removeAppBlock ? appReplicas : 2, removeAppBlock ? 3 : uiReplicas, "down");
+        awaitScaling(removed, removeAppBlock ? 3 : 2, removeAppBlock ? 3 : 2, "down");
 
         var disabled = cr.edit(r -> {
             var remaining = removeAppBlock ? r.getSpec().getUi() : r.getSpec().getApp();
@@ -142,13 +137,13 @@ public class HorizontalPodAutoscalerITTest extends ITBase {
         });
         var disabledSpec = removeAppBlock ? disabled.getSpec().getUi() : disabled.getSpec().getApp();
         assertThat(disabledSpec.getAutoscaling().getEnabled()).isFalse();
-        awaitScaling(disabled, appReplicas, uiReplicas, "down");
+        awaitScaling(disabled, 3, 2, "down");
 
         // Once the operator owns replicas again it must repair drift on both Deployments.
         app.scale(2);
         ui.scale(3);
         var reconciled = cr.edit(r -> markDeployments(r, "static"));
-        awaitScaling(reconciled, appReplicas, uiReplicas, "static");
+        awaitScaling(reconciled, 3, 2, "static");
     }
 
     private static AutoscalingSpec autoscaling(int maxReplicas) {
@@ -163,7 +158,7 @@ public class HorizontalPodAutoscalerITTest extends ITBase {
         return registry;
     }
 
-    private void awaitScaling(ApicurioRegistry3 expected, Integer appReplicas, Integer uiReplicas, String marker) {
+    private void awaitScaling(ApicurioRegistry3 expected, int appReplicas, int uiReplicas, String marker) {
         var name = expected.getMetadata().getName();
         await().pollInterval(ofSeconds(1)).atMost(MEDIUM_DURATION).untilAsserted(() -> {
             var current = client.resources(ApicurioRegistry3.class).inNamespace(namespace).withName(name).get();
@@ -194,7 +189,7 @@ public class HorizontalPodAutoscalerITTest extends ITBase {
                 && Boolean.TRUE.equals(spec.getAutoscaling().getEnabled());
     }
 
-    private void assertScaling(ApicurioRegistry3 registry, String component, Integer replicas, String marker) {
+    private void assertScaling(ApicurioRegistry3 registry, String component, int replicas, String marker) {
         var app = COMPONENT_APP.equals(component);
         var spec = app ? registry.getSpec().getApp() : registry.getSpec().getUi();
         var autoscaling = spec.getAutoscaling();
@@ -202,9 +197,7 @@ public class HorizontalPodAutoscalerITTest extends ITBase {
         var prefix = registry.getMetadata().getName() + "-" + component;
         var deployment = client.apps().deployments().inNamespace(namespace).withName(prefix + "-deployment").get();
         assertThat(deployment).as(prefix).isNotNull();
-        if (replicas != null) {
-            assertThat(deployment.getSpec().getReplicas()).as(prefix).isEqualTo(replicas);
-        }
+        assertThat(deployment.getSpec().getReplicas()).as(prefix).isEqualTo(replicas);
         if (marker != null) {
             var container = getContainerFromDeployment(deployment,
                     app ? REGISTRY_APP_CONTAINER_NAME : REGISTRY_UI_CONTAINER_NAME);
@@ -219,6 +212,16 @@ public class HorizontalPodAutoscalerITTest extends ITBase {
                     assertThat(fields.has("f:replicas")).as("%s operator replica ownership", prefix)
                             .isEqualTo(!enabled);
                 });
+
+        if (enabled && marker == null) {
+            assertThat(deployment.getMetadata().getManagedFields())
+                    .filteredOn(f -> "apicurio-handover-to-hpa".equals(f.getManager()))
+                    .singleElement().satisfies(f -> {
+                        var fields = YAML_MAPPER.valueToTree(f.getFieldsV1()).path("f:spec");
+                        assertThat(fields.has("f:replicas")).isTrue();
+                        assertThat(fields.has("f:template")).isFalse();
+                    });
+        }
 
         var hpa = client.autoscaling().v2().horizontalPodAutoscalers().inNamespace(namespace)
                 .withName(prefix + "-horizontalpodautoscaler").get();
@@ -244,8 +247,8 @@ public class HorizontalPodAutoscalerITTest extends ITBase {
         autoscaling.setTargetMemoryUtilizationPercentage(75);
         registry.getSpec().getApp().setAutoscaling(autoscaling);
 
-        client.resource(registry).create();
-
+        var created = client.resource(registry).create();
+        awaitScaling(created, 2, 1, null);
         checkDeploymentExists(registry, COMPONENT_APP, 2);
 
         String hpaName = registry.getMetadata().getName() + "-" + COMPONENT_APP

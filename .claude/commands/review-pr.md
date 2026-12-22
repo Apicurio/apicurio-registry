@@ -1,7 +1,7 @@
 ---
 description: Review an existing pull request for code quality, tests, and documentation
 argument-hint: [pr-number-or-url]
-agent: build
+agent: change-verifier
 ---
 
 You are reviewing a Pull Request for the Apicurio Registry project.

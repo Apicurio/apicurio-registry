@@ -146,7 +146,7 @@ docker exec varnish-cache varnishadm -T :6080 -S /tmp/varnish-secret "ban req.ur
 ```
 
 **A registry in dev mode:** run
-`../../mvnw quarkus:dev -pl app -Dapicurio.http-caching.enabled=true -Dapicurio.rest.mutability.artifact-version-content.enabled=true`
+`../../mvnw quarkus:dev -pl quarkus-app -Dapicurio.http-caching.enabled=true -Dapicurio.rest.mutability.artifact-version-content.enabled=true`
 and `docker compose -f docker-compose-dev.yaml up` (Varnish on 8081, host network, in front of the
 registry on 8080).
 

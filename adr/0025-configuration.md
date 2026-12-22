@@ -201,6 +201,7 @@ instance by `GET /apis/registry/v3/admin/config/properties`.
 
 ```bash
 ./mvnw test -pl app -Dtest='RegistryStorageConfigCacheTest,ExperimentalDynamicConfig*Test,ExperimentalFeaturesConfig*Test,DeprecatedProperties*Test,FileBasedSecretsInterceptorTest'
+./mvnw test -pl agents -Dtest='ExperimentalDynamicConfigGateEnabledTest'
 ./mvnw clean install -pl :apicurio-registry-config-generator -am -DskipTests
 ```
 

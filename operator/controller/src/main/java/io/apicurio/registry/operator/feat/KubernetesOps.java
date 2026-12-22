@@ -6,13 +6,24 @@ import io.apicurio.registry.operator.api.v1.spec.AppSpec;
 import io.apicurio.registry.operator.api.v1.spec.KubernetesOpsSpec;
 import io.apicurio.registry.operator.api.v1.spec.StorageSpec;
 import io.apicurio.registry.operator.api.v1.spec.StorageType;
+import io.apicurio.registry.operator.status.StatusManager;
+import io.apicurio.registry.operator.status.ValidationErrorConditionManager;
 import io.fabric8.kubernetes.api.model.EnvVar;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Map;
+import java.util.Optional;
 
-import static io.apicurio.registry.operator.EnvironmentVariables.*;
+import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_FEATURES_EXPERIMENTAL_ENABLED;
+import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_KUBERNETESOPS_LABEL_REGISTRY_ID;
+import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_KUBERNETESOPS_NAMESPACE;
+import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_KUBERNETESOPS_WATCH_ENABLED;
+import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_KUBERNETESOPS_WATCH_RECONNECT_DELAY;
+import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_POLLING_STORAGE_ID;
+import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_POLLING_STORAGE_POLL_PERIOD;
+import static io.apicurio.registry.operator.EnvironmentVariables.APICURIO_STORAGE_KIND;
 import static io.apicurio.registry.operator.resource.app.AppDeploymentResource.addEnvVar;
 import static io.apicurio.registry.operator.utils.Utils.isBlank;
 import static java.util.Optional.ofNullable;
@@ -22,6 +33,11 @@ public class KubernetesOps {
     private static final Logger log = LoggerFactory.getLogger(KubernetesOps.class);
 
     public static void configureKubernetesOps(ApicurioRegistry3 primary, Map<String, EnvVar> env) {
+        if (isCrossNamespace(primary)) {
+            recordCrossNamespaceError(primary);
+            return;
+        }
+
         ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getApp).map(AppSpec::getStorage)
                 .map(StorageSpec::getKubernetesops).ifPresent(k8sOps -> {
 
@@ -61,28 +77,72 @@ public class KubernetesOps {
     }
 
     /**
-     * Check if KubernetesOps storage is enabled for the given primary resource.
+     * Check if KubernetesOps storage is enabled and valid (not targeting a foreign namespace)
+     * for the given primary resource.
      */
     public static boolean isEnabled(ApicurioRegistry3 primary) {
-        return ofNullable(primary.getSpec())
+        boolean configured = ofNullable(primary.getSpec())
                 .map(ApicurioRegistry3Spec::getApp)
                 .map(AppSpec::getStorage)
                 .map(StorageSpec::getType)
                 .map(type -> type == StorageType.KUBERNETESOPS)
                 .orElse(false);
+        return configured && !isCrossNamespace(primary);
     }
 
     /**
-     * Get the configured namespace, or fall back to the primary resource's namespace.
+     * Check whether {@code spec.app.storage.kubernetesops.namespace} targets a namespace other than the
+     * primary CR's own namespace.
+     */
+    public static boolean isCrossNamespace(ApicurioRegistry3 primary) {
+        Optional<String> configuredNamespace = getConfiguredNamespace(primary);
+        if (configuredNamespace.isEmpty()) {
+            return false;
+        }
+        String primaryNamespace = ofNullable(primary.getMetadata())
+                .map(ObjectMeta::getNamespace)
+                .filter(ns -> !isBlank(ns))
+                .orElse(null);
+        return !configuredNamespace.get().equals(primaryNamespace);
+    }
+
+    /**
+     * Record a validation error when {@code spec.app.storage.kubernetesops.namespace} targets a namespace
+     * other than the CR's own namespace.
+     */
+    public static void recordCrossNamespaceError(ApicurioRegistry3 primary) {
+        String configuredNamespace = getConfiguredNamespace(primary).orElse("");
+        String primaryNamespace = ofNullable(primary.getMetadata())
+                .map(ObjectMeta::getNamespace)
+                .orElse("");
+        log.warn("Rejecting cross-namespace KubernetesOps configuration on ApicurioRegistry3 '{}/{}': "
+                + "spec.app.storage.kubernetesops.namespace '{}' does not match CR namespace '{}'.",
+                primaryNamespace,
+                ofNullable(primary.getMetadata()).map(ObjectMeta::getName).orElse(""),
+                configuredNamespace,
+                primaryNamespace);
+        StatusManager.get(primary).getConditionManager(ValidationErrorConditionManager.class)
+                .recordError("Field `spec.app.storage.kubernetesops.namespace` ('%s') must match "
+                        + "the ApicurioRegistry3 CR's own namespace ('%s') or be omitted. "
+                        + "Cross-namespace ConfigMap watching is not supported.",
+                        configuredNamespace, primaryNamespace);
+    }
+
+    /**
+     * Get the namespace for KubernetesOps RBAC resources. Always returns the primary CR's own namespace;
+     * cross-namespace RBAC grants are not supported.
      */
     public static String getNamespace(ApicurioRegistry3 primary) {
+        return primary.getMetadata().getNamespace();
+    }
+
+    private static Optional<String> getConfiguredNamespace(ApicurioRegistry3 primary) {
         return ofNullable(primary.getSpec())
                 .map(ApicurioRegistry3Spec::getApp)
                 .map(AppSpec::getStorage)
                 .map(StorageSpec::getKubernetesops)
                 .map(KubernetesOpsSpec::getNamespace)
-                .filter(ns -> !isBlank(ns))
-                .orElse(primary.getMetadata().getNamespace());
+                .filter(ns -> !isBlank(ns));
     }
 
     /**

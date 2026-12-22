@@ -4,8 +4,12 @@ import io.apicurio.registry.operator.Configuration;
 import io.apicurio.registry.operator.api.v1.ApicurioRegistry3;
 import io.apicurio.registry.operator.api.v1.ApicurioRegistry3Spec;
 import io.apicurio.registry.operator.api.v1.spec.ConsolePluginSpec;
+import io.apicurio.registry.operator.status.OperatorErrorConditionManager;
+import io.apicurio.registry.operator.status.StatusManager;
+import io.apicurio.registry.operator.status.ValidationErrorConditionManager;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResource;
 import io.fabric8.kubernetes.api.model.GenericKubernetesResourceBuilder;
+import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.base.CustomResourceDefinitionContext;
 import org.slf4j.Logger;
@@ -17,6 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static io.apicurio.registry.operator.resource.ResourceFactory.COMPONENT_CONSOLE_PLUGIN;
 import static io.apicurio.registry.operator.resource.ResourceFactory.RESOURCE_TYPE_SERVICE;
+import static io.apicurio.registry.operator.utils.Utils.isBlank;
 import static java.util.Optional.ofNullable;
 
 public class ConsolePluginManager {
@@ -67,16 +72,83 @@ public class ConsolePluginManager {
         return openshiftDetected.get();
     }
 
-    public static boolean isEnabled(ApicurioRegistry3 primary) {
-        boolean specEnabled = ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getConsolePlugin)
+    static void resetOpenShiftDetection() {
+        synchronized (ConsolePluginManager.class) {
+            detectionDone = false;
+            openshiftDetected.set(false);
+        }
+    }
+
+    public static boolean isSpecEnabled(ApicurioRegistry3 primary) {
+        return ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getConsolePlugin)
                 .map(ConsolePluginSpec::getEnabled).orElse(Boolean.FALSE);
-        boolean imageConfigured = Configuration.getConsolePluginImage().isPresent();
-        return specEnabled && imageConfigured;
+    }
+
+    public static boolean isNamespaceAllowed(ApicurioRegistry3 primary) {
+        String namespace = ofNullable(primary.getMetadata())
+                .map(ObjectMeta::getNamespace)
+                .orElse(null);
+        return !isBlank(namespace)
+                && Configuration.getConsolePluginAllowedNamespaces().contains(namespace);
+    }
+
+    public static boolean isAllowed(ApicurioRegistry3 primary) {
+        return Configuration.isConsolePluginEnabled() && isNamespaceAllowed(primary);
+    }
+
+    public static boolean isEnabled(ApicurioRegistry3 primary) {
+        return isSpecEnabled(primary)
+                && isAllowed(primary)
+                && Configuration.getConsolePluginImage().isPresent();
     }
 
     public static void reconcileConsolePluginCR(KubernetesClient client, ApicurioRegistry3 primary) {
-        if (!isOpenShift(client) || !isEnabled(primary)) {
-            deleteConsolePluginCR(client, primary);
+        if (!isSpecEnabled(primary)) {
+            if (isAllowed(primary)) {
+                deleteConsolePluginCR(client, primary);
+            }
+            return;
+        }
+
+        if (!Configuration.isConsolePluginEnabled()) {
+            log.warn("Rejecting ConsolePlugin reconciliation for ApicurioRegistry3 '{}/{}': "
+                    + "console plugin management is disabled in operator configuration.",
+                    ofNullable(primary.getMetadata()).map(ObjectMeta::getNamespace).orElse(""),
+                    ofNullable(primary.getMetadata()).map(ObjectMeta::getName).orElse(""));
+            StatusManager.get(primary).getConditionManager(ValidationErrorConditionManager.class)
+                    .recordError("Field `spec.consolePlugin.enabled` is set to true, but OpenShift "
+                            + "ConsolePlugin management is disabled in operator configuration "
+                            + "(`apicurio.operator.console-plugin.enabled` is false).");
+            return;
+        }
+
+        if (!isNamespaceAllowed(primary)) {
+            String namespace = ofNullable(primary.getMetadata()).map(ObjectMeta::getNamespace).orElse("");
+            log.warn("Rejecting ConsolePlugin reconciliation for ApicurioRegistry3 '{}/{}': "
+                    + "namespace '{}' is not permitted to manage cluster-scoped ConsolePlugin resources.",
+                    namespace,
+                    ofNullable(primary.getMetadata()).map(ObjectMeta::getName).orElse(""),
+                    namespace);
+            StatusManager.get(primary).getConditionManager(ValidationErrorConditionManager.class)
+                    .recordError("Field `spec.consolePlugin.enabled` is not permitted for "
+                            + "ApicurioRegistry3 in namespace '%s'. Cluster-scoped ConsolePlugin "
+                            + "management is restricted to admin-allowed namespaces configured on the operator.",
+                            namespace);
+            return;
+        }
+
+        if (Configuration.getConsolePluginImage().isEmpty()) {
+            log.warn("Rejecting ConsolePlugin reconciliation for ApicurioRegistry3 '{}/{}': "
+                    + "no console plugin image is configured.",
+                    ofNullable(primary.getMetadata()).map(ObjectMeta::getNamespace).orElse(""),
+                    ofNullable(primary.getMetadata()).map(ObjectMeta::getName).orElse(""));
+            StatusManager.get(primary).getConditionManager(ValidationErrorConditionManager.class)
+                    .recordError("Field `spec.consolePlugin.enabled` is set to true, but no console "
+                            + "plugin image is configured on the operator.");
+            return;
+        }
+
+        if (!isOpenShift(client)) {
             return;
         }
 
@@ -132,6 +204,13 @@ public class ConsolePluginManager {
                         .resource(desired)
                         .create();
                 log.info("Created ConsolePlugin CR: {}", pluginName);
+            } else if (!belongsTo(existing, primary)) {
+                log.warn("Refusing to overwrite ConsolePlugin CR '{}' because it does not belong to "
+                        + "ApicurioRegistry3 '{}/{}'.", pluginName, namespace,
+                        primary.getMetadata().getName());
+                StatusManager.get(primary).getConditionManager(ValidationErrorConditionManager.class)
+                        .recordError("Cluster-scoped ConsolePlugin '%s' already exists and belongs "
+                                + "to a different ApicurioRegistry3 resource.", pluginName);
             } else {
                 desired.getMetadata().setResourceVersion(existing.getMetadata().getResourceVersion());
                 client.genericKubernetesResources(crdContext)
@@ -140,12 +219,14 @@ public class ConsolePluginManager {
                 log.debug("Updated ConsolePlugin CR: {}", pluginName);
             }
         } catch (Exception e) {
-            log.warn("Failed to reconcile ConsolePlugin CR", e);
+            log.warn("Failed to reconcile ConsolePlugin CR {}", pluginName, e);
+            StatusManager.get(primary).getConditionManager(OperatorErrorConditionManager.class)
+                    .recordException(e);
         }
     }
 
     public static void deleteConsolePluginCR(KubernetesClient client, ApicurioRegistry3 primary) {
-        if (!isOpenShift(client)) {
+        if (!isAllowed(primary) || !isOpenShift(client)) {
             return;
         }
         var crdContext = newCrdContext();
@@ -157,14 +238,14 @@ public class ConsolePluginManager {
                     .withName(pluginName)
                     .get();
 
-            if (existing != null) {
+            if (existing != null && belongsTo(existing, primary)) {
                 client.genericKubernetesResources(crdContext)
                         .withName(pluginName)
                         .delete();
                 log.info("Deleted ConsolePlugin CR: {}", pluginName);
             }
         } catch (Exception e) {
-            log.warn("Failed to delete ConsolePlugin CR", e);
+            log.warn("Failed to delete ConsolePlugin CR {}", pluginName, e);
         }
     }
 
@@ -215,7 +296,7 @@ public class ConsolePluginManager {
                 log.info("Deleted legacy ConsolePlugin CR: {}", legacyName);
             }
         } catch (Exception e) {
-            log.warn("Failed to delete legacy ConsolePlugin CR", e);
+            log.warn("Failed to delete legacy ConsolePlugin CR {}", legacyName, e);
         }
     }
 

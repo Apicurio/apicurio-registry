@@ -289,6 +289,9 @@ NOTE: Importing tools from a running MCP server is available from {registry} 3.4
 
 :_mod-docs-content-type: PROCEDURE
 
+[role="_abstract"]
+When you finish the quick start, stop the stack with Docker Compose.
+
 .Procedure
 * Stop the stack and keep the catalog:
 +
@@ -444,7 +447,7 @@ Replace `<registry-url>` with the URL of your {registry} instance. For local dev
 .Verification
 . Verify the connection by asking Claude a question about {registry}, for example: "What groups are present in {registry}?"
 +
-The MCP server provides tools for working with groups, artifacts, versions, and configuration properties in {registry}.
+The MCP server provides tools for working with groups, artifacts, versions, configuration properties, prompt templates, and rules in {registry}, and for discovering the A2A agents and MCP tools stored there.
 endif::[]
 
 [role="_additional-resources"]

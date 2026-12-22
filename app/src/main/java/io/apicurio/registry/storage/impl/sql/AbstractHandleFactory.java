@@ -9,10 +9,21 @@ import org.slf4j.Logger;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.ArrayDeque;
+import java.util.Collections;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 
 public abstract class AbstractHandleFactory implements HandleFactory {
+
+    static final int MAX_DEADLOCK_RETRIES = 4;
+    private static final long DEADLOCK_RETRY_BASE_DELAY_MS = 10L;
+    private static final long DEADLOCK_RETRY_MAX_DELAY_MS = 100L;
+    private static final int MYSQL_DEADLOCK_ERROR_CODE = 1213;
 
     private static final ThreadLocal<Map<String, LocalState>> local = ThreadLocal.withInitial(HashMap::new);
 
@@ -36,17 +47,43 @@ public abstract class AbstractHandleFactory implements HandleFactory {
     @Override
     public <R, X extends Exception> R withHandle(HandleCallback<R, X> callback) throws X {
         LocalState state = state();
+        if (state.handle != null) {
+            // Nested call: join the existing transaction. Never retry here because a database deadlock
+            // rolls back the whole transaction and must unwind to the outermost withHandle call.
+            return executeWithHandle(state, callback);
+        }
+
+        int attempt = 0;
+        while (true) {
+            try {
+                return executeWithHandle(state, callback);
+            } catch (Exception e) {
+                if (attempt >= MAX_DEADLOCK_RETRIES || !isDeadlock(e)) {
+                    @SuppressWarnings("unchecked")
+                    X failure = (X) e;
+                    throw failure;
+                }
+                attempt++;
+                log.debug("Database deadlock detected (attempt {}/{}), retrying transaction.", attempt,
+                        MAX_DEADLOCK_RETRIES, e);
+                if (!pauseBeforeDeadlockRetry(attempt)) {
+                    @SuppressWarnings("unchecked")
+                    X failure = (X) e;
+                    throw failure;
+                }
+            }
+        }
+    }
+
+    private <R, X extends Exception> R executeWithHandle(LocalState state, HandleCallback<R, X> callback)
+            throws X {
         R result = null;
-        Exception callbackFailure = null;
+        Throwable callbackFailure = null;
         RuntimeException transactionFailure;
         try {
             // Create a new handle if necessary. Increment the "level" if a handle already exists.
             if (state.handle == null) {
-                Connection connection = ConnectionRetryUtil.getConnectionWithRetry(dataSource, retryConfig,
-                        log);
-                // We must disable autocommit since we're managing the transactions ourselves.
-                connection.setAutoCommit(false);
-                state.handle = new HandleImpl(connection);
+                state.handle = new HandleImpl(openConnection());
                 state.level = 0;
             } else {
                 state.level++;
@@ -58,17 +95,18 @@ public abstract class AbstractHandleFactory implements HandleFactory {
         } catch (SQLException e) {
             // If a SQL exception is thrown, set the handle to rollback.
             if (state.handle != null) {
-                log.debug("Transaction will rollback.", e);
                 state.handle.setRollback(true);
+                log.debug("Transaction will rollback.", e);
             }
             // Wrap the SQL exception.
             RegistryStorageException wrapped = new RegistryStorageException(e);
             callbackFailure = wrapped;
-        } catch (Exception e) {
-            // If any other exception is thrown, also set the handle to rollback.
+        } catch (Exception | Error e) {
+            // If any other exception, or an Error such as StackOverflowError, is thrown, also set the
+            // handle to rollback. The callback did not finish, so its work must not be committed.
             if (state.handle != null) {
-                log.debug("Transaction will rollback.", e);
                 state.handle.setRollback(true);
+                log.debug("Transaction will rollback.", e);
             }
             callbackFailure = e;
         } finally {
@@ -82,12 +120,87 @@ public abstract class AbstractHandleFactory implements HandleFactory {
                 throw transactionFailure;
             }
         }
+        if (callbackFailure instanceof Error error) {
+            throw error;
+        }
         if (callbackFailure != null) {
             @SuppressWarnings("unchecked")
             X failure = (X) callbackFailure;
             throw failure;
         }
         return result;
+    }
+
+    /**
+     * Returns true if any {@link SQLException} in the cause or JDBC {@code nextException} chain represents
+     * a database deadlock or serialization rollback that can safely be retried on a fresh transaction.
+     * <p>
+     * Matches SQLState {@code 40001} (MySQL error 1213, SQL Server error 1205, H2 40001, PostgreSQL
+     * serialization failure), PostgreSQL {@code 40P01} ({@code deadlock_detected}), and MySQL vendor code
+     * {@code 1213}. Excludes MySQL lock wait timeouts (error 1205, SQLState {@code 41000}).
+     */
+    static boolean isDeadlock(Throwable error) {
+        Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        Deque<Throwable> queue = new ArrayDeque<>();
+        if (error != null) {
+            queue.add(error);
+        }
+        while (!queue.isEmpty()) {
+            Throwable current = queue.poll();
+            if (current == null || !visited.add(current)) {
+                continue;
+            }
+            if (current instanceof SQLException sqlEx) {
+                String sqlState = sqlEx.getSQLState();
+                if ("40001".equals(sqlState) || "40P01".equals(sqlState)
+                        || sqlEx.getErrorCode() == MYSQL_DEADLOCK_ERROR_CODE) {
+                    return true;
+                }
+                if (sqlEx.getNextException() != null) {
+                    queue.add(sqlEx.getNextException());
+                }
+            }
+            if (current.getCause() != null) {
+                queue.add(current.getCause());
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Pauses briefly with bounded exponential backoff and jitter before retrying a deadlocked transaction.
+     * Package-private so unit tests can override it to avoid sleeping.
+     *
+     * @return {@code true} if the pause completed, {@code false} if the thread was interrupted
+     */
+    boolean pauseBeforeDeadlockRetry(int attempt) {
+        long backoff = Math.min(DEADLOCK_RETRY_BASE_DELAY_MS << Math.min(attempt - 1, 10),
+                DEADLOCK_RETRY_MAX_DELAY_MS);
+        long delayMs = backoff + ThreadLocalRandom.current().nextLong(backoff + 1);
+        try {
+            Thread.sleep(delayMs);
+            return true;
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private Connection openConnection() throws SQLException {
+        Connection connection = ConnectionRetryUtil.getConnectionWithRetry(dataSource, retryConfig, log);
+        try {
+            // We must disable autocommit since we're managing the transactions ourselves.
+            connection.setAutoCommit(false);
+            return connection;
+        } catch (Throwable e) {
+            // No handle holds this connection yet, so releaseHandle cannot close it.
+            try {
+                connection.close();
+            } catch (Exception closeFailure) {
+                e.addSuppressed(closeFailure);
+            }
+            throw e;
+        }
     }
 
     private RuntimeException releaseHandle(LocalState state) {
@@ -115,8 +228,15 @@ public abstract class AbstractHandleFactory implements HandleFactory {
             log.error("Could not release database connection/transaction", e);
             transactionFailure = new RegistryStorageException(
                     "Could not release database connection/transaction.", e);
+        } finally {
+            // Also runs when commit or rollback throws an Error. A handle left in place would make
+            // every later call on this thread join it as a nested call, which never commits.
+            closeHandle(state);
         }
+        return transactionFailure;
+    }
 
+    private void closeHandle(LocalState state) {
         try {
             if (state.handle != null) {
                 state.handle.close();
@@ -128,7 +248,6 @@ public abstract class AbstractHandleFactory implements HandleFactory {
             state.handle = null;
             state.level = 0;
         }
-        return transactionFailure;
     }
 
     @Override

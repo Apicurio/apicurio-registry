@@ -1,9 +1,9 @@
 ---
 paths:
-  - "app/src/main/java/io/apicurio/registry/agents/mcpregistry/**/*.java"
-  - "app/src/main/resources-unfiltered/META-INF/resources/api-specifications/mcp-registry/**"
-  - "app/src/test/java/io/apicurio/registry/agents/noprofile/mcpregistry/**/*.java"
-  - "app/src/test/java/io/apicurio/registry/auth/McpRegistryAuth*.java"
+  - "agents/src/main/java/io/apicurio/registry/agents/mcpregistry/**/*.java"
+  - "agents/src/main/resources-unfiltered/META-INF/resources/api-specifications/mcp-registry/**"
+  - "agents/src/test/java/io/apicurio/registry/agents/noprofile/mcpregistry/**/*.java"
+  - "agents/src/test/java/io/apicurio/registry/auth/McpRegistryAuth*.java"
   - "schema-util/agents/src/main/java/io/apicurio/registry/agents/**/McpServer*.java"
 ---
 # MCP Registry API
@@ -14,7 +14,7 @@ https://github.com/modelcontextprotocol/registry/blob/739b70e8bc1bea203c5a35ab69
 
 ## Source of truth and validation
 
-- `app/src/main/resources-unfiltered/META-INF/resources/api-specifications/mcp-registry/v0/openapi.json`
+- `agents/src/main/resources-unfiltered/META-INF/resources/api-specifications/mcp-registry/v0/openapi.json`
   generates JAX-RS interfaces/beans during the Maven build. Never edit generated files.
 - `McpServerContentValidator` uses the pinned **2025-12-11 draft-07 server.json schema**
   bundled in schema-util/agents. All assertion keywords match the upstream dated

@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -30,9 +32,13 @@ class TrustedKeyServiceTest {
         config.allowedAlgs = List.of("ES256", "EdDSA", "RS256", "PS256");
         config.jwksUrls = Optional.of(jwksUrls);
         config.jkuAllowedHosts = Optional.of(List.of("keys.example.com"));
-        config.cacheTtlSeconds = ttlSeconds;
+        config.cacheTtlSeconds = 300;
         config.cacheMaxSize = 100;
+        config.fetchTimeoutSeconds = 5;
+        config.fetchMaxSizeBytes = 65536;
         config.validate();
+        // Set after validation, which refuses zero: tests use it to make every key set always expired.
+        config.cacheTtlSeconds = ttlSeconds;
         return config;
     }
 
@@ -108,6 +114,45 @@ class TrustedKeyServiceTest {
         verify(fetcher, times(1)).fetch(HOST + "/0");
         service.keys("kid", HOST + "/1");
         verify(fetcher, times(2)).fetch(HOST + "/1");
+    }
+
+    /** A failed refresh keeps the keys last fetched for one more time-to-live, then drops them. */
+    @Test
+    void failedRefreshKeepsTheLastKeysForOneMoreTimeToLive() throws Exception {
+        PublicJsonWebKey key = TestCardSigner.generateKey("ES256", "kid");
+        JwksFetcher fetcher = mock(JwksFetcher.class);
+        when(fetcher.fetch(GOOD)).thenReturn(TestCardSigner.jwks(key))
+                .thenThrow(new JwksFetcher.JwksFetchException("HTTP status 503"));
+        TrustedKeyService service = service(config(List.of(GOOD), 300), fetcher);
+        AtomicLong now = new AtomicLong();
+        service.clock = now::get;
+
+        assertEquals(1, service.keys("kid", null).size());
+        long epoch = service.epoch();
+
+        // Expired once: the refresh fails, the keys are kept and the epoch does not change.
+        now.addAndGet(TimeUnit.SECONDS.toNanos(300));
+        service.refreshExpired(Set.of());
+        verify(fetcher, times(2)).fetch(GOOD);
+        assertEquals(1, service.keys("kid", null).size());
+        assertEquals(epoch, service.epoch());
+
+        // Expired again, two time-to-lives after the last success: the keys are dropped.
+        now.addAndGet(TimeUnit.SECONDS.toNanos(300));
+        service.refreshExpired(Set.of());
+        verify(fetcher, times(3)).fetch(GOOD);
+        assertEquals(List.of(), service.keys("kid", null));
+        assertNotEquals(epoch, service.epoch());
+    }
+
+    /** A key set that never loaded has no grace period. */
+    @Test
+    void keySetThatNeverLoadedContributesNoKeys() throws Exception {
+        JwksFetcher fetcher = mock(JwksFetcher.class);
+        when(fetcher.fetch(GOOD)).thenThrow(new JwksFetcher.JwksFetchException("HTTP status 503"));
+        TrustedKeyService service = service(config(List.of(GOOD), 300), fetcher);
+
+        assertEquals(List.of(), service.keys("kid", null));
     }
 
     /** Refreshing before a lookup touches the configured key sets and the named jkus only. */

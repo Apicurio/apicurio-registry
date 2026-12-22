@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 
 /**
  * The trusted public keys: the JSON Web Key Sets of {@code apicurio.a2a.signature-verification.jwks-urls},
@@ -29,10 +30,13 @@ import java.util.concurrent.atomic.AtomicLong;
  * fetched.
  * <p>
  * Each key set is fetched when first needed and again once it is older than
- * {@code apicurio.a2a.signature-verification.cache-ttl.seconds}. A signature naming a {@code kid} found in
+ * {@code apicurio.a2a.signature-verification.cache.ttl.seconds}. A signature naming a {@code kid} found in
  * no key set refreshes the key sets early, at most once per key set in that period, so rotated keys are
- * picked up without letting unknown {@code kid}s trigger a fetch each. A key set that cannot be fetched
- * contributes no keys until it is fetched successfully: verification fails closed.
+ * picked up without letting unknown {@code kid}s trigger a fetch each. When a refresh fails, the keys last
+ * fetched are kept for one more time-to-live, so a short outage of a publisher's key set does not reject
+ * its cards; past that, or if the key set was never fetched, it contributes no keys until it is fetched
+ * successfully: verification fails closed. Keys removed from a key set that is served stop counting at
+ * the next successful fetch, whatever the grace period.
  * </p>
  * <p>
  * At most {@link #MAX_JKU_SOURCES} {@code jku} key sets are kept. When a new one is needed, a key set that
@@ -62,6 +66,8 @@ public class TrustedKeyService {
     /** In access order, least recently used first. Guarded by itself. */
     private final LinkedHashMap<String, KeySource> jkuSources = new LinkedHashMap<>(16, 0.75f, true);
     private final AtomicLong epoch = new AtomicLong();
+    /** The time, in nanoseconds; replaced in tests. */
+    LongSupplier clock = System::nanoTime;
 
     /**
      * @return the trusted keys with this {@code kid}, each with the id of its key set (the URL it was
@@ -221,6 +227,8 @@ public class TrustedKeyService {
         private volatile List<JsonWebKey> keys = List.of();
         private volatile String fingerprint;
         private volatile long fetchedAt;
+        /** When the keys were last fetched successfully; the grace period after a failure runs from it. */
+        private volatile long succeededAt;
         private volatile long earlyRefreshAt;
         private volatile boolean earlyRefreshed;
         private volatile boolean fetched;
@@ -236,7 +244,7 @@ public class TrustedKeyService {
         }
 
         List<JsonWebKey> current(boolean refreshOnMiss) {
-            long now = System.nanoTime();
+            long now = clock.getAsLong();
             long ttl = config.getCacheTtlSeconds() * 1_000_000_000L;
             if (!fetched || now - fetchedAt >= ttl) {
                 refresh(false);
@@ -247,7 +255,7 @@ public class TrustedKeyService {
         }
 
         private synchronized void refresh(boolean early) {
-            long now = System.nanoTime();
+            long now = clock.getAsLong();
             long ttl = config.getCacheTtlSeconds() * 1_000_000_000L;
             // Another thread may have refreshed while this one waited.
             boolean recent = early ? earlyRefreshed && now - earlyRefreshAt < ttl : now - fetchedAt < ttl;
@@ -265,13 +273,24 @@ public class TrustedKeyService {
                 newKeys = List.copyOf(new JsonWebKeySet(body).getJsonWebKeys());
                 newFingerprint = DigestUtils.sha256Hex(body);
             } catch (JwksFetcher.JwksFetchException | JoseException | RuntimeException e) {
+                String reason = e instanceof JoseException ? "not a valid JSON Web Key Set" : e.getMessage();
+                // The keys last fetched stay trusted for one more time-to-live after they expired.
+                if (fingerprint != null && now - succeededAt < 2 * ttl) {
+                    log.warn("Could not refresh the JSON Web Key Set {}: {}. The keys last fetched are still "
+                            + "trusted for a grace period.", url, reason);
+                    fetchedAt = clock.getAsLong();
+                    return;
+                }
                 log.warn("Could not load the JSON Web Key Set {}: {}. Its keys are not trusted until it loads.",
-                        url, e instanceof JoseException ? "not a valid JSON Web Key Set" : e.getMessage());
+                        url, reason);
                 newKeys = List.of();
                 newFingerprint = null;
             }
             keys = newKeys;
-            fetchedAt = System.nanoTime();
+            fetchedAt = clock.getAsLong();
+            if (newFingerprint != null) {
+                succeededAt = fetchedAt;
+            }
             fetched = true;
             if (!Objects.equals(fingerprint, newFingerprint)) {
                 fingerprint = newFingerprint;

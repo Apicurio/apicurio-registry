@@ -80,6 +80,14 @@ public class ExperimentalFeaturesConfig {
             violations.add("apicurio.a2a.signature-verification.mode=" + signatureMode
                     + " (A2A Agent Card signature policy)");
         }
+        // Setting a key source turns on signature verification in discovery results, whatever the mode.
+        for (final String keySource : List.of("apicurio.a2a.signature-verification.jwks-urls",
+                "apicurio.a2a.signature-verification.jku-allowed-hosts")) {
+            final String value = config.getOptionalValue(keySource, String.class).orElse("");
+            if (!value.replace(",", "").isBlank()) {
+                violations.add(keySource + " (A2A Agent Card signature verification)");
+            }
+        }
 
         if (!violations.isEmpty()) {
             throw new IllegalStateException(

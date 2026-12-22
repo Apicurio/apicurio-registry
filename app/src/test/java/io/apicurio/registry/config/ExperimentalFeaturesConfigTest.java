@@ -80,6 +80,31 @@ class ExperimentalFeaturesConfigTest {
     }
 
     @Test
+    void agentCardKeySourcesWithoutGateFailStartup() {
+        for (String keySource : List.of("apicurio.a2a.signature-verification.jwks-urls",
+                "apicurio.a2a.signature-verification.jku-allowed-hosts")) {
+            setup();
+            config.experimentalFeaturesEnabled = false;
+            when(mpConfig.getOptionalValue(STORAGE_KIND, String.class)).thenReturn(Optional.of("sql"));
+            when(mpConfig.getOptionalValue(keySource, String.class)).thenReturn(Optional.of("keys.example.com"));
+
+            IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> config.validate());
+            assertTrue(thrown.getMessage().contains(keySource + " (A2A Agent Card signature verification)"),
+                    "message should name " + keySource + ", was: " + thrown.getMessage());
+        }
+    }
+
+    @Test
+    void emptyAgentCardKeySourcesWithoutGatePass() {
+        config.experimentalFeaturesEnabled = false;
+        when(mpConfig.getOptionalValue(STORAGE_KIND, String.class)).thenReturn(Optional.of("sql"));
+        when(mpConfig.getOptionalValue("apicurio.a2a.signature-verification.jwks-urls", String.class))
+                .thenReturn(Optional.of(" , "));
+
+        assertDoesNotThrow(() -> config.validate());
+    }
+
+    @Test
     void agentCardSignaturePolicyOffWithoutGatePasses() {
         config.experimentalFeaturesEnabled = false;
         when(mpConfig.getOptionalValue(STORAGE_KIND, String.class)).thenReturn(Optional.of("sql"));

@@ -2,6 +2,7 @@ package io.apicurio.registry.rest;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -34,7 +35,7 @@ class DynamicConfigPropertyValidatorTest {
         when(experimentalFeatures.canEnable(PROPERTY)).thenReturn(false);
         propertyDef = mock(DynamicConfigPropertyDef.class);
         when(propertyDef.getName()).thenReturn(PROPERTY);
-        when(propertyDef.isValidValue(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+        when(propertyDef.isValidValue(anyString())).thenReturn(true);
 
         validator = new DynamicConfigPropertyValidator();
         validator.experimentalFeatures = experimentalFeatures;

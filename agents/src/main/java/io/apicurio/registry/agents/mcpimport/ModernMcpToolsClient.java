@@ -82,6 +82,10 @@ final class ModernMcpToolsClient {
             transportBuilder.requestCustomizer(McpHttpRequestCustomizer.fromSync(
                     (request, reqHeaders, context) -> outbound.forEach(reqHeaders::add)));
         }
+        // TODO: release the transport's HttpClient explicitly once the SDK allows it. In MCP Java
+        // SDK 2.2.0 the modern McpSyncClient and HttpClientMcpTransport expose no close/shutdown
+        // method and the transport builds its own HttpClient from our builder, so we cannot close
+        // it; the client and its selector thread are reclaimed once unreachable after this call.
         McpSyncClient client = McpClient.sync(transportBuilder.build())
                 .clientInfo(CLIENT_INFO)
                 .jsonMapper(jsonMapper)
@@ -145,9 +149,11 @@ final class ModernMcpToolsClient {
     /**
      * Per MCP 2026-07-28 Streamable HTTP backward-compatibility rules, HTTP 400/404/405 without a
      * recognized modern JSON-RPC error (or a non-modern JSON-RPC error such as "not initialized"
-     * on the first request) indicates a legacy server. Recognized modern errors (unsupported
-     * protocol version, missing client capability, header mismatch, method not found) identify a
-     * modern server and must not trigger legacy fallback.
+     * on the first request) indicates a legacy server. Only the errors the specification lists as
+     * modern signals (unsupported protocol version, missing client capability, header mismatch,
+     * method not found) identify a modern server and suppress legacy fallback. Generic JSON-RPC
+     * errors such as internal error (-32603) or parse error (-32700) are what a legacy server
+     * answers to a session-less request too, so they do not.
      */
     private boolean isLegacyFallback(Throwable error) {
         Set<Throwable> seen = new HashSet<>();
@@ -196,9 +202,7 @@ final class ModernMcpToolsClient {
         return code == McpSchema.ErrorCodes.UNSUPPORTED_PROTOCOL_VERSION
                 || code == McpSchema.ErrorCodes.MISSING_REQUIRED_CLIENT_CAPABILITY
                 || code == McpSchema.ErrorCodes.HEADER_MISMATCH
-                || code == McpSchema.ErrorCodes.METHOD_NOT_FOUND
-                || code == McpSchema.ErrorCodes.INTERNAL_ERROR
-                || code == McpSchema.ErrorCodes.PARSE_ERROR;
+                || code == McpSchema.ErrorCodes.METHOD_NOT_FOUND;
     }
 
     McpImportException translate(Throwable error) {

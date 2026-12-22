@@ -44,9 +44,12 @@ import java.util.concurrent.locks.ReentrantLock;
  * Java SDK.
  * <p>
  * Follows the MCP 2026-07-28 Streamable HTTP backward-compatibility rule: tries a modern
- * (stateless, no {@code initialize}) request first unless the server's origin is cached as legacy,
- * falls back to the legacy {@code initialize} handshake on HTTP 400/404/405 without a recognized
- * modern JSON-RPC error, and re-probes if a cached era assumption later fails.
+ * (stateless, no {@code initialize}) request first unless the endpoint (scheme, host, port and
+ * path) is cached as legacy, falls back to the legacy {@code initialize} handshake on HTTP
+ * 400/404/405 without a recognized modern JSON-RPC error, and re-probes if a cached era
+ * assumption later fails. The era is cached per endpoint rather than per origin, so a legacy and
+ * a modern endpoint served from one origin (for example {@code /mcp} and {@code /mcp-modern}) do
+ * not evict each other's entry.
  * <p>
  * Redirects are never followed, every request has a timeout and the whole listing a deadline,
  * every message and the listed tools as a whole have a size bound, and the number of tools and
@@ -59,7 +62,7 @@ public class McpToolsClient {
 
     private static final Logger log = LoggerFactory.getLogger(McpToolsClient.class);
 
-    static final int MAX_CACHED_ORIGINS = 1024;
+    static final int MAX_CACHED_ENDPOINTS = 1024;
 
     private static final McpSchema.Implementation CLIENT_INFO = new McpSchema.Implementation(
             "apicurio-registry-mcp-import", "1.0.0");
@@ -83,12 +86,12 @@ public class McpToolsClient {
     private final ModernMcpToolsClient modernClient = new ModernMcpToolsClient(jsonMapper);
 
     private final ReentrantLock eraCacheLock = new ReentrantLock();
-    private final Map<String, ProtocolEra> eraByOrigin = new LinkedHashMap<>(64, 0.75f, true) {
+    private final Map<String, ProtocolEra> eraByEndpoint = new LinkedHashMap<>(64, 0.75f, true) {
         private static final long serialVersionUID = 1L;
 
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, ProtocolEra> eldest) {
-            return size() > MAX_CACHED_ORIGINS;
+            return size() > MAX_CACHED_ENDPOINTS;
         }
     };
 
@@ -162,53 +165,53 @@ public class McpToolsClient {
     ServerTools listTools(URI uri, Map<String, String> headers, Limits limits, SSLContext ssl) {
         long deadline = System.nanoTime() + limits.totalTimeout().toNanos();
         Map<String, String> outbound = headers == null ? Map.of() : Map.copyOf(headers);
-        String origin = originKey(uri);
-        ProtocolEra cached = cachedEra(origin);
+        String endpointKey = endpointKey(uri);
+        ProtocolEra cached = cachedEra(endpointKey);
 
         if (cached == ProtocolEra.LEGACY) {
-            return listWithCachedLegacy(uri, outbound, limits, ssl, deadline, origin);
+            return listWithCachedLegacy(uri, outbound, limits, ssl, deadline, endpointKey);
         }
-        return listModernFirst(uri, outbound, limits, ssl, deadline, origin);
+        return listModernFirst(uri, outbound, limits, ssl, deadline, endpointKey);
     }
 
     private ServerTools listModernFirst(URI uri, Map<String, String> outbound, Limits limits, SSLContext ssl,
-            long deadline, String origin) {
+            long deadline, String endpointKey) {
         try {
             ServerTools tools = modernClient.listTools(uri, outbound, limits, ssl, deadline);
-            rememberEra(origin, ProtocolEra.MODERN);
+            rememberEra(endpointKey, ProtocolEra.MODERN);
             return tools;
         } catch (ModernMcpToolsClient.FallbackSignal fallback) {
             requireTimeLeft(deadline);
             try {
                 ServerTools tools = listToolsLegacy(uri, outbound, limits, ssl, deadline);
-                rememberEra(origin, ProtocolEra.LEGACY);
+                rememberEra(endpointKey, ProtocolEra.LEGACY);
                 return tools;
             } catch (LegacyInitializeFailure initFailure) {
-                forgetEra(origin);
+                forgetEra(endpointKey);
                 throw translate(initFailure.getCause());
             } catch (McpImportException e) {
-                forgetEra(origin);
+                forgetEra(endpointKey);
                 throw e;
             } catch (RuntimeException e) {
-                forgetEra(origin);
+                forgetEra(endpointKey);
                 throw translate(e);
             }
         }
     }
 
     private ServerTools listWithCachedLegacy(URI uri, Map<String, String> outbound, Limits limits, SSLContext ssl,
-            long deadline, String origin) {
+            long deadline, String endpointKey) {
         try {
             return listToolsLegacy(uri, outbound, limits, ssl, deadline);
         } catch (LegacyInitializeFailure initFailure) {
-            forgetEra(origin);
+            forgetEra(endpointKey);
             if (!shouldReprobeModern(initFailure.getCause())) {
                 throw translate(initFailure.getCause());
             }
             requireTimeLeft(deadline);
             try {
                 ServerTools tools = modernClient.listTools(uri, outbound, limits, ssl, deadline);
-                rememberEra(origin, ProtocolEra.MODERN);
+                rememberEra(endpointKey, ProtocolEra.MODERN);
                 return tools;
             } catch (ModernMcpToolsClient.FallbackSignal notModern) {
                 throw translate(initFailure.getCause());
@@ -344,43 +347,47 @@ public class McpToolsClient {
                 "The MCP server could not be reached, or did not answer as an MCP server over Streamable HTTP.");
     }
 
-    ProtocolEra cachedEra(String origin) {
+    ProtocolEra cachedEra(String endpointKey) {
         eraCacheLock.lock();
         try {
-            return eraByOrigin.get(origin);
+            return eraByEndpoint.get(endpointKey);
         } finally {
             eraCacheLock.unlock();
         }
     }
 
-    void rememberEra(String origin, ProtocolEra era) {
+    void rememberEra(String endpointKey, ProtocolEra era) {
         eraCacheLock.lock();
         try {
-            eraByOrigin.put(origin, era);
+            eraByEndpoint.put(endpointKey, era);
         } finally {
             eraCacheLock.unlock();
         }
     }
 
-    void forgetEra(String origin) {
+    void forgetEra(String endpointKey) {
         eraCacheLock.lock();
         try {
-            eraByOrigin.remove(origin);
+            eraByEndpoint.remove(endpointKey);
         } finally {
             eraCacheLock.unlock();
         }
     }
 
-    int cachedOriginCount() {
+    int cachedEndpointCount() {
         eraCacheLock.lock();
         try {
-            return eraByOrigin.size();
+            return eraByEndpoint.size();
         } finally {
             eraCacheLock.unlock();
         }
     }
 
-    static String originKey(URI uri) {
+    /**
+     * The era cache key: scheme, host, port (defaulted per scheme) and path. The query is left
+     * out, it does not select a different server implementation.
+     */
+    static String endpointKey(URI uri) {
         String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
         String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
         int port = uri.getPort();
@@ -391,7 +398,8 @@ public class McpToolsClient {
                 port = 80;
             }
         }
-        return scheme + "://" + host + ":" + port;
+        String path = uri.getRawPath() == null || uri.getRawPath().isEmpty() ? "/" : uri.getRawPath();
+        return scheme + "://" + host + ":" + port + path;
     }
 
     private static final class LegacyInitializeFailure extends RuntimeException {

@@ -6,6 +6,8 @@ import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
 import java.net.URI;
@@ -227,15 +229,18 @@ class McpToolsClientTest {
                 .allMatch(h -> "Bearer secret-token".equals(h.get("authorization"))));
     }
 
-    @Test
-    void legacyOnlyFallsBackOnceAndCachesOriginForSecondCall() {
+    @ParameterizedTest
+    @ValueSource(ints = { 400, 404, 405 })
+    void legacyOnlyFallsBackOnceAndCachesEndpointForSecondCall(int rejectionStatus) {
         server.mode = McpTestServer.Mode.LEGACY_ONLY;
+        server.legacyRejectionStatus = rejectionStatus;
         server.tools(McpTestServer.tool("a", "string"));
 
         ServerTools first = list(Map.of(), 65536, 10);
         assertEquals(List.of("a"), first.tools().stream().map(t -> t.name()).toList());
-        // First call probes modern tools/list (rejected with 400), then falls back to initialize.
+        // First call probes modern tools/list (rejected with the status), then falls back to initialize.
         assertEquals("tools/list", server.receivedMethods.get(0));
+        assertEquals("initialize", server.receivedMethods.get(1), () -> "methods: " + server.receivedMethods);
         assertTrue(server.receivedMethods.contains("initialize"), () -> "methods: " + server.receivedMethods);
 
         server.receivedMethods.clear();
@@ -256,6 +261,81 @@ class McpToolsClientTest {
         assertEquals("test-server", tools.serverInfo().name());
         assertEquals(List.of("a"), tools.tools().stream().map(t -> t.name()).toList());
         assertTrue(server.receivedMethods.contains("initialize"), () -> "methods: " + server.receivedMethods);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { -32603, -32700 })
+    void legacyOnlyAnsweringProbeWithGenericJsonRpcErrorFallsBackToInitialize(int errorCode) {
+        // A legacy server may answer a session-less request with internal error or parse error;
+        // neither is one of the errors that identify a modern server.
+        server.mode = McpTestServer.Mode.LEGACY_ONLY;
+        server.legacyJsonRpcErrorOnModern = true;
+        server.legacyJsonRpcErrorCode = errorCode;
+        server.tools(McpTestServer.tool("a", "string"));
+
+        ServerTools tools = list(Map.of(), 65536, 10);
+
+        assertEquals("test-server", tools.serverInfo().name());
+        assertEquals(List.of("a"), tools.tools().stream().map(t -> t.name()).toList());
+        assertEquals("tools/list", server.receivedMethods.get(0));
+        assertEquals("initialize", server.receivedMethods.get(1), () -> "methods: " + server.receivedMethods);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 401, 403 })
+    void authorizationFailureOnModernProbeDoesNotFallBack(int status) {
+        server.mode = McpTestServer.Mode.LEGACY_ONLY;
+        server.legacyRejectionStatus = status;
+        server.tools(McpTestServer.tool("a", "string"));
+
+        McpImportException e = failure(65536, 10);
+
+        assertEquals(Reason.PROTOCOL, e.getReason());
+        assertEquals("The MCP server could not be reached, or did not answer as an MCP server over Streamable HTTP.",
+                e.getMessage());
+        assertNull(e.getCause(), "the cause would reach the client through the REST error mapper");
+        assertEquals(List.of("tools/list"), server.receivedMethods);
+        assertEquals(1, server.requests.get());
+    }
+
+    @Test
+    void legacyAndModernEndpointsOnOneOriginAreCachedSeparately() {
+        String legacyUrl = server.url("/mcp");
+        String modernUrl = server.url("/mcp-modern");
+        server.modeByPath.put("/mcp", McpTestServer.Mode.LEGACY_ONLY);
+        server.modeByPath.put("/mcp-modern", McpTestServer.Mode.MODERN_ONLY);
+        server.tools(McpTestServer.tool("a", "string"));
+        McpToolsClient.Limits limits = new McpToolsClient.Limits(TIMEOUT, Duration.ofMinutes(1), 65536, 10,
+                Long.MAX_VALUE);
+
+        // Learn the era of both endpoints.
+        client.listTools(URI.create(legacyUrl), Map.of(), limits);
+        client.listTools(URI.create(modernUrl), Map.of(), limits);
+        assertEquals(McpToolsClient.ProtocolEra.LEGACY,
+                client.cachedEra(McpToolsClient.endpointKey(URI.create(legacyUrl))));
+        assertEquals(McpToolsClient.ProtocolEra.MODERN,
+                client.cachedEra(McpToolsClient.endpointKey(URI.create(modernUrl))));
+
+        // Alternating calls go straight to each endpoint's era: no wasted probe, no thrashing.
+        server.receivedMethods.clear();
+        client.listTools(URI.create(legacyUrl), Map.of(), limits);
+        assertEquals("initialize", server.receivedMethods.get(0), () -> "methods: " + server.receivedMethods);
+        server.receivedMethods.clear();
+        client.listTools(URI.create(modernUrl), Map.of(), limits);
+        assertEquals(List.of("tools/list"), server.receivedMethods);
+        server.receivedMethods.clear();
+        client.listTools(URI.create(legacyUrl), Map.of(), limits);
+        assertEquals("initialize", server.receivedMethods.get(0), () -> "methods: " + server.receivedMethods);
+        assertEquals(2, client.cachedEndpointCount());
+    }
+
+    @Test
+    void endpointKeyIncludesPathAndDefaultsThePort() {
+        assertEquals("http://host:80/mcp", McpToolsClient.endpointKey(URI.create("HTTP://Host/mcp")));
+        assertEquals("https://host:443/", McpToolsClient.endpointKey(URI.create("https://host")));
+        assertEquals("https://host:8443/mcp", McpToolsClient.endpointKey(URI.create("https://host:8443/mcp?x=1")));
+        assertFalse(McpToolsClient.endpointKey(URI.create("http://host/mcp"))
+                .equals(McpToolsClient.endpointKey(URI.create("http://host/mcp-modern"))));
     }
 
     @Test
@@ -325,11 +405,11 @@ class McpToolsClientTest {
 
     @Test
     void originCacheIsBounded() {
-        int total = McpToolsClient.MAX_CACHED_ORIGINS + 50;
+        int total = McpToolsClient.MAX_CACHED_ENDPOINTS + 50;
         for (int i = 0; i < total; i++) {
             client.rememberEra("http://host-" + i + ":80", McpToolsClient.ProtocolEra.MODERN);
         }
-        assertEquals(McpToolsClient.MAX_CACHED_ORIGINS, client.cachedOriginCount());
+        assertEquals(McpToolsClient.MAX_CACHED_ENDPOINTS, client.cachedEndpointCount());
         assertNull(client.cachedEra("http://host-0:80"));
         assertEquals(McpToolsClient.ProtocolEra.MODERN, client.cachedEra("http://host-" + (total - 1) + ":80"));
     }

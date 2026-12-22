@@ -55,7 +55,7 @@ public class McpImportTlsTest {
     void namedTlsConfigurationIsTrustedForModernServer() {
         server.mode = McpTestServer.Mode.MODERN_ONLY;
         URI uri = URI.create(server.url());
-        toolsClient.forgetEra(McpToolsClient.originKey(uri));
+        toolsClient.forgetEra(McpToolsClient.endpointKey(uri));
 
         ServerTools tools = toolsClient.listTools(uri, Map.of());
 

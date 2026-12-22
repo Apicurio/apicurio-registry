@@ -59,8 +59,12 @@ public final class McpTestServer implements AutoCloseable {
     public volatile Mode mode = Mode.LEGACY_ONLY;
     /** HTTP status sent by LEGACY_ONLY when rejecting a modern request. */
     public volatile int legacyRejectionStatus = 400;
-    /** When true in LEGACY_ONLY, rejects modern requests with a non-modern JSON-RPC -32000 error. */
+    /** When true in LEGACY_ONLY, rejects modern requests with a non-modern JSON-RPC error. */
     public volatile boolean legacyJsonRpcErrorOnModern;
+    /** JSON-RPC error code used when {@link #legacyJsonRpcErrorOnModern} is set. */
+    public volatile int legacyJsonRpcErrorCode = -32000;
+    /** Per request path overrides of {@link #mode}, for several endpoints on one origin. */
+    public final Map<String, Mode> modeByPath = new ConcurrentHashMap<>();
     /** Supported versions advertised in VERSION_MISMATCH mode. */
     public volatile List<String> supportedVersions = List.of("2027-01-01");
     /** When true in modern responses, attaches serverInfo to tools/list _meta. */
@@ -114,7 +118,8 @@ public final class McpTestServer implements AutoCloseable {
                 receivedMethods.add(method);
             }
             boolean modernRequest = isModernRequest(headers, message);
-            Runnable send = buildResponse(mode, modernRequest, method, message, response);
+            Mode currentMode = modeByPath.getOrDefault(request.path(), mode);
+            Runnable send = buildResponse(currentMode, modernRequest, method, message, response);
             deliver(send);
         })).listen(0, host).toCompletionStage().toCompletableFuture().get(30, TimeUnit.SECONDS);
     }
@@ -165,7 +170,7 @@ public final class McpTestServer implements AutoCloseable {
                         .put("jsonrpc", "2.0")
                         .put("id", message.getValue("id"))
                         .put("error", new JsonObject()
-                                .put("code", -32000)
+                                .put("code", legacyJsonRpcErrorCode)
                                 .put("message", "Bad Request: Server not initialized"));
                 return () -> response.setStatusCode(legacyRejectionStatus)
                         .putHeader("Content-Type", "application/json")
@@ -289,7 +294,12 @@ public final class McpTestServer implements AutoCloseable {
     }
 
     public String url() {
-        return scheme + "://" + host + ":" + server.actualPort() + "/mcp";
+        return url("/mcp");
+    }
+
+    /** The URL of this server with the given path, which every path serves. */
+    public String url(String path) {
+        return scheme + "://" + host + ":" + server.actualPort() + path;
     }
 
     public static JsonObject tool(String name, String queryType) {

@@ -83,7 +83,7 @@ public class ResourceFactory {
                         .recordError("Both spec.%s.replicas and spec.%s.autoscaling are configured. "
                                 + "The replicas field will be ignored when autoscaling is enabled.", component, component);
             }
-            // RegistryDeploymentResource hands off ownership before applying this omission.
+            // DeploymentReplicaHandoff preserves the live count before the operator omits replicas.
             return null;
         }
         return replicas.orElse(DEFAULT_REPLICAS);

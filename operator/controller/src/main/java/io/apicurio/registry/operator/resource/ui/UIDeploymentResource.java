@@ -3,7 +3,7 @@ package io.apicurio.registry.operator.resource.ui;
 import io.apicurio.registry.operator.api.v1.ApicurioRegistry3;
 import io.apicurio.registry.operator.api.v1.ApicurioRegistry3Spec;
 import io.apicurio.registry.operator.api.v1.spec.UiSpec;
-import io.apicurio.registry.operator.resource.RegistryDeploymentResource;
+import io.apicurio.registry.operator.resource.DeploymentReplicaHandoff;
 import io.apicurio.registry.operator.status.ReadyConditionManager;
 import io.apicurio.registry.operator.status.StatusManager;
 import io.apicurio.registry.operator.utils.Utils;
@@ -11,6 +11,7 @@ import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.kubernetes.api.model.EnvVarBuilder;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
+import io.javaoperatorsdk.operator.processing.dependent.kubernetes.CRUDKubernetesDependentResource;
 import io.javaoperatorsdk.operator.processing.dependent.kubernetes.KubernetesDependent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,12 +28,29 @@ import static io.apicurio.registry.operator.utils.Mapper.toYAML;
 import static java.util.Optional.ofNullable;
 
 @KubernetesDependent
-public class UIDeploymentResource extends RegistryDeploymentResource {
+public class UIDeploymentResource extends CRUDKubernetesDependentResource<Deployment, ApicurioRegistry3> {
 
     private static final Logger log = LoggerFactory.getLogger(UIDeploymentResource.class);
 
     public UIDeploymentResource() {
-        super(ApicurioRegistry3Spec::getUi);
+        super(Deployment.class);
+    }
+
+    @Override
+    public Deployment create(Deployment desired, ApicurioRegistry3 primary, Context<ApicurioRegistry3> context) {
+        if (desired.getSpec().getReplicas() != null) {
+            return super.create(desired, primary, context);
+        }
+        var initial = DeploymentReplicaHandoff.initialDeployment(desired, primary.getSpec().getUi());
+        var created = super.create(initial, primary, context);
+        return update(created, desired, primary, context);
+    }
+
+    @Override
+    public Deployment update(Deployment actual, Deployment desired, ApicurioRegistry3 primary,
+            Context<ApicurioRegistry3> context) {
+        DeploymentReplicaHandoff.beforeUpdate(actual, desired, context);
+        return super.update(actual, desired, primary, context);
     }
 
     @Override

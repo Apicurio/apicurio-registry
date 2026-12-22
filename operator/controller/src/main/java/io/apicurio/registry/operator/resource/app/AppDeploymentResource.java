@@ -17,7 +17,7 @@ import io.apicurio.registry.operator.feat.SearchIndex;
 import io.apicurio.registry.operator.feat.SqlStorage;
 import io.apicurio.registry.operator.feat.TLS;
 import io.apicurio.registry.operator.feat.security.Auth;
-import io.apicurio.registry.operator.resource.RegistryDeploymentResource;
+import io.apicurio.registry.operator.resource.DeploymentReplicaHandoff;
 import io.apicurio.registry.operator.status.ReadyConditionManager;
 import io.apicurio.registry.operator.status.StatusManager;
 import io.apicurio.registry.operator.utils.JavaOptsAppend;
@@ -29,6 +29,7 @@ import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.client.dsl.base.PatchContext;
 import io.fabric8.kubernetes.client.dsl.base.PatchType;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
+import io.javaoperatorsdk.operator.processing.dependent.kubernetes.CRUDKubernetesDependentResource;
 import io.javaoperatorsdk.operator.processing.dependent.kubernetes.KubernetesDependent;
 import io.javaoperatorsdk.operator.processing.event.ResourceID;
 import org.slf4j.Logger;
@@ -47,12 +48,22 @@ import static java.util.Objects.requireNonNull;
 import static java.util.Optional.ofNullable;
 
 @KubernetesDependent
-public class AppDeploymentResource extends RegistryDeploymentResource {
+public class AppDeploymentResource extends CRUDKubernetesDependentResource<Deployment, ApicurioRegistry3> {
 
     private static final Logger log = LoggerFactory.getLogger(AppDeploymentResource.class);
 
     public AppDeploymentResource() {
-        super(ApicurioRegistry3Spec::getApp);
+        super(Deployment.class);
+    }
+
+    @Override
+    public Deployment create(Deployment desired, ApicurioRegistry3 primary, Context<ApicurioRegistry3> context) {
+        if (desired.getSpec().getReplicas() != null) {
+            return super.create(desired, primary, context);
+        }
+        var initial = DeploymentReplicaHandoff.initialDeployment(desired, primary.getSpec().getApp());
+        var created = super.create(initial, primary, context);
+        return update(created, desired, primary, context);
     }
 
     @Override
@@ -75,6 +86,7 @@ public class AppDeploymentResource extends RegistryDeploymentResource {
             log.info("Cleared rollingUpdate from Deployment {} before switching to Recreate strategy",
                     actual.getMetadata().getName());
         }
+        DeploymentReplicaHandoff.beforeUpdate(actual, desired, context);
         return super.update(actual, desired, primary, context);
     }
 

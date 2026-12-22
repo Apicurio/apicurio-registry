@@ -223,7 +223,7 @@ public interface WellKnownResource {
 
     /**
      * Returns the AI Catalog (ai-catalog.io) document for this registry instance, projecting
-     * all visible Agent Card and MCP tool artifacts into AI Catalog entries.
+     * all visible Agent Card, MCP tool and SKILL artifacts into AI Catalog entries.
      *
      * @return the AI Catalog document
      */

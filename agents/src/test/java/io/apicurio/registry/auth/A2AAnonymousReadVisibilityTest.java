@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 
@@ -37,6 +38,8 @@ public class A2AAnonymousReadVisibilityTest extends AbstractResourceTestBase {
             Map<String, String> map = new HashMap<>();
             map.put("apicurio.features.experimental.enabled", "true");
             map.put("apicurio.a2a.enabled", "true");
+            map.put("apicurio.ai-catalog.enabled", "true");
+            map.put("apicurio.ard.enabled", "true");
             map.put("quarkus.oidc.tenant-enabled", "false");
             map.put("quarkus.http.auth.basic", "true");
             map.put("apicurio.auth.admin-override.enabled", "true");
@@ -81,6 +84,48 @@ public class A2AAnonymousReadVisibilityTest extends AbstractResourceTestBase {
                 .then().statusCode(200)
                 .body("agents.artifactId", hasItem(entitledId))
                 .body("agents.artifactId", not(hasItem(privateId)));
+    }
+
+    @Test
+    public void testAnonymousSeesEntitledButNotPrivateSkillWhenAnonymousReadAccessEnabled() {
+        String groupId = TestUtils.generateGroupId();
+        String unique = TestUtils.generateArtifactId().replace("-", "");
+        String entitledId = "anon-entitled-skill-" + unique;
+        String privateId = "anon-private-skill-" + unique;
+        createSkill(groupId, entitledId, null);
+        createSkill(groupId, privateId, "private");
+
+        atRoot().when().get("/.well-known/ai-catalog.json")
+                .then().statusCode(200)
+                .body("entries.identifier", hasItem(containsString(":" + groupId + ":" + entitledId)))
+                .body("entries.identifier", not(hasItem(containsString(":" + groupId + ":" + privateId))));
+
+        atRoot().contentType("application/json")
+                .body("{\"query\": {\"text\": \"" + unique + "\"}}")
+                .when().post("/.well-known/ard/search")
+                .then().statusCode(200)
+                .body("results.identifier", hasItem(containsString(":" + groupId + ":" + entitledId)))
+                .body("results.identifier", not(hasItem(containsString(":" + groupId + ":" + privateId))));
+    }
+
+    private void createSkill(String groupId, String artifactId, String visibility) {
+        String skill = "---\nname: " + artifactId
+                + "\ndescription: An Agent Skill\nallowed-tools: Read\n---\n# Skill\n";
+        Map<String, Object> content = new HashMap<>();
+        content.put("content", skill);
+        content.put("contentType", "text/markdown");
+        Map<String, Object> firstVersion = new HashMap<>();
+        firstVersion.put("content", content);
+        Map<String, Object> body = new HashMap<>();
+        body.put("artifactId", artifactId);
+        body.put("artifactType", "SKILL");
+        if (visibility != null) {
+            body.put("labels", Map.of("apicurio.agent.visibility", visibility));
+        }
+        body.put("firstVersion", firstVersion);
+        atRoot().auth().preemptive().basic("alice", "alice").contentType("application/json").body(body)
+                .when().post("/apis/registry/v3/groups/" + groupId + "/artifacts")
+                .then().statusCode(200);
     }
 
     private void create(String groupId, String artifactId, String visibility) {

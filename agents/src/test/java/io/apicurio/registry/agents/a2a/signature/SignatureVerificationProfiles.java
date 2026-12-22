@@ -71,7 +71,10 @@ public final class SignatureVerificationProfiles {
 
         @Override
         public Map<String, String> getConfigOverrides() {
-            return overrides("require", REQUIRE_JWKS);
+            Map<String, String> props = overrides("require", REQUIRE_JWKS);
+            // Drafts, so a draft leaving DRAFT for DISABLED can be checked too.
+            props.put("apicurio.rest.mutability.artifact-version-content.enabled", "true");
+            return props;
         }
     }
 

@@ -17,7 +17,9 @@ import java.util.Set;
 /**
  * Applies {@code apicurio.a2a.signature-verification.mode} to every {@code AGENT_CARD} version published
  * through the v3 REST API: a new artifact with its first version, a new version, and a draft when it is
- * published (drafts themselves are not checked until then). The policy is server-wide and independent of
+ * published (drafts themselves are not checked until then). A draft moved to {@code DISABLED} is checked
+ * too, through {@link ArtifactContentPolicy}, because it can later be enabled without any further check.
+ * The policy is server-wide and independent of
  * rules, so disabling or never enabling a rule does not bypass it. Dry runs are rejected exactly like real
  * writes.
  * <p>

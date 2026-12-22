@@ -54,6 +54,7 @@ import io.apicurio.registry.rest.v3.beans.*;
 import io.apicurio.registry.rest.v3.impl.shared.ProtobufExporter;
 import io.apicurio.registry.rules.RuleApplicationType;
 import io.apicurio.registry.rules.RulesService;
+import io.apicurio.registry.extensions.ArtifactContentPolicies;
 import io.apicurio.registry.extensions.ArtifactVersionWriteHook;
 import io.apicurio.registry.extensions.ContentPlan;
 import io.apicurio.registry.extensions.PromptRenderHandler;
@@ -190,6 +191,9 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
 
     @Inject
     Instance<ArtifactVersionWriteHook> writeHooks;
+
+    @Inject
+    ArtifactContentPolicies contentPolicies;
 
     @Inject
     Instance<PromptRenderHandler> promptRenderHandler;
@@ -1309,6 +1313,11 @@ public class GroupsResourceImpl extends AbstractResourceImpl implements GroupsRe
                 afterPublish = beforePublish(new VersionWriteContext(VersionWriteContext.Operation.PUBLISH_DRAFT,
                         storage, gav, vmd.getArtifactType(), securityIdentity.getPrincipal().getName()),
                         typedContent);
+            } else {
+                // Leaving DRAFT finalizes the content, and a DISABLED version can later be enabled
+                // without any further check, so the content policies (which write hooks would apply
+                // on publish) must hold now too. The hooks themselves are not run: nothing is published.
+                contentPolicies.check(vmd.getArtifactType(), typedContent);
             }
         }
 

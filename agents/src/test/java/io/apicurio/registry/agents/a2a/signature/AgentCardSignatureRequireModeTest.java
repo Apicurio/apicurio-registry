@@ -62,6 +62,37 @@ public class AgentCardSignatureRequireModeTest extends AbstractResourceTestBase 
                 .body("causes.description", contains("The Agent Card is not signed: no verifiable signature"));
     }
 
+    /**
+     * A draft is not checked until it leaves DRAFT, and disabling it finalizes its content: a DISABLED
+     * version can then be enabled without any check, so disabling an unsigned draft is rejected too.
+     */
+    @Test
+    void unsignedDraftCannotLeaveDraftThroughDisabled() {
+        String group = TestUtils.generateGroupId();
+        createCard(group, "draft", card("skill-" + UUID.randomUUID()), false, true).then().statusCode(200);
+
+        for (String state : new String[] { "DISABLED", "ENABLED", "DEPRECATED" }) {
+            setState(group, "draft", state).then().statusCode(400)
+                    .body("causes.description", contains("The Agent Card is not signed: no verifiable signature"));
+        }
+
+        RestAssured.given().get("/registry/v3/groups/{g}/artifacts/{a}/versions/1", group, "draft").then()
+                .statusCode(200).body("state", equalTo("DRAFT"));
+    }
+
+    @Test
+    void signedDraftCanBeDisabledAndThenEnabled() {
+        String group = TestUtils.generateGroupId();
+        createCard(group, "signed-draft", TestCardSigner.sign(card("skill-" + UUID.randomUUID()), TRUSTED, "EdDSA"),
+                false, true).then().statusCode(200);
+
+        setState(group, "signed-draft", "DISABLED").then().statusCode(204);
+        setState(group, "signed-draft", "ENABLED").then().statusCode(204);
+
+        RestAssured.given().get("/registry/v3/groups/{g}/artifacts/{a}/versions/1", group, "signed-draft").then()
+                .statusCode(200).body("state", equalTo("ENABLED"));
+    }
+
     @Test
     void v2CreateOfAnUnsignedCardIsRejected() {
         String group = TestUtils.generateGroupId();
@@ -145,6 +176,11 @@ public class AgentCardSignatureRequireModeTest extends AbstractResourceTestBase 
 
         RestAssured.given().get("/registry/v3/groups/default/artifacts/{a}/versions", subject).then()
                 .statusCode(200).body("count", equalTo(1));
+    }
+
+    private static Response setState(String group, String artifactId, String state) {
+        return RestAssured.given().contentType(ContentType.JSON).body("{\"state\":\"" + state + "\"}")
+                .put("/registry/v3/groups/{g}/artifacts/{a}/versions/1/state", group, artifactId);
     }
 
     private static Response v2Create(String group, String artifactId, String content) {

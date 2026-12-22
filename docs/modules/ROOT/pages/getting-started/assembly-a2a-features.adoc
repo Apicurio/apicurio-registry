@@ -925,18 +925,24 @@ Each entry of `signatures` is a JWS (RFC 7515) with a detached payload: the RFC 
 * `alg` is in `apicurio.a2a.signature-verification.allowed-algs`. `none` and HMAC algorithms are never accepted.
 * A trusted key with that `kid` verifies the signature.
 
+An Agent Card with more than 16 entries in `signatures`, or whose signatures name more than 4 distinct `jku` URLs, has none of its signatures verified, which bounds the work and the key set fetches that one Agent Card can cause.
+
 The signer of a verified signature is identified by the key set its key came from and the key's `kid`, written `<key set URL>#<kid>`. The key set URL is the configured JWKS URL or the `jku` the key was fetched from, without fragment. A `kid` alone does not identify a signer: publishers choose their `kid`s, and two key sets can use the same one.
 
-The A2A specification also asks signers to remove fields with default values before canonicalizing, which cannot be reproduced exactly without the Agent Card's Protocol Buffer schema. {registry} therefore accepts a signature computed over the Agent Card exactly as stored, or over the Agent Card with empty strings, arrays, objects and `null` values removed, which is what the reference A2A Python SDK signs. As with that SDK, empty values can be added to or removed from a signed Agent Card without breaking its signatures. An Agent Card with duplicate property names never verifies.
+The A2A specification also asks signers to remove fields with default values before canonicalizing, which cannot be reproduced exactly without the Agent Card's Protocol Buffer schema. {registry} therefore accepts a signature computed over the Agent Card exactly as stored, or over the Agent Card with empty strings, arrays, objects and `null` values removed, which is what the reference A2A Python SDK signs. An Agent Card with duplicate property names never verifies.
+
+IMPORTANT: Because of this second form, anyone who can write an Agent Card can add empty values (`""`, `[]`, `{}` or `null`) to a signed Agent Card, or remove them, and its signatures still verify. Do not rely on a signature to prove that an empty value was set by the signer. In particular, in A2A an empty object in `security` or `securityRequirements` means that a request with no credentials is accepted, so a signed Agent Card that lists security requirements can be stored with an added `{}` entry that allows anonymous access. Check the security requirements of an Agent Card itself, for example with a validity rule or in your client, rather than trusting them because the Agent Card is signed.
+
+Numbers are canonicalized as RFC 8785 requires, as IEEE 754 double-precision values. An integer larger than 2^53^ (9007199254740992) cannot always be represented exactly, so an Agent Card containing one can fail to verify when it was signed by a tool that canonicalizes integers exactly, such as the A2A Python SDK.
 
 *Trusted keys*
 
-`apicurio.a2a.signature-verification.jwks-urls`:: URLs of JSON Web Key Sets (JWKS) holding the public keys of the publishers you trust.
+`apicurio.a2a.signature-verification.jwks-urls`:: URLs of JSON Web Key Sets (JWKS) holding the public keys of the publishers you trust. These URLs are part of the signer ids that `/.well-known/agents` returns to any client, including anonymous ones, and they appear in the server log, so they must not carry credentials: a URL with user information (`https://user:password@...`) or a query string is refused at startup.
 `apicurio.a2a.signature-verification.jku-allowed-hosts`:: Hosts, such as `keys.example.com` or `*.example.com`, whose key sets may be fetched from the `jku` header of a signature. A `jku` on any other host is never fetched. By default the list is empty and `jku` is never followed.
 
-Key sets are fetched under the server-wide outbound rules: HTTPS is required unless `apicurio.outbound.insecure-http.enabled` is set, redirects are not followed, and loopback (unless `apicurio.outbound.loopback.enabled` is set), link-local and cloud metadata addresses are refused. Each fetch, from connecting to the last byte of the response, must finish within `apicurio.a2a.signature-verification.fetch.timeout.seconds` (default 5) and must not exceed `apicurio.a2a.signature-verification.fetch.max-size.bytes`. A key set is cached for `apicurio.a2a.signature-verification.cache-ttl.seconds` (default 300). A signature that names an unknown `kid` refreshes the key sets early, at most once per key set in that period, so a newly published key is picked up. A key removed from a key set stops counting once the key set is fetched again. A key set that cannot be fetched contributes no keys until it can be fetched again.
+Key sets are fetched under the server-wide outbound rules: HTTPS is required unless `apicurio.outbound.insecure-http.enabled` is set, redirects are not followed, and loopback (unless `apicurio.outbound.loopback.enabled` is set), link-local and cloud metadata addresses are refused. Each fetch, from connecting to the last byte of the response, must finish within `apicurio.a2a.signature-verification.fetch.timeout.seconds` (default 5) and must not exceed `apicurio.a2a.signature-verification.fetch.max-size.bytes`. A key set is cached for `apicurio.a2a.signature-verification.cache.ttl.seconds` (default 300). A signature that names an unknown `kid` refreshes the key sets early, at most once per key set in that period, so a newly published key is picked up. A key removed from a key set stops counting once the key set is fetched again. When a key set that was fetched before cannot be fetched again, its last keys are still trusted for one more cache period, so a short outage of the publisher does not cause Agent Cards to be rejected. After that, or if the key set was never fetched, it contributes no keys until it can be fetched again. The timeout, size and cache settings must be greater than 0; the registry does not start otherwise.
 
-When neither property is set, which is the default, nothing is verified and no key set is ever fetched.
+When neither property is set, which is the default, nothing is verified and no key set is ever fetched. Setting either property requires `apicurio.features.experimental.enabled`.
 
 *Signature policy for writes*
 
@@ -956,7 +962,7 @@ When neither property is set, which is the default, nothing is verified and no k
 |Every Agent Card needs at least one signature that verifies.
 |===
 
-The policy applies when an artifact is created with its first version, when a version is added, and when a draft version is published. Draft versions are not checked until they are published. Dry runs are rejected exactly like real writes. A rejected write is reported like a rule violation, with one cause per signature that names its `kid` and the reason, for example `Signature by kid 'publisher-2026' rejected: unknown key`. Key material and signature values are never included.
+The policy applies when an artifact is created with its first version, when a version is added, and when a draft version leaves the `DRAFT` state, including when it is moved to `DISABLED`: a disabled version can later be enabled without further checks, so its content is checked when it stops being a draft. Draft versions are not checked until then. Dry runs are rejected exactly like real writes. A rejected write is reported like a rule violation, with one cause per signature that names its `kid` and the reason, for example `Signature by kid 'publisher-2026' rejected: unknown key`. Key material and signature values are never included.
 
 The policy also applies to the Agent Cards that agent inventory synchronization creates, which go through the same v3 create path: an Agent Card that fails the policy is reported as `REJECTED`. In the v2 REST API, which has no dry runs and no drafts, the policy applies when an artifact is created, when a version is added or the artifact is updated, and to the test-update endpoint.
 
@@ -965,7 +971,7 @@ The following writes are not checked by the policy:
 * Data import, through the admin import endpoints or the import at startup: it restores exported data, is restricted to administrators or the operator, and must reproduce the exported registry as it was.
 * GitOps and KubernetesOps storage: the operator controls the repository or the Kubernetes resources that the registry loads.
 * Agent Cards that {registry} generates from the `x-agent-card` extension of an OpenAPI document: the registry writes them itself, after the OpenAPI document was accepted, and they are never signed.
-* Changes to the content of a draft version: the content is checked when the draft is published.
+* Changes to the content of a draft version: the content is checked when the version leaves the `DRAFT` state.
 
 Whatever the path a card took, its signatures are always verified when it is read, so `verifiedSigners` and `signedBy` only report signatures that verify against the keys trusted at that moment.
 

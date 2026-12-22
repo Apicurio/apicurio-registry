@@ -14,6 +14,10 @@ on:
         type: string
         default: 'false'
         description: 'Decide output: false on push to main or when the ci/disable-scalpel label is set'
+      scalpel-base-branch:
+        type: string
+        default: ''
+        description: 'Decide output: origin/<PR base ref>, empty when Scalpel is off or the ref is missing'
 
 permissions:
   contents: read
@@ -28,22 +32,17 @@ jobs:
       matrix:
         shard:
           # app-rest used to be a single shard and was the PR critical path at ~35 min
-          # (61 classes, 3x the next shard). It is now split three ways: v3 (the bulk),
-          # ccompat, and a misc shard for the remaining rest subpackages (v2, mcptools,
-          # a2a, root-level classes). app-rest-misc must exclude everything app-rest-v3
-          # includes; .github/scripts/verify-test-shards.py enforces the partition.
+          # (61 classes, 3x the next shard). It is split two ways: v3 + ccompat (both
+          # noprofile, sharing one Quarkus boot) and app-rest-misc (remaining noprofile rest).
+          # The agent registry tests live in the agents module and run in the agents shards.
+          # .github/scripts/verify-test-shards.py enforces the partition.
           - name: app-rest-v3
             modules: "-pl app -am -Dfull -DcliSkipNative"
-            test-filter: "-Dtest=io.apicurio.registry.noprofile.rest.v3.**"
+            test-filter: "-Dtest=io.apicurio.registry.noprofile.rest.v3.**,io.apicurio.registry.noprofile.ccompat.**"
             maven-opts: "-Xmx4g -Dassembly.skipAssembly=true"
             # Quarkus forks share target/test-classes/test-classes.idx. Concurrent
             # writers caused "Not a jandex index" during AllYamlTest discovery.
             surefire-opts: "-Dsurefire.forkCount=1"
-          - name: app-ccompat
-            modules: "-pl app -am -Dfull -DcliSkipNative"
-            test-filter: "-Dtest=io.apicurio.registry.noprofile.ccompat.**"
-            maven-opts: "-Xmx4g -Dassembly.skipAssembly=true"
-            surefire-opts: ""
           - name: app-rest-misc
             modules: "-pl app -am -Dfull -DcliSkipNative"
             test-filter: "-Dtest=io.apicurio.registry.noprofile.rest.**,!io.apicurio.registry.noprofile.rest.v3.**"
@@ -57,32 +56,24 @@ jobs:
             modules: "-pl app -am -Dfull -DcliSkipNative"
             test-filter: "-Dtest=io.apicurio.registry.storage.impl.kafkasql.**,io.apicurio.registry.event.kafkasql.**"
             maven-opts: "-Xmx4g -Dassembly.skipAssembly=true"
-          - name: app-gitops
+          - name: app-gitops-k8sops
             modules: "-pl app -am -Dfull -DcliSkipNative"
-            test-filter: "-Dtest=io.apicurio.registry.storage.impl.gitops.**"
+            test-filter: "-Dtest=io.apicurio.registry.storage.impl.gitops.**,io.apicurio.registry.storage.impl.kubernetesops.**"
             maven-opts: "-Xmx4g -Dassembly.skipAssembly=true"
-          - name: app-kubernetesops
-            modules: "-pl app -am -Dfull -DcliSkipNative"
-            test-filter: "-Dtest=io.apicurio.registry.storage.impl.kubernetesops.**"
-            maven-opts: "-Xmx4g -Dassembly.skipAssembly=true"
-          # app-auth / app-transport / app-metrics are carved out of app-other. Each @TestProfile in a
+          # app-auth and app-transport-metrics are carved out of app-other. Each @TestProfile in a
           # shard forces Quarkus to tear down and rebuild the application in the single forked JVM
           # (forkCount=1 with the default reuseForks=true), and app-other had accumulated 42 distinct
           # profiles across 147 classes -- four times the next-densest shard. That is what exhausted the
-          # heap and pushed the shard past an hour. These three groups are the profile-dense clusters.
-          # Counts come from .github/scripts/verify-test-shards.py, which is also what enforces that
-          # every class below is claimed by exactly one shard. See issue #9265.
+          # heap and pushed the shard past an hour. Keeping auth (32 profiles) separate and pairing the
+          # two small clusters (transport + metrics, 19 profiles combined) preserves the heap margin
+          # while cutting a runner. See issue #9265.
           - name: app-auth
             modules: "-pl app -am -Dfull -DcliSkipNative"
             test-filter: "-Dtest=io.apicurio.registry.auth.**,io.apicurio.registry.rbac.**,io.apicurio.registry.limits.**"
             maven-opts: "-Xmx4g -Dassembly.skipAssembly=true"
-          - name: app-transport
+          - name: app-transport-metrics
             modules: "-pl app -am -Dfull -DcliSkipNative"
-            test-filter: "-Dtest=io.apicurio.registry.tls.**,io.apicurio.registry.headers.**,io.apicurio.registry.cors.**"
-            maven-opts: "-Xmx4g -Dassembly.skipAssembly=true"
-          - name: app-metrics
-            modules: "-pl app -am -Dfull -DcliSkipNative"
-            test-filter: "-Dtest=io.apicurio.registry.metrics.**,io.apicurio.registry.search.**"
+            test-filter: "-Dtest=io.apicurio.registry.tls.**,io.apicurio.registry.headers.**,io.apicurio.registry.cors.**,io.apicurio.registry.metrics.**,io.apicurio.registry.search.**"
             maven-opts: "-Xmx4g -Dassembly.skipAssembly=true"
           # Catch-all: stays an exclusion filter so a newly added package lands here rather than in no
           # shard at all. Every exclusion below must correspond to another shard's inclusion.
@@ -90,8 +81,23 @@ jobs:
             modules: "-pl app -am -Dfull -DcliSkipNative"
             test-filter: "-Dtest=!io.apicurio.registry.noprofile.rest.**,!io.apicurio.registry.noprofile.ccompat.**,!io.apicurio.registry.storage.impl.sql.**,!io.apicurio.registry.storage.impl.search.**,!io.apicurio.registry.storage.impl.polling.**,!io.apicurio.registry.storage.impl.readonly.**,!io.apicurio.registry.storage.decorator.**,!io.apicurio.registry.storage.dto.**,!io.apicurio.registry.storage.impl.kafkasql.**,!io.apicurio.registry.storage.impl.gitops.**,!io.apicurio.registry.storage.impl.kubernetesops.**,!io.apicurio.registry.event.sql.**,!io.apicurio.registry.event.kafkasql.**,!io.apicurio.registry.auth.**,!io.apicurio.registry.rbac.**,!io.apicurio.registry.limits.**,!io.apicurio.registry.tls.**,!io.apicurio.registry.headers.**,!io.apicurio.registry.cors.**,!io.apicurio.registry.metrics.**,!io.apicurio.registry.search.**"
             maven-opts: "-Xmx4g -Dassembly.skipAssembly=true"
+          # The agents module (A2A, MCP tools and Registry, AI Catalog, ARD). It needs app, so it is
+          # built with -am; -DskipAppTests keeps app's own tests, which the app-* shards run, out of it.
+          # Split in two because all 45 test profiles in one JVM exhaust a 4g heap. agents-other is
+          # an exclusion filter so new packages land somewhere; it also reruns the cheap plain-JUnit
+          # tests of app's upstream modules, as app-other does.
+          - name: agents
+            modules: "-pl agents -am -Dfull -DcliSkipNative -DskipAppTests=true"
+            test-filter: "-Dtest=io.apicurio.registry.agents.**"
+            maven-opts: "-Xmx4g -Dassembly.skipAssembly=true"
+            surefire-opts: "-Dsurefire.maxHeap=4g"
+          - name: agents-other
+            modules: "-pl agents -am -Dfull -DcliSkipNative -DskipAppTests=true"
+            test-filter: "-Dtest=!io.apicurio.registry.agents.**"
+            maven-opts: "-Xmx4g -Dassembly.skipAssembly=true"
+            surefire-opts: "-Dsurefire.maxHeap=4g"
           - name: non-app
-            modules: "-Dfull -DcliSkipNative -pl !app,!distro/docker,!docs,!docs/config-generator,!docs/rest-api"
+            modules: "-Dfull -DcliSkipNative -pl !app,!agents,!quarkus-app,!distro/docker,!docs,!docs/config-generator,!docs/rest-api"
             test-filter: ""
             maven-opts: "-Xmx4g"
             # Scalpel shadow carrier: the session covers every non-app module,
@@ -108,10 +114,13 @@ jobs:
       # the condition.
       - name: Resolve Scalpel carrier settings
         id: scalpel
+        env:
+          SCALPEL_BASE_BRANCH: ${{ inputs.scalpel-base-branch }}
         run: |
           if [ "${{ matrix.shard.scalpel-shadow }}" = "true" ] && [ "${{ inputs.scalpel-enabled }}" = "true" ]; then
+            [ -n "$SCALPEL_BASE_BRANCH" ] || echo "::warning::No scalpel-base-branch from Decide, so Scalpel runs without scalpel.baseBranch"
             echo "depth=0" >> "$GITHUB_OUTPUT"
-            echo "flags=-Dscalpel.enabled=true -Dscalpel.mode=shadow -Dscalpel.verifyFullBuild=true" >> "$GITHUB_OUTPUT"
+            echo "flags=-Dscalpel.enabled=true -Dscalpel.mode=shadow -Dscalpel.verifyFullBuild=true${SCALPEL_BASE_BRANCH:+ -Dscalpel.baseBranch=$SCALPEL_BASE_BRANCH}" >> "$GITHUB_OUTPUT"
             echo "on=true" >> "$GITHUB_OUTPUT"
           else
             echo "depth=1" >> "$GITHUB_OUTPUT"
@@ -128,7 +137,7 @@ jobs:
           fetch-depth: ${{ steps.scalpel.outputs.depth }}
 
       - name: Set up JDK ${{ inputs.java-version }}
-        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           java-version: ${{ inputs.java-version }}
           distribution: 'temurin'
@@ -137,7 +146,7 @@ jobs:
         uses: ./.github/actions/setup-maven-cache
 
       - name: Download Build Artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: build-artifacts-${{ inputs.image-tag }}
           path: .
@@ -203,7 +212,7 @@ jobs:
 
       - name: Upload Flaky Tests Artifact
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: flaky-tests-${{ matrix.shard.name }}
           path: flaky-tests-${{ matrix.shard.name }}.json
@@ -211,15 +220,16 @@ jobs:
 
       - name: Upload Scalpel shadow document
         if: always() && steps.scalpel.outputs.on == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: scalpel-shadow-${{ matrix.shard.name }}-${{ inputs.image-tag }}
           path: |
             target/scalpel-shadow.json
             target/scalpel-shadow-history.jsonl
-          # Two absences are indistinguishable here: a skipped analysis
-          # writes neither file, and so does a Maven that died before the
-          # session started. Check the job log when the artifact is empty
-          # and the run is red.
+          # No artifact means the shard was cancelled, timed out or killed
+          # before a full analysis wrote its document at session end, Maven
+          # did not reach Scalpel, or Scalpel rejected its configuration and
+          # built everything ("Error parsing configuration" in the job log).
+          # A skipped analysis writes its document early.
           if-no-files-found: ignore
           retention-days: 7

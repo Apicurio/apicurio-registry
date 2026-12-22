@@ -25,6 +25,8 @@ import io.apicurio.registry.storage.dto.GroupSearchResultsDto;
 import io.apicurio.registry.storage.dto.OrderBy;
 import io.apicurio.registry.storage.dto.OrderDirection;
 import io.apicurio.registry.storage.dto.OutboxEvent;
+import io.apicurio.registry.storage.dto.PeerDto;
+import io.apicurio.registry.storage.dto.PeerSearchResultsDto;
 import io.apicurio.registry.storage.dto.RoleMappingDto;
 import io.apicurio.registry.storage.dto.RoleMappingSearchResultsDto;
 import io.apicurio.registry.storage.dto.ContractRuleSetDto;
@@ -40,6 +42,7 @@ import io.apicurio.registry.storage.dto.UsageSummaryCountsDto;
 import io.apicurio.registry.storage.dto.StoredArtifactVersionDto;
 import io.apicurio.registry.storage.dto.VersionContentDto;
 import io.apicurio.registry.storage.dto.VersionSearchResultsDto;
+import io.apicurio.registry.storage.dto.VersionWithArtifactMetaDataDto;
 import io.apicurio.registry.storage.error.ArtifactAlreadyExistsException;
 import io.apicurio.registry.storage.error.ArtifactNotFoundException;
 import io.apicurio.registry.storage.error.CommitFailedException;
@@ -68,6 +71,7 @@ import io.apicurio.registry.utils.impexp.v3.GroupRuleEntity;
 import org.apache.commons.lang3.tuple.Pair;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -279,6 +283,16 @@ public interface RegistryStorage extends DynamicConfigStorage {
      */
     ArtifactMetaDataDto getArtifactMetaData(String groupId, String artifactId)
             throws ArtifactNotFoundException, RegistryStorageException;
+
+    /**
+     * Gets the metadata of many artifacts in as few reads as possible. Each artifact is matched as
+     * {@link #getArtifactMetaData(String, String)} matches it.
+     *
+     * @param artifacts the group (null for the default group) and artifact IDs
+     * @return the metadata of the artifacts that exist, in no particular order
+     * @throws RegistryStorageException
+     */
+    List<ArtifactMetaDataDto> getArtifactsMetaData(Collection<GA> artifacts) throws RegistryStorageException;
 
     /**
      * Gets the metadata of the version that matches content.
@@ -570,6 +584,33 @@ public interface RegistryStorage extends DynamicConfigStorage {
     }
 
     /**
+     * Same as {@link #mergeArtifactLabels(String, String, String, Map)}, but only if the
+     * artifact's current labels still have the expected values (see
+     * {@link #compareAndSetArtifactLabels(String, String, Map, Map)}).
+     */
+    default void mergeArtifactLabels(String groupId, String artifactId, String prefix,
+            Map<String, String> labels, Map<String, String> expected) throws RegistryStorageException {
+        throw new RegistryStorageException(
+                "mergeArtifactLabels not supported by this storage implementation");
+    }
+
+    /**
+     * Atomically sets labels on an artifact if its current labels still have the expected values:
+     * a compare-and-set used to apply a change that was validated against the current state. Labels
+     * not in {@code labels} are untouched.
+     *
+     * @param expected the expected value of each label key; a {@code null} value means the label
+     *                 must be absent
+     * @throws io.apicurio.registry.storage.error.ContractStateConflictException if a label does not
+     *         have its expected value
+     */
+    default void compareAndSetArtifactLabels(String groupId, String artifactId, Map<String, String> expected,
+            Map<String, String> labels) throws RegistryStorageException {
+        throw new RegistryStorageException(
+                "compareAndSetArtifactLabels not supported by this storage implementation");
+    }
+
+    /**
      * Atomically merges labels into an artifact version: deletes all labels matching the
      * prefix, then inserts the provided labels.
      */
@@ -595,9 +636,22 @@ public interface RegistryStorage extends DynamicConfigStorage {
     }
 
     /**
+     * Same as {@link #updateContractMetadata(String, String, String, Map)}, but only if the
+     * artifact's current labels still have the expected values (see
+     * {@link #compareAndSetArtifactLabels(String, String, Map, Map)}).
+     */
+    default void updateContractMetadata(String groupId, String artifactId, String prefix,
+            Map<String, String> labels, Map<String, String> expected) throws RegistryStorageException {
+        throw new RegistryStorageException(
+                "updateContractMetadata not supported by this storage implementation");
+    }
+
+    /**
      * Transitions the contract status of an artifact, updating the status label and any
      * lifecycle date label implied by the target status. Fires a contract status changed
-     * event. The caller is responsible for validating that the transition is legal.
+     * event. The caller is responsible for validating that the transition is legal; the status
+     * is only changed if it is still {@code fromStatus}, otherwise a
+     * {@link io.apicurio.registry.storage.error.ContractStateConflictException} is thrown.
      *
      * @param effectiveDate the ISO date recorded on the lifecycle label for the target status.
      *                      It is resolved by the caller rather than read from the clock here so
@@ -721,6 +775,18 @@ public interface RegistryStorage extends DynamicConfigStorage {
      * @throws RegistryStorageException
      */
     ArtifactVersionMetaDataDto getArtifactVersionMetaData(Long globalId)
+            throws VersionNotFoundException, RegistryStorageException;
+
+    /**
+     * Gets the metadata of the version with this global ID and of its artifact, in a single read.
+     * Authorization needs both: the version tells which artifact a global ID names, and the artifact
+     * holds its stored IDs and owner.
+     *
+     * @param globalId
+     * @throws VersionNotFoundException
+     * @throws RegistryStorageException
+     */
+    VersionWithArtifactMetaDataDto getArtifactVersionWithArtifactMetaData(Long globalId)
             throws VersionNotFoundException, RegistryStorageException;
 
     /**
@@ -969,6 +1035,47 @@ public interface RegistryStorage extends DynamicConfigStorage {
     void deleteRoleMapping(String principalId) throws RegistryStorageException;
 
     /**
+     * Creates a peer registry.
+     *
+     * @param peer
+     */
+    void createPeer(PeerDto peer) throws RegistryStorageException;
+
+    /**
+     * Gets the details of a single peer registry.
+     *
+     * @param peerId
+     */
+    PeerDto getPeer(String peerId) throws RegistryStorageException;
+
+    /**
+     * Gets the list of all the peer registries.
+     */
+    List<PeerDto> getPeers() throws RegistryStorageException;
+
+    /**
+     * Search for peer registries.
+     *
+     * @param offset the number of peers to skip
+     * @param limit the result size limit
+     */
+    PeerSearchResultsDto searchPeers(int offset, int limit) throws RegistryStorageException;
+
+    /**
+     * Updates a single peer registry.
+     *
+     * @param peer
+     */
+    void updatePeer(PeerDto peer) throws RegistryStorageException;
+
+    /**
+     * Deletes a single peer registry.
+     *
+     * @param peerId
+     */
+    void deletePeer(String peerId) throws RegistryStorageException;
+
+    /**
      * Deletes ALL user data. Does not delete global data, such as log configuration.
      */
     void deleteAllUserData();
@@ -1214,6 +1321,8 @@ public interface RegistryStorage extends DynamicConfigStorage {
     boolean isGlobalRuleExists(RuleType rule) throws RegistryStorageException;
 
     boolean isRoleMappingExists(String principalId);
+
+    boolean isPeerExists(String peerId);
 
     void updateContentCanonicalHash(String newCanonicalHash, long contentId, String contentHash);
 

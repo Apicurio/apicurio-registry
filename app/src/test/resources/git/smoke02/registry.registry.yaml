@@ -1,4 +1,5 @@
-$type: registry-v0
+$type: registry-v1
 registryId: test
 globalRules: []
 properties: []
+peers: []

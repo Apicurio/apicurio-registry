@@ -1,0 +1,189 @@
+name: Examples
+
+# Runs every runnable example against the images built for this commit, and compiles the Java
+# examples. Called from verify.yaml when Decide sets run-examples.
+#
+# A runnable example is examples/<name>/ with an executable demo.sh and a Compose file
+# (.github/scripts/discover-examples.sh lists them, and .github/scripts/shard-examples.sh packs
+# them into balanced shards so CI runs ~7 example runners instead of one per example). For each
+# example in a shard (.github/scripts/run-example-shard.sh), in an isolated subshell:
+#   docker compose up -d   (images missing locally are pulled, with retries)
+#   ./demo.sh              must exit 0
+#   ./demo.sh              again: an example must be safe to run twice
+#   docker compose down -v
+# Compose files select the images under test through REGISTRY_IMAGE, REGISTRY_UI_IMAGE and
+# MCP_SERVER_IMAGE (UI_IMAGE is also set for older examples), defaulting to latest-snapshot for
+# local runs. Every Apicurio Registry image an example runs must be one built for this commit: the
+# shard fails if any stack would use any other (for example a published snapshot).
+# Optional per-example settings live in examples/<name>/ci.env; see examples/TEMPLATE.md. With
+# CI_NEEDS_BUILD=true the shard sets up a JDK and the Maven cache once, then runs each example's
+# build.sh, so demo.sh can run Java clients built from this commit (snapshots are not published).
+# CI_TOOLCHAINS also sets up Go, Node.js or Python, for an example with clients in those languages.
+
+on:
+  workflow_call:
+    inputs:
+      java-version:
+        type: string
+        default: '21'
+      image-tag:
+        type: string
+        required: true
+        description: 'Docker image tag to test (commit SHA)'
+
+permissions:
+  contents: read
+  actions: read  # load-docker-image's artifact lookup lists this run's own artifacts
+
+jobs:
+  discover:
+    name: Discover Examples
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.discover.outputs.shards }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: List and shard runnable examples
+        id: discover
+        run: |
+          examples=$(.github/scripts/discover-examples.sh)
+          shards=$(echo "$examples" | .github/scripts/shard-examples.sh 3 3)
+          echo "$shards" | jq -r '.[] | "\(.name) (timeout=\(.timeout)m, build=\(.build), mutable=\(.mutableImage), tc=\"\(.toolchains)\"): \([.examples[] | .name + (if .variant != "" then "(" + .variant + ")" else "" end)] | join(", "))"'
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+
+  run:
+    name: Examples (${{ matrix.shard.name }})
+    needs: discover
+    if: needs.discover.outputs.shards != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.shard.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.discover.outputs.shards) }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
+        with:
+          images: apicurio/apicurio-registry:${{ inputs.image-tag }}
+
+      - uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
+        with:
+          images: apicurio/apicurio-registry-ui:${{ inputs.image-tag }}
+
+      - uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
+        with:
+          images: apicurio/apicurio-registry-mcp-server:${{ inputs.image-tag }}
+
+      - uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
+        if: matrix.shard.mutableImage
+        with:
+          images: apicurio/apicurio-registry:${{ inputs.image-tag }}-mutable
+
+      - name: Set up JDK ${{ inputs.java-version }}
+        if: matrix.shard.build
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          java-version: ${{ inputs.java-version }}
+          distribution: 'temurin'
+
+      - name: Restore Maven cache
+        if: matrix.shard.build
+        uses: ./.github/actions/setup-maven-cache
+
+      # CI_TOOLCHAINS: clients in other languages (versions as in verify-sdk.yaml)
+      - name: Set up Go
+        if: contains(matrix.shard.toolchains, 'go')
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Set up Node
+        if: contains(matrix.shard.toolchains, 'node')
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24.24.0'
+
+      - name: Set up Python
+        if: contains(matrix.shard.toolchains, 'python')
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.15.3'
+
+      - name: Run example shard
+        env:
+          SHARD_NAME: ${{ matrix.shard.name }}
+          SHARD_EXAMPLES: ${{ toJSON(matrix.shard.examples) }}
+          IMAGE_TAG: ${{ inputs.image-tag }}
+        run: .github/scripts/run-example-shard.sh
+
+      # Also on cancelled(): a job that reaches its timeout is cancelled, not failed, and a hang is
+      # exactly when the logs are needed.
+      - name: Upload stack logs
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: example-logs-${{ matrix.shard.name }}
+          path: ${{ runner.temp }}/example-logs/
+          if-no-files-found: ignore
+
+  compile-java:
+    name: Compile Java Examples
+    runs-on: ubuntu-latest
+    timeout-minutes: 30  # longest green run of the former build-examples job, week to 2026-10-01: 13 min
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up JDK ${{ inputs.java-version }}
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          java-version: ${{ inputs.java-version }}
+          distribution: 'temurin'
+
+      - name: Restore Maven cache
+        uses: ./.github/actions/setup-maven-cache
+
+      - name: Download Build Artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: build-artifacts-${{ inputs.image-tag }}
+          path: .
+
+      - name: Restore executable permissions
+        run: |
+          # GitHub Actions artifact upload/download doesn't preserve executable permissions
+          # Restore execute permission on protoc binaries
+          find . -name "protoc-*" -type f -exec chmod +x {} \; 2>/dev/null || true
+          find . -name "*.exe" -path "*/protoc-plugins/*" -type f -exec chmod +x {} \; 2>/dev/null || true
+
+      - uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
+        with:
+          images: apicurio/apicurio-registry:${{ inputs.image-tag }}
+
+      # The *-maven-with-references examples register their schemas with the Maven plugin
+      # during the build, against this registry on localhost:8080.
+      - name: Run Apicurio Registry application
+        run: |
+          docker run -d -p 8080:8080 apicurio/apicurio-registry:${{ inputs.image-tag }}
+          for _ in $(seq 1 60); do
+            curl -sf http://localhost:8080/apis/registry/v3/system/info > /dev/null && exit 0
+            sleep 2
+          done
+          echo "::error::the registry did not start"
+          exit 1
+
+      - name: Build Apicurio Registry with Examples
+        run: |
+          # -T 1: single-threaded (overrides .mvn/maven.config's -T 1C to prevent module ordering issues with examples)
+          # -Pexamples: activates the examples profile (builds example applications)
+          # -Dassembly.skipAssembly=true: skip archive generation (not needed for example compilation)
+          # -Daether.syncContext.named.factory=noop: prevent Maven 3.9+ resolver lock deadlocks under -T
+          mvn -s ${{ github.workspace }}/.github/ci-settings.xml install -T 1 -DskipTests -Pexamples -Dassembly.skipAssembly=true -Daether.syncContext.named.factory=noop --no-transfer-progress
+

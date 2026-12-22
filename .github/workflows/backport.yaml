@@ -1,8 +1,9 @@
 name: Backport
 
 # Automatically cherry-picks merged PRs to maintenance branches when labeled.
-# Add the "backport/3.3.x" label to a PR before or after merging to trigger a
-# cherry-pick PR against the 3.3.x LTS branch. This fires both when a labeled,
+# Add the "backport/3.4.x" or "backport/3.3.x" label to a PR before or after
+# merging to trigger a cherry-pick PR against that maintenance branch (one job
+# per branch, so a PR can carry both labels). This fires both when a labeled,
 # already-merged PR is closed, and when the label is added to a PR that was
 # merged before the label existed.
 #
@@ -24,6 +25,43 @@ permissions:
   pull-requests: write
 
 jobs:
+  backport-3-4-x:
+    name: Backport to 3.4.x
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.pull_request.merged == true &&
+      (github.event.action != 'labeled' || github.event.label.name == 'backport/3.4.x') &&
+      contains(github.event.pull_request.labels.*.name, 'backport/3.4.x')
+    steps:
+      - name: Check for existing backport
+        id: check-existing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BRANCH="backport/${{ github.event.pull_request.number }}-to-3.4.x"
+          ENCODED_BRANCH="${BRANCH/\//%2F}"
+          if gh api "repos/${{ github.repository }}/branches/${ENCODED_BRANCH}" >/dev/null 2>&1; then
+            echo "Backport branch $BRANCH already exists, skipping."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Backport
+        if: steps.check-existing.outputs.exists == 'false'
+        uses: kiegroup/git-backporting@b69251c55a7fba1a44ccbc9494c4c38ba95567e8 # v5
+        with:
+          target-branch: 3.4.x
+          pull-request: ${{ github.event.pull_request.html_url }}
+          auth: ${{ secrets.ACCESS_TOKEN }}
+          title: "[backport 3.4.x] ${{ github.event.pull_request.title }}"
+          body: |
+            Backport of #${{ github.event.pull_request.number }} to `3.4.x`.
+
+            Original PR: ${{ github.event.pull_request.html_url }}
+          labels: backported
+          bp-branch-name: backport/${{ github.event.pull_request.number }}-to-3.4.x
+
   backport-3-3-x:
     name: Backport to 3.3.x
     runs-on: ubuntu-latest
@@ -48,7 +86,7 @@ jobs:
 
       - name: Backport
         if: steps.check-existing.outputs.exists == 'false'
-        uses: kiegroup/git-backporting@17bab14ff4b362d044e12c18e491b4ef8e69a4b1 # v4
+        uses: kiegroup/git-backporting@b69251c55a7fba1a44ccbc9494c4c38ba95567e8 # v5
         with:
           target-branch: 3.3.x
           pull-request: ${{ github.event.pull_request.html_url }}

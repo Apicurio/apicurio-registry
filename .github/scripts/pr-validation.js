@@ -10,12 +10,20 @@
 //   - DCO sign-off (author): every non-merge commit carries a Signed-off-by trailer
 //   - milestone (maintainer): the PR and every open issue it closes carry an
 //     open milestone
+//   - database upgrade scripts (author): on main, upgrade scripts are only
+//     added, never changed; on a maintenance branch they don't change at all
 //
 // Advisory only (reported, never blocking):
 //   - duplicate PRs, matched by linked issue or by overlapping files
+//
+// Docs-only PRs (docs_only in pr-lifecycle.yml, see docs-only.js) skip the
+// milestone check and get the issue link as advisory: docs work is often
+// tracked outside GitHub issues, and the release notes are built from code
+// changes. DCO sign-off still blocks.
 
 const fs = require('fs');
 const path = require('path');
+const { isDocsOnly } = require('./docs-only.js');
 
 const VALIDATION_FAILED_LABEL = 'lifecycle/validation-failed';
 const LABEL_COLOR = 'E8836B';
@@ -61,13 +69,27 @@ const VALIDATION_WORKFLOW_FILE = 'pr-validation.yml';
 // The base branches pr-validation.yml validates (its pull_request_target
 // branches filter). Issue events can't be filtered by branch, so
 // revalidateForIssue applies the same scope itself.
-const VALIDATED_BASE_BRANCHES = ['main', '3.3.x'];
+const VALIDATED_BASE_BRANCHES = ['main', '3.4.x', '3.3.x'];
 
 // How long revalidateForIssue waits for a validation run that is still going
 // before re-running it: such a run may already have read the old milestone.
 // A validation run normally takes well under a minute.
 const IN_PROGRESS_POLL_MS = 10 * 1000;
 const IN_PROGRESS_DEADLINE_MS = 3 * 60 * 1000;
+
+// The SQL schema's versioned upgrade scripts, and the file holding the version
+// the schema is at. See checkUpgradeScripts.
+const SQL_RESOURCES_DIR = 'app/src/main/resources/io/apicurio/registry/storage/impl/sql/';
+const UPGRADES_DIR = `${SQL_RESOURCES_DIR}upgrades/`;
+const DB_VERSION_FILE = `${SQL_RESOURCES_DIR}db-version`;
+
+// The only branch whose upgrade sequence grows. Every other validated base
+// branch is a maintenance branch, whose sequence is frozen.
+const UPGRADE_SEQUENCE_BRANCH = 'main';
+
+// Lets a maintainer accept a change to an existing upgrade script, e.g. a fix
+// to one that has not been released yet. Applied by hand, followed by /retry.
+const UPGRADE_CHANGE_APPROVED_LABEL = 'db-upgrade/change-approved';
 
 // Comparing files against every open PR costs one API call per PR. Above this
 // many open PRs we skip file-based duplicate detection rather than burn the
@@ -221,11 +243,19 @@ function firstLine(message) {
   return message.split('\n')[0];
 }
 
-function checkIssueLink(linkedIssues) {
+/**
+ * @param {Set<number>} linkedIssues the issues the PR closes
+ * @param {{advisory?: boolean}} options advisory: a missing link is reported
+ *   but does not block (docs-only PRs)
+ */
+function checkIssueLink(linkedIssues, { advisory = false } = {}) {
   const item = { name: 'Issue link', label: 'Issue link', audience: AUTHOR };
   if (linkedIssues.size > 0) {
     const numbers = [...linkedIssues].sort((a, b) => a - b).map(n => `#${n}`);
     return { ...item, status: PASSED, summary: `closes ${numbers.join(', ')}` };
+  }
+  if (advisory) {
+    return { ...item, status: NOT_CHECKED, summary: 'no linked issue (optional for docs-only PRs)' };
   }
   return {
     ...item,
@@ -304,9 +334,15 @@ async function fetchLinkedIssues(github, owner, repo, linkedIssues, core) {
  *
  * Setting a milestone needs triage permission, so this is the one blocking
  * check an outside contributor cannot clear themselves. The message says so.
+ *
+ * Docs-only PRs are exempt (options.exempt): they are not listed in the
+ * release notes, so a milestone would only be bookkeeping.
  */
-function checkMilestone(pr, issues) {
+function checkMilestone(pr, issues, { exempt = false } = {}) {
   const item = (label, status, summary) => ({ name: 'Milestone', label, audience: MAINTAINER, status, summary });
+  if (exempt) {
+    return [item('Milestone', NOT_CHECKED, 'docs-only PRs are exempt')];
+  }
   const milestoneItem = (label, milestone) => {
     if (!milestone) {
       return item(label, WAITING, 'not set');
@@ -331,7 +367,110 @@ const MILESTONE_NOTE = 'Setting a milestone requires triage permission, so **a m
   + 'do this**. There is no action for the PR author here. The milestone '
   + 'determines which release notes this work appears in.';
 
-async function findDuplicates(github, owner, repo, pr, linkedIssues, config, core) {
+/**
+ * Checks a PR's changes to the SQL upgrade scripts (#10141). `files` are the
+ * PR's files as pulls.listFiles returns them, with their status against the
+ * merge base. Returns null when the PR touches neither the scripts nor
+ * db-version, so the check is only listed where it applies.
+ *
+ * A database records the version it was upgraded to and never runs that
+ * version's script again. So a change to a script that has already run is
+ * silently skipped by every deployment that ran it. The usual way to get one
+ * is resolving the add/add conflict between two PRs that both claimed the next
+ * number by putting both changes into one script, instead of renumbering.
+ *
+ * - On main, upgrade scripts may only be added.
+ * - On a maintenance branch, nothing under upgrades/ may change, and neither
+ *   may db-version. Its sequence is frozen once main moves past it: taking a
+ *   later upgrade would mean also taking every one main added before it, in
+ *   order, and a number of its own would be skipped by the upgrade to the
+ *   next minor release.
+ *
+ * A maintainer can accept a change with UPGRADE_CHANGE_APPROVED_LABEL.
+ */
+function checkUpgradeScripts(pr, files) {
+  const maintenance = pr.base.ref !== UPGRADE_SEQUENCE_BRANCH;
+  // previous_filename: a file renamed away is a change to it too.
+  const paths = f => [f.filename, f.previous_filename].filter(Boolean);
+  const inUpgrades = f => paths(f).some(n => n.startsWith(UPGRADES_DIR));
+  const touched = files.filter(f => inUpgrades(f) || paths(f).includes(DB_VERSION_FILE));
+  if (touched.length === 0) {
+    return null;
+  }
+
+  const offending = touched.filter(f => maintenance || (inUpgrades(f) && f.status !== 'added'));
+  const item = (status, summary, detail) => (
+    { name: 'Database upgrade scripts', label: 'Database upgrade scripts', audience: AUTHOR, status, summary, detail }
+  );
+
+  if (offending.length === 0) {
+    return item(PASSED, 'only new upgrade scripts are added');
+  }
+  if ((pr.labels || []).some(l => l.name === UPGRADE_CHANGE_APPROVED_LABEL)) {
+    return item(PASSED, `changes to existing upgrade scripts accepted by a maintainer (\`${UPGRADE_CHANGE_APPROVED_LABEL}\`)`);
+  }
+
+  const shortName = n => (n.startsWith(SQL_RESOURCES_DIR) ? n.slice(SQL_RESOURCES_DIR.length) : n);
+  const list = offending.map(f => `- \`${shortName(f.previous_filename || f.filename)}\` (${f.status})`).join('\n');
+  const detail = maintenance
+    ? `\`${pr.base.ref}\` is a maintenance branch, so its database upgrade sequence is frozen:\n\n${list}\n\n`
+      + 'A new upgrade here would be skipped, or would collide, when deployments upgrade to the next minor '
+      + 'release. Backport the code change without the upgrade script, and put any data repair in the next '
+      + `upgrade script on \`${UPGRADE_SEQUENCE_BRANCH}\`.`
+    : `Existing upgrade scripts are changed:\n\n${list}\n\n`
+      + 'A database that already ran a script never runs it again, so these changes would be skipped by every '
+      + 'deployment at that version. If another PR took the number you used, move your upgrade to the next free '
+      + 'number instead: the `upgrades/<N>` directory, the `UPDATE apicurio SET propValue = <N>` line in each '
+      + 'script, `db-version`, and the `db_version` insert in the four base DDLs. See #10141.';
+  return item(ACTION_NEEDED, `${offending.length} existing upgrade file(s) changed`, detail);
+}
+
+// Shown once under the author section when an upgrade script change was flagged.
+const UPGRADE_SCRIPTS_NOTE = 'If the change is intentional, for example a fix to an upgrade script that has not '
+  + `been released yet, a maintainer can accept it by adding the \`${UPGRADE_CHANGE_APPROVED_LABEL}\` label `
+  + 'and commenting `/retry`.';
+
+// Paths whose change is worth a compatibility reminder (#9235, #11388): see
+// docs/dev/compatibility.md for what each area's policy is. This is advisory
+// only, never blocking: a path match is not proof of a breaking change, and a
+// false positive here costs nothing more than an ignored comment, while a
+// false "this blocks merge" would.
+const COMPATIBILITY_RISK_PATHS = [
+  { prefix: 'common/src/main/resources/META-INF/openapi.json', reason: 'the REST API contract (openapi.json)' },
+  { prefix: 'operator/model/src/main/java/io/apicurio/registry/operator/api/v1/', reason: 'the operator CRD model' },
+  { prefix: SQL_RESOURCES_DIR, reason: 'the SQL schema' },
+];
+
+// A rough signal for a new or changed configuration property: an added line
+// (in the diff, so a line moved unchanged doesn't match) declaring
+// @ConfigProperty. This is deliberately a grep on the patch text, not a Java
+// parse, so it stays simple; it can false-positive on an unrelated change
+// elsewhere in the same hunk's context lines, which `patch` already excludes.
+const CONFIG_PROPERTY_PATTERN = /^\+.*@ConfigProperty\(/m;
+
+/**
+ * Advisory-only reminder that a change may need a compatibility label
+ * (type/breaking-change, type/deprecation) or an entry on the next upgrade
+ * page. Returns null when nothing matched, so it is only shown when relevant.
+ *
+ * Deliberately never blocking (#9235's sub-issue #4): a wrong guess here only
+ * costs an ignored comment, not a failed check on an unrelated change.
+ */
+function checkCompatibilityRisk(files) {
+  const reasons = new Set();
+  for (const file of files) {
+    const names = [file.filename, file.previous_filename].filter(Boolean);
+    for (const { prefix, reason } of COMPATIBILITY_RISK_PATHS) {
+      if (names.some(n => n.startsWith(prefix))) reasons.add(reason);
+    }
+    if (file.patch && CONFIG_PROPERTY_PATTERN.test(file.patch)) {
+      reasons.add('a new or changed `@ConfigProperty`');
+    }
+  }
+  return reasons.size > 0 ? [...reasons] : null;
+}
+
+async function findDuplicates(github, owner, repo, pr, linkedIssues, config, core, prFiles) {
   const openPrs = await github.paginate(github.rest.pulls.list, {
     owner, repo, state: 'open', base: pr.base.ref, per_page: 100,
   });
@@ -352,9 +491,7 @@ async function findDuplicates(github, owner, repo, pr, linkedIssues, config, cor
     core.info(`Skipping file-based duplicate detection: ${others.length} open PRs `
       + `exceeds the ${MAX_PRS_FOR_FILE_COMPARISON} threshold`);
   } else {
-    const ourFiles = new Set((await github.paginate(github.rest.pulls.listFiles, {
-      owner, repo, pull_number: pr.number, per_page: 100,
-    })).map(f => f.filename));
+    const ourFiles = new Set(prFiles.map(f => f.filename));
 
     const alreadyReported = new Set(byIssue.map(d => d.pr.number));
     for (const other of others) {
@@ -372,7 +509,7 @@ async function findDuplicates(github, owner, repo, pr, linkedIssues, config, cor
   return { byIssue, byFile };
 }
 
-function buildComment(pr, items, duplicates) {
+function buildComment(pr, items, duplicates, compatibilityRisk) {
   const lines = [COMMENT_MARKER, '## PR validation', ''];
   const blocking = items.filter(isBlocking);
 
@@ -392,6 +529,9 @@ function buildComment(pr, items, duplicates) {
       }
     }
     lines.push('');
+    if (audience === AUTHOR && owned.some(i => i.name === 'Database upgrade scripts' && isBlocking(i))) {
+      lines.push(UPGRADE_SCRIPTS_NOTE, '');
+    }
     if (audience === MAINTAINER && owned.some(i => i.name === 'Milestone' && i.status === WAITING)) {
       lines.push(MILESTONE_NOTE, '');
     }
@@ -401,6 +541,16 @@ function buildComment(pr, items, duplicates) {
     lines.push('The check re-runs on its own when you push or edit the description, '
       + 'and when a maintainer sets a milestone on this PR or on an issue it closes. '
       + 'To re-run it by hand, comment `/retry`. This does not close your PR.', '');
+  }
+
+  if (compatibilityRisk && compatibilityRisk.length > 0) {
+    lines.push('### Compatibility risk', '',
+      'This PR touches: ' + compatibilityRisk.join(', ') + '. '
+      + 'This is advisory only and does not affect the check result.', '',
+      'If you think this changes behavior users or operators can notice, check with a maintainer: '
+      + 'they can label the linked issue `type/breaking-change` or `type/deprecation`, and an entry can be '
+      + 'added to the next version\'s upgrade page. '
+      + 'See `docs/dev/compatibility.md` and `.claude/rules/upgrade-impact.md`.', '');
   }
 
   const { byIssue, byFile } = duplicates;
@@ -516,24 +666,32 @@ async function validate({ github, context, core }) {
     owner, repo, pull_number: pr.number, per_page: 100,
   });
 
+  const files = await github.paginate(github.rest.pulls.listFiles, {
+    owner, repo, pull_number: pr.number, per_page: 100,
+  });
+
+  const docsOnly = isDocsOnly(files, config.docs_only);
   const linkedIssues = extractLinkedIssues(pr.body, owner, repo);
-  const issues = await fetchLinkedIssues(github, owner, repo, linkedIssues, core);
+  const issues = docsOnly ? [] : await fetchLinkedIssues(github, owner, repo, linkedIssues, core);
   const items = [
-    checkIssueLink(linkedIssues),
+    checkIssueLink(linkedIssues, { advisory: docsOnly }),
     checkDcoSignOff(commits),
-    ...checkMilestone(pr, issues),
-  ];
+    checkUpgradeScripts(pr, files),
+    ...checkMilestone(pr, issues, { exempt: docsOnly }),
+  ].filter(Boolean);
   const violations = items.filter(isBlocking);
 
   let duplicates = { byIssue: [], byFile: [] };
   try {
-    duplicates = await findDuplicates(github, owner, repo, pr, linkedIssues, config, core);
+    duplicates = await findDuplicates(github, owner, repo, pr, linkedIssues, config, core, files);
   } catch (e) {
     core.warning(`Duplicate detection failed, continuing without it: ${e.message}`);
   }
 
+  const compatibilityRisk = checkCompatibilityRisk(files);
+
   await upsertComment(github, owner, repo, pr.number,
-    buildComment(pr, items, duplicates), COMMENT_MARKER, core);
+    buildComment(pr, items, duplicates, compatibilityRisk), COMMENT_MARKER, core);
   await setFailedLabel(github, owner, repo, pr, violations.length > 0, core);
 
   try {
@@ -617,4 +775,6 @@ module.exports = {
   checkIssueLink,
   checkDcoSignOff,
   checkMilestone,
+  checkUpgradeScripts,
+  checkCompatibilityRisk,
 };

@@ -24,7 +24,6 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static io.apicurio.registry.operator.Tags.OLM;
 import static io.apicurio.registry.operator.it.ITBase.MEDIUM_DURATION;
-import static io.apicurio.registry.operator.it.ITBase.SHORT_DURATION;
 import static io.apicurio.registry.operator.it.ITBase.setDefaultAwaitilityTimings;
 import static io.apicurio.registry.operator.it.OLMTestUtils.*;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -145,8 +144,10 @@ public class UpgradeOLMv1ITTest implements OperatorTestContext {
 
     // ClusterExtension/ClusterCatalog/ClusterRole(Binding) are cluster-scoped with fixed names, so the
     // next test's setup would collide with a still-terminating resource from this one unless we wait.
+    // The ClusterCatalog finalizer (olm.operatorframework.io/delete-server-cache) can take well over
+    // SHORT_DURATION on remote clusters, hence MEDIUM_DURATION.
     private void waitForClusterScopedDeleted(String kind, String name) {
-        await().atMost(SHORT_DURATION).ignoreExceptions().until(() -> client
+        await().atMost(MEDIUM_DURATION).ignoreExceptions().until(() -> client
                 .genericKubernetesResources("olm.operatorframework.io/v1", kind)
                 .inNamespace(namespace).withName(name).get() == null);
     }
@@ -185,6 +186,17 @@ public class UpgradeOLMv1ITTest implements OperatorTestContext {
             log.info("Condition not met: cross-minor entry {} in {} predates OLM v1 bundle support "
                     + "({}); cross-minor upgrade from it is covered by UpgradeOLMITTest (OLM v0)",
                     entry.getVersion(), rollingChannel(), MIN_OLM_V1_OPERATOR_VERSION);
+            return false;
+        }
+        // OLM v1 upgrades only to a direct successor of the installed version. Once a release of
+        // this minor is in the channel (for example 3.3.6 -> 3.4.0 -> 3.4.1-snapshot), the head is
+        // not a direct successor of the previous minor's release, so the upgrade cannot happen in
+        // one step; the hop across minors is then between two releases, not to this build.
+        var previous = catalog.getPreviousEntry(rollingChannel());
+        if (previous == null || !previous.getVersion().isEqualTo(entry.getVersion())) {
+            log.info("Condition not met: cross-minor entry {} in {} is not the direct predecessor of the "
+                    + "head ({}), so OLM v1 cannot upgrade from it in one step",
+                    entry.getVersion(), rollingChannel(), previous == null ? null : previous.getVersion());
             return false;
         }
         return true;
@@ -519,6 +531,10 @@ public class UpgradeOLMv1ITTest implements OperatorTestContext {
      */
     private void deployClusterExtension(String channel, Semver version) throws Exception {
         try {
+            // Tear-down swallows cleanup timeouts, so a previous test's ClusterExtension/ClusterCatalog may
+            // still be terminating. Creating them again would fail with 409 "object is being deleted".
+            waitForClusterScopedDeleted("ClusterExtension", CLUSTER_EXTENSION_NAME);
+            waitForClusterScopedDeleted("ClusterCatalog", CATALOG_NAME);
             createResource(client, namespace, "olmv1/cluster-catalog.yaml");
             waitForClusterCatalogServing(client, namespace, CATALOG_NAME);
             createResource(client, namespace, "olmv1/service-account.yaml");

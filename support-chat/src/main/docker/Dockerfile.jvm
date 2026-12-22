@@ -1,10 +1,10 @@
 # Build a minimal root file system on top of ubi-micro, which ships no package manager. Only
 # the JRE and the few tools used by the run-java.sh launcher script (gawk, grep, sed, findutils)
 # are installed, instead of the ~120 packages of the ubi10/openjdk-21-runtime image.
-FROM registry.access.redhat.com/ubi10/openjdk-21-runtime@sha256:eb823ca58ec970c5c964c75c188f245c969ffe393e5c10d8b0b632891128d594 AS launcher
-FROM registry.access.redhat.com/ubi10/ubi-micro@sha256:ac15ee06158c6e68d17dafba8725ffd865d06fa7f809e3ff62d87342d16709c5 AS micro
+FROM registry.access.redhat.com/ubi10/openjdk-21-runtime@sha256:bc3591d2be145fa3586506efe66fcac77328601255a596ab6f92454401461c02 AS launcher
+FROM registry.access.redhat.com/ubi10/ubi-micro@sha256:1521ee33ad17174d49e378027232eaf0ca114288e4db3a1d9e6a1a73febfd805 AS micro
 
-FROM registry.access.redhat.com/ubi10/ubi@sha256:ded6adfa7b51d83bb97f5584dca763f72f4a9c3aa2fb3a210f17c3195159ad07 AS builder
+FROM registry.access.redhat.com/ubi10/ubi@sha256:9eb2c13b59afb3323196fce465fdb9a5c36234f6de3cf3c687798f16fe995184 AS builder
 COPY --from=micro / /mnt/rootfs
 RUN dnf install -y --installroot /mnt/rootfs --releasever 10 \
         --setopt install_weak_deps=false --setopt tsflags=nodocs --nodocs \
@@ -12,6 +12,7 @@ RUN dnf install -y --installroot /mnt/rootfs --releasever 10 \
     && rpm -r /mnt/rootfs -qa --qf '%{NAME}\n' \
         alsa-lib cups-libs cups-filesystem avahi-libs dbus-libs systemd-libs \
         libevent gnutls libidn2 libunistring lksctp-tools \
+        pam-libs audit-libs libcap-ng libeconf \
         | xargs -r rpm -r /mnt/rootfs --erase --nodeps \
     && dnf clean all --installroot /mnt/rootfs \
     && rm -rf /mnt/rootfs/var/cache/* /mnt/rootfs/var/log/dnf* /mnt/rootfs/var/log/yum* \

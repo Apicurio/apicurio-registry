@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Regression tests for concurrent artifact creation in a brand-new group with identical content (#11547).
- * Runs on H2 here and on MySQL / PostgreSQL through dialect subclasses.
+ * Runs on H2 here and on MySQL / PostgreSQL / SQL Server through dialect subclasses.
  */
 @QuarkusTest
 public class SqlConcurrentCreateTest {

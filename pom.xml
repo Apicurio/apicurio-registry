@@ -192,7 +192,7 @@
     <quarkus-mcp-server.version>1.13.2</quarkus-mcp-server.version>
     <!-- MCP client for importing tools from MCP servers (#10115). Only mcp-core is used: mcp-json-jackson2
          needs networknt json-schema-validator 2.x, which conflicts with the 1.x version managed below. -->
-    <mcp-java-sdk.version>2.2.0</mcp-java-sdk.version>
+    <mcp-java-sdk.version>2.2.1</mcp-java-sdk.version>
     <!--
     /WARNING
     -->
@@ -210,7 +210,7 @@
     <icu4j.version>78.3</icu4j.version>
     <protobuf.version>4.36.2</protobuf.version>
     <xmlsec.version>4.0.4</xmlsec.version>
-    <protobuf.googleapi.types.version>2.83.0</protobuf.googleapi.types.version>
+    <protobuf.googleapi.types.version>2.85.0</protobuf.googleapi.types.version>
     <wsdl4j.version>1.6.3</wsdl4j.version>
     <google.truth.extension.version>1.4.5</google.truth.extension.version>
 
@@ -248,7 +248,7 @@
     <!-- JSON Schema Validator -->
     <json-sKema.version>0.33.0</json-sKema.version>
     <!-- TODO unification -->
-    <org.json.version>20250517</org.json.version>
+    <org.json.version>20260814</org.json.version>
     <jackson-datatype-json-org.version>${jackson2.version}</jackson-datatype-json-org.version>
     <jackson-dataformat-yaml.version>${jackson2.version}</jackson-dataformat-yaml.version>
 
@@ -274,7 +274,7 @@
     <netty.version>4.1.139.Final</netty.version>
     <kafka-clients.version>3.9.2</kafka-clients.version>
     <kafka-oauth-client.version>0.18.2</kafka-oauth-client.version>
-    <debezium.version>3.7.1.Final</debezium.version>
+    <debezium.version>3.8.0.Final</debezium.version>
     <pulsar-clients.version>4.2.5</pulsar-clients.version>
     <commons-beanutils.version>1.11.0</commons-beanutils.version>
 
@@ -282,13 +282,13 @@
     <snakeyaml.version>2.7</snakeyaml.version>
     <woodstox-core.version>7.3.0</woodstox-core.version>
     <jgit.version>7.8.1.202611041320-r</jgit.version>
-    <awaitility.version>4.4.0</awaitility.version>
+    <awaitility.version>4.4.1</awaitility.version>
     <archunit.version>1.5.1</archunit.version>
     <!-- Only the concurrency-tests profile in app/pom.xml reads this. It stays out of dependencyManagement
          because the license scan reads the profile-less model, where Byteman (LGPL) must not appear. -->
     <byteman.version>4.0.28</byteman.version>
     <assertj.core.version>3.27.7</assertj.core.version>
-    <semver4j.version>6.1.0</semver4j.version>
+    <semver4j.version>6.2.0</semver4j.version>
     <slf4j.version>2.0.17</slf4j.version>
 
     <!-- Kafka Connect -->
@@ -337,7 +337,7 @@
 
     <!-- Kiota -->
     <kiota.libs.version>1.11.1</kiota.libs.version>
-    <kiota.community.version>0.0.39</kiota.community.version>
+    <kiota.community.version>0.0.40</kiota.community.version>
     <!-- 0.0.39 retries transient ETXTBSY during process startup
          (https://bugs.openjdk.org/browse/JDK-8068370) and publishes
          the binary by renaming a temporary file within the destination folder
@@ -346,7 +346,7 @@
          It does not pass ATOMIC_MOVE: the guarantee is rename(2) on the default filesystem
          provider, not the API, so it holds on the POSIX systems this builds on and not on
          Windows, where a rename over a file another process has open fails instead. -->
-    <kiota.maven.plugin.version>0.0.39</kiota.maven.plugin.version>
+    <kiota.maven.plugin.version>0.0.40</kiota.maven.plugin.version>
 
     <kiota.version>1.35.0</kiota.version>
     <kiota.timeout>60</kiota.timeout><!-- Execution timeout, not download timeout. -->
@@ -385,7 +385,7 @@
     <keycloak.testcontainers.version>4.4.1</keycloak.testcontainers.version>
     <embedded-postgres.version>2.2.3</embedded-postgres.version>
     <strimzi.version>0.105.0</strimzi.version>
-    <wiremock.version>3.13.2</wiremock.version>
+    <wiremock.version>3.13.3</wiremock.version>
     <strimzi-test-container.version>0.118.0</strimzi-test-container.version>
 
     <!-- Iceberg -->
@@ -1627,7 +1627,7 @@
       <plugin>
         <groupId>io.github.git-commit-id</groupId>
         <artifactId>git-commit-id-maven-plugin</artifactId>
-        <version>10.0.2</version>
+        <version>10.1.1</version>
         <configuration>
           <skip>${skipCommitIdPlugin}</skip>
           <generateGitPropertiesFile>true</generateGitPropertiesFile>

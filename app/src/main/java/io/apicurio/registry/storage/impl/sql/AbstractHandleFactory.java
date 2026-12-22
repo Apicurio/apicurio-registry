@@ -14,6 +14,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
@@ -102,7 +103,7 @@ public abstract class AbstractHandleFactory implements HandleFactory {
             // If a SQL exception is thrown, set the handle to rollback, unless the savepoint already
             // rolled back the call's changes.
             if (state.handle != null && !savepointScoped) {
-                state.handle.setRollback(true);
+                state.handle.markRollbackOnFailure(e);
                 log.debug("Transaction will rollback.", e);
             }
             // Wrap the SQL exception.
@@ -113,19 +114,21 @@ public abstract class AbstractHandleFactory implements HandleFactory {
             // If any other exception is thrown, also set the handle to rollback. The callback did not
             // finish, so its work must not be committed (a savepoint-scoped call has been undone already).
             if (state.handle != null && !savepointScoped) {
-                state.handle.setRollback(true);
+                state.handle.markRollbackOnFailure(e);
                 log.debug("Transaction will rollback.", e);
             }
             callbackFailure = e;
         } catch (Error e) {
-            // An Error such as StackOverflowError always rolls back the whole transaction.
+            // An Error such as StackOverflowError always rolls back the whole transaction. Marking the
+            // savepoint lost keeps an enclosing savepoint-scoped call from clearing the rollback status
+            // if the work catches the Error.
             if (state.handle != null) {
-                state.handle.setRollback(true);
+                state.handle.markSavepointLost(e);
                 log.debug("Transaction will rollback.", e);
             }
             callbackFailure = e;
         } finally {
-            transactionFailure = releaseHandle(state);
+            transactionFailure = releaseHandle(state, callbackFailure != null);
         }
 
         if (transactionFailure != null) {
@@ -230,7 +233,11 @@ public abstract class AbstractHandleFactory implements HandleFactory {
         }
     }
 
-    private RuntimeException releaseHandle(LocalState state) {
+    /**
+     * @param callbackFailed true when the call is failing anyway, so a rollback caused by a lost savepoint
+     *            needs no failure of its own
+     */
+    private RuntimeException releaseHandle(LocalState state, boolean callbackFailed) {
         if (state.level > 0) {
             log.trace("Exiting nested call (level {}): {} #{}", state.level,
                     state.handle.getConnection(), state.handle.getConnection().hashCode());
@@ -239,13 +246,14 @@ public abstract class AbstractHandleFactory implements HandleFactory {
         }
 
         RuntimeException transactionFailure = null;
+        List<Runnable> afterCommitActions = List.of();
         try {
             if (state.handle != null) {
                 if (state.handle.isRollback()) {
                     log.trace("Rollback: {} #{}", state.handle.getConnection(),
                             state.handle.getConnection().hashCode());
                     state.handle.getConnection().rollback();
-                    if (state.handle.isSavepointLost()) {
+                    if (state.handle.isSavepointLost() && !callbackFailed) {
                         // A failure inside a unit of work was caught, but the database could not undo
                         // only that call, so the unit's work has been rolled back: report it.
                         // A deadlock as the cause makes the outermost call retry the whole unit.
@@ -258,6 +266,7 @@ public abstract class AbstractHandleFactory implements HandleFactory {
                     log.trace("Commit: {} #{}", state.handle.getConnection(),
                             state.handle.getConnection().hashCode());
                     state.handle.getConnection().commit();
+                    afterCommitActions = state.handle.getAfterCommitActions();
                 }
             }
         } catch (Exception e) {
@@ -269,7 +278,20 @@ public abstract class AbstractHandleFactory implements HandleFactory {
             // every later call on this thread join it as a nested call, which never commits.
             closeHandle(state);
         }
+        // Run once the handle is closed, so an action that uses storage runs in a transaction of its own.
+        runAfterCommitActions(afterCommitActions);
         return transactionFailure;
+    }
+
+    private void runAfterCommitActions(List<Runnable> actions) {
+        for (Runnable action : actions) {
+            try {
+                action.run();
+            } catch (RuntimeException e) {
+                // The transaction has committed, so the caller must not be told it failed.
+                log.error("An action to run after a database commit failed.", e);
+            }
+        }
     }
 
     private void closeHandle(LocalState state) {
@@ -318,6 +340,26 @@ public abstract class AbstractHandleFactory implements HandleFactory {
                 state.unitLevel = enclosingUnitLevel;
             }
         });
+    }
+
+    @Override
+    public void afterCommit(Runnable action) {
+        LocalState state = state();
+        if (state.handle == null) {
+            action.run();
+        } else {
+            state.handle.afterCommit(action);
+        }
+    }
+
+    @Override
+    public boolean isInTransaction() {
+        return state().handle != null;
+    }
+
+    @Override
+    public boolean isInUnitOfWork() {
+        return state().unitLevel >= 0;
     }
 
     private LocalState state() {

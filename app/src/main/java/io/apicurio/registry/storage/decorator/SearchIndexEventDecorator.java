@@ -18,6 +18,7 @@ import io.apicurio.registry.storage.impl.search.ReindexRequestedEvent;
 import io.apicurio.registry.storage.impl.search.VersionCreatedEvent;
 import io.apicurio.registry.storage.impl.search.VersionDeletedEvent;
 import io.apicurio.registry.storage.impl.search.VersionStateChangedEvent;
+import io.apicurio.registry.storage.impl.sql.HandleFactory;
 import io.apicurio.registry.utils.impexp.EntityInputStream;
 import io.apicurio.registry.types.VersionState;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -33,6 +34,10 @@ import java.util.Map;
 /**
  * Storage decorator that fires CDI events for search index updates. These events are observed by
  * the ElasticsearchIndexUpdater when search indexing is enabled.
+ * <p>
+ * Events are fired once the write commits ({@link HandleFactory#afterCommit(Runnable)}): right after the
+ * call normally, but only when the unit of work commits for a call made inside one, and never for a write
+ * that is rolled back.
  */
 @ApplicationScoped
 public class SearchIndexEventDecorator extends RegistryStorageDecoratorBase
@@ -42,6 +47,9 @@ public class SearchIndexEventDecorator extends RegistryStorageDecoratorBase
 
     @Inject
     ElasticsearchSearchConfig config;
+
+    @Inject
+    HandleFactory handles;
 
     @Inject
     Event<VersionCreatedEvent> versionCreatedEvent;
@@ -90,7 +98,7 @@ public class SearchIndexEventDecorator extends RegistryStorageDecoratorBase
         // Fire event for search indexing (if not a dry run)
         if (!dryRun) {
             ArtifactVersionMetaDataDto versionMeta = result.getRight();
-            versionCreatedEvent.fire(new VersionCreatedEvent(groupId, artifactId,
+            fireAfterCommit(versionCreatedEvent, new VersionCreatedEvent(groupId, artifactId,
                     versionMeta.getVersion(), versionMeta.getGlobalId(), versionMeta.getContentId()));
         }
 
@@ -108,7 +116,7 @@ public class SearchIndexEventDecorator extends RegistryStorageDecoratorBase
 
         // Fire event for search indexing (if not a dry run)
         if (!dryRun) {
-            versionCreatedEvent.fire(new VersionCreatedEvent(groupId, artifactId,
+            fireAfterCommit(versionCreatedEvent, new VersionCreatedEvent(groupId, artifactId,
                     versionMeta.getVersion(), versionMeta.getGlobalId(), versionMeta.getContentId()));
         }
 
@@ -128,7 +136,7 @@ public class SearchIndexEventDecorator extends RegistryStorageDecoratorBase
                 expectedBaseVersionOrder, artifactMetaData);
 
         // Fire event for search indexing (no dryRun parameter on this method)
-        versionCreatedEvent.fire(new VersionCreatedEvent(groupId, artifactId,
+        fireAfterCommit(versionCreatedEvent, new VersionCreatedEvent(groupId, artifactId,
                 versionMeta.getVersion(), versionMeta.getGlobalId(), versionMeta.getContentId()));
 
         return versionMeta;
@@ -146,7 +154,7 @@ public class SearchIndexEventDecorator extends RegistryStorageDecoratorBase
         delegate.deleteArtifactVersion(groupId, artifactId, version);
 
         // Fire event for search index update
-        versionDeletedEvent.fire(new VersionDeletedEvent(groupId, artifactId, version, globalId));
+        fireAfterCommit(versionDeletedEvent, new VersionDeletedEvent(groupId, artifactId, version, globalId));
     }
 
     public List<String> deleteArtifact(String groupId, String artifactId)
@@ -157,7 +165,7 @@ public class SearchIndexEventDecorator extends RegistryStorageDecoratorBase
 
         // Fire event for search index update (remove all versions of this artifact)
         String normalizedGroupId = groupId != null ? groupId : "default";
-        artifactDeletedEvent.fire(new ArtifactDeletedEvent(normalizedGroupId, artifactId));
+        fireAfterCommit(artifactDeletedEvent, new ArtifactDeletedEvent(normalizedGroupId, artifactId));
 
         return result;
     }
@@ -169,7 +177,7 @@ public class SearchIndexEventDecorator extends RegistryStorageDecoratorBase
 
         // Fire event for search index update (remove all versions in this group)
         String normalizedGroupId = groupId != null ? groupId : "default";
-        groupDeletedEvent.fire(new GroupDeletedEvent(normalizedGroupId));
+        fireAfterCommit(groupDeletedEvent, new GroupDeletedEvent(normalizedGroupId));
     }
 
     public void deleteGroup(String groupId)
@@ -180,7 +188,7 @@ public class SearchIndexEventDecorator extends RegistryStorageDecoratorBase
 
         // Fire event for search index update (remove all versions in this group)
         String normalizedGroupId = groupId != null ? groupId : "default";
-        groupDeletedEvent.fire(new GroupDeletedEvent(normalizedGroupId));
+        fireAfterCommit(groupDeletedEvent, new GroupDeletedEvent(normalizedGroupId));
     }
 
     public void deleteAllUserData() {
@@ -189,7 +197,7 @@ public class SearchIndexEventDecorator extends RegistryStorageDecoratorBase
         delegate.deleteAllUserData();
 
         // Fire event for search index update (remove all indexed data)
-        allDataDeletedEvent.fire(new AllDataDeletedEvent());
+        fireAfterCommit(allDataDeletedEvent, new AllDataDeletedEvent());
     }
 
     public void updateArtifactVersionMetaData(String groupId, String artifactId, String version,
@@ -201,7 +209,7 @@ public class SearchIndexEventDecorator extends RegistryStorageDecoratorBase
         // Version metadata updated - fire event to re-index this version
         ArtifactVersionMetaDataDto versionMeta = delegate.getArtifactVersionMetaData(groupId,
                 artifactId, version);
-        versionCreatedEvent.fire(new VersionCreatedEvent(groupId, artifactId, version,
+        fireAfterCommit(versionCreatedEvent, new VersionCreatedEvent(groupId, artifactId, version,
                 versionMeta.getGlobalId(), versionMeta.getContentId()));
     }
 
@@ -218,7 +226,7 @@ public class SearchIndexEventDecorator extends RegistryStorageDecoratorBase
         delegate.updateArtifactVersionState(groupId, artifactId, version, newState, dryRun);
 
         // Fire event for search index update
-        versionStateChangedEvent.fire(
+        fireAfterCommit(versionStateChangedEvent,
                 new VersionStateChangedEvent(groupId, artifactId, version, globalId, oldState, newState));
     }
 
@@ -227,7 +235,7 @@ public class SearchIndexEventDecorator extends RegistryStorageDecoratorBase
         delegate.updateArtifactVersionStates(groupId, artifactId, versions, newState, labelPrefix, labels);
         for (String version : versions) {
             ArtifactVersionMetaDataDto metadata = delegate.getArtifactVersionMetaData(groupId, artifactId, version);
-            versionCreatedEvent.fire(new VersionCreatedEvent(groupId, artifactId, version,
+            fireAfterCommit(versionCreatedEvent, new VersionCreatedEvent(groupId, artifactId, version,
                     metadata.getGlobalId(), metadata.getContentId()));
         }
     }
@@ -239,7 +247,7 @@ public class SearchIndexEventDecorator extends RegistryStorageDecoratorBase
         delegate.importData(entities, preserveGlobalId, preserveContentId);
 
         // Fire event to trigger a full reindex of the search index
-        reindexRequestedEvent.fire(new ReindexRequestedEvent());
+        fireAfterCommit(reindexRequestedEvent, new ReindexRequestedEvent());
     }
 
     public void upgradeData(EntityInputStream entities, boolean preserveGlobalId,
@@ -249,6 +257,10 @@ public class SearchIndexEventDecorator extends RegistryStorageDecoratorBase
         delegate.upgradeData(entities, preserveGlobalId, preserveContentId);
 
         // Fire event to trigger a full reindex of the search index
-        reindexRequestedEvent.fire(new ReindexRequestedEvent());
+        fireAfterCommit(reindexRequestedEvent, new ReindexRequestedEvent());
+    }
+
+    private <T> void fireAfterCommit(Event<T> event, T payload) {
+        handles.afterCommit(() -> event.fire(payload));
     }
 }

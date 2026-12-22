@@ -7,6 +7,8 @@ import io.apicurio.registry.storage.dto.ArtifactVersionMetaDataDto;
 import io.apicurio.registry.storage.dto.ContentWrapperDto;
 import io.apicurio.registry.storage.dto.EditableArtifactMetaDataDto;
 import io.apicurio.registry.storage.dto.EditableVersionMetaDataDto;
+import io.apicurio.registry.storage.impl.sql.AbstractHandleFactory;
+import io.apicurio.registry.storage.impl.sql.MockHandleFactories;
 import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,9 +36,47 @@ public class RegistryStorageLimitsEnforcerTest {
     @InjectMocks
     private RegistryStorageLimitsEnforcer enforcer;
 
+    private AbstractHandleFactory handles;
+
     @BeforeEach
     public void setUp() {
         enforcer.setDelegate(delegate);
+        handles = MockHandleFactories.create();
+        enforcer.handles = handles;
+    }
+
+    private void createArtifact(EditableArtifactMetaDataDto metaData, ContentWrapperDto content,
+            EditableVersionMetaDataDto versionMetaData) {
+        Mockito.when(limitsService.canCreateArtifact(metaData, content, versionMetaData))
+                .thenReturn(LimitsCheckResult.ok());
+        Mockito.when(delegate.createArtifact("g1", "a1", "JSON", metaData, "1", content, versionMetaData,
+                Collections.emptyList(), false, false, "owner"))
+                .thenReturn(Pair.of(new ArtifactMetaDataDto(), new ArtifactVersionMetaDataDto()));
+        enforcer.createArtifact("g1", "a1", "JSON", metaData, "1", content, versionMetaData,
+                Collections.emptyList(), false, false, "owner");
+    }
+
+    @Test
+    public void testCreateArtifactInsideAUnitOfWorkCountsOnlyOnceTheUnitCommits() {
+        handles.inUnitOfWork(() -> {
+            createArtifact(new EditableArtifactMetaDataDto(), new ContentWrapperDto(),
+                    new EditableVersionMetaDataDto());
+            Mockito.verify(limitsService, Mockito.never()).artifactCreated();
+            return null;
+        });
+
+        Mockito.verify(limitsService, Mockito.times(1)).artifactCreated();
+    }
+
+    @Test
+    public void testCreateArtifactInsideAUnitOfWorkThatRollsBackDoesNotCount() {
+        assertThrows(IllegalStateException.class, () -> handles.inUnitOfWork(() -> {
+            createArtifact(new EditableArtifactMetaDataDto(), new ContentWrapperDto(),
+                    new EditableVersionMetaDataDto());
+            throw new IllegalStateException("abort the unit");
+        }));
+
+        Mockito.verify(limitsService, Mockito.never()).artifactCreated();
     }
 
     @Test

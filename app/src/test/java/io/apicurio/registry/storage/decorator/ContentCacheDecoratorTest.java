@@ -5,6 +5,8 @@ import io.apicurio.registry.storage.RegistryStorage;
 import io.apicurio.registry.storage.dto.ArtifactVersionMetaDataDto;
 import io.apicurio.registry.storage.dto.ContentWrapperDto;
 import io.apicurio.registry.storage.error.ContentNotFoundException;
+import io.apicurio.registry.storage.impl.sql.AbstractHandleFactory;
+import io.apicurio.registry.storage.impl.sql.MockHandleFactories;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -23,12 +25,14 @@ public class ContentCacheDecoratorTest {
 
     private RegistryStorage delegate;
     private ContentCacheDecorator decorator;
+    private final AbstractHandleFactory handles = MockHandleFactories.create();
 
     @BeforeEach
     void setUp() {
         delegate = mock(RegistryStorage.class);
 
         decorator = new ContentCacheDecorator();
+        decorator.handles = handles;
         decorator.enabled = true;
         decorator.maxWeightBytes = 1_000_000L;
         decorator.hotPathTtlSeconds = 30L;
@@ -110,6 +114,7 @@ public class ContentCacheDecoratorTest {
     @Test
     void disabledDecoratorDelegatesDirectlyWithoutCaching() {
         decorator = new ContentCacheDecorator();
+        decorator.handles = handles;
         decorator.enabled = false;
         decorator.setDelegate(delegate);
         decorator.init();
@@ -149,6 +154,7 @@ public class ContentCacheDecoratorTest {
     @Test
     void getContentAndArtifactTypeByIdIsNotCachedWhenHotPathTtlIsZero() {
         decorator = new ContentCacheDecorator();
+        decorator.handles = handles;
         decorator.enabled = true;
         decorator.maxWeightBytes = 1_000_000L;
         decorator.hotPathTtlSeconds = 0L;
@@ -194,5 +200,37 @@ public class ContentCacheDecoratorTest {
         decorator.deleteArtifactVersion("g", "a", "1");
 
         verify(delegate, times(1)).deleteArtifactVersion("g", "a", "1");
+    }
+
+    @Test
+    void contentReadInsideAUnitOfWorkIsNotCached() {
+        // The unit may read content it has not committed yet, and may still roll it back.
+        ContentWrapperDto content = contentWrapper("{\"a\":1}");
+        when(delegate.getContentById(42L)).thenReturn(content);
+
+        assertThrows(IllegalStateException.class, () -> handles.inUnitOfWork(() -> {
+            assertSame(content, decorator.getContentById(42L));
+            assertSame(content, decorator.getContentById(42L));
+            throw new IllegalStateException("abort the unit");
+        }));
+        verify(delegate, times(2)).getContentById(42L);
+
+        decorator.getContentById(42L);
+        decorator.getContentById(42L);
+        verify(delegate, times(3)).getContentById(42L);
+    }
+
+    @Test
+    void contentCachedBeforeAUnitOfWorkIsServedInsideIt() {
+        ContentWrapperDto content = contentWrapper("{\"a\":1}");
+        when(delegate.getContentByHash("hash")).thenReturn(content);
+        decorator.getContentByHash("hash");
+
+        handles.inUnitOfWork(() -> {
+            assertSame(content, decorator.getContentByHash("hash"));
+            return null;
+        });
+
+        verify(delegate, times(1)).getContentByHash("hash");
     }
 }

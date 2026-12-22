@@ -123,15 +123,16 @@ public interface RegistryStorage extends DynamicConfigStorage {
      * On SQL storage the unit is one database transaction, so its writes commit together, and an exception
      * escaping the work rolls all of them back. Each storage call inside the unit runs under a savepoint: a
      * call that fails, and whose exception the work catches (for example ArtifactAlreadyExistsException from
-     * a create, or ArtifactNotFoundException from a read), has only its own changes undone, and the unit can
-     * continue. Units can be nested; a nested unit behaves like one storage call of the enclosing unit.
+     * a create, or ArtifactNotFoundException from a read), has all of its own changes undone, and the unit
+     * can continue. Units can be nested; a nested unit behaves like one storage call of the enclosing unit.
      * Outside units, storage calls behave as before.
      * <p>
      * A deadlock inside the unit rolls back the whole unit, even if the work catches it, and the whole unit
      * runs again, as any SQL transaction does, a bounded number of times. So the work can run more than
-     * once, and must not have side effects other than its storage calls. The side effects of the storage
-     * decorators (search index events, metrics) still happen when each call returns, not when the unit
-     * commits.
+     * once, and must not have side effects other than its storage calls. The storage decorators defer
+     * their side effects that other threads can observe (search index events, limits counters, config and
+     * content cache updates) until the unit commits, and drop them for writes that are rolled back. Request
+     * metrics and logging still record each call when it returns.
      * <p>
      * Other storage variants run the work as is, with no atomicity across its writes: KafkaSQL (each write
      * is its own journal message), and the read-only GitOps and KubernetesOps storages.

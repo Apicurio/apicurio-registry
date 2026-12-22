@@ -11,6 +11,7 @@ import io.apicurio.registry.storage.dto.EditableVersionMetaDataDto;
 import io.apicurio.registry.storage.error.ArtifactNotFoundException;
 import io.apicurio.registry.storage.error.RegistryStorageException;
 import io.apicurio.registry.storage.error.VersionNotFoundException;
+import io.apicurio.registry.storage.impl.sql.HandleFactory;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.apache.commons.lang3.tuple.Pair;
@@ -40,6 +41,13 @@ public class RegistryStorageLimitsEnforcer extends RegistryStorageDecoratorBase
     RegistryLimitsConfigurationProducer limitsConfiguration;
 
     /**
+     * The counters are updated once the write commits, so a write rolled back with its unit of work does
+     * not change them.
+     */
+    @Inject
+    HandleFactory handles;
+
+    /**
      * @see io.apicurio.registry.storage.decorator.RegistryStorageDecorator#isEnabled()
      */
     @Override
@@ -66,7 +74,7 @@ public class RegistryStorageLimitsEnforcer extends RegistryStorageDecoratorBase
                         version, versionContent, versionMetaData, versionBranches, versionIsDraft, dryRun,
                         owner));
         if (!dryRun) {
-            limitsService.artifactCreated();
+            handles.afterCommit(limitsService::artifactCreated);
         }
         return rval;
     }
@@ -80,7 +88,7 @@ public class RegistryStorageLimitsEnforcer extends RegistryStorageDecoratorBase
                 .execute(() -> delegate.createArtifactVersion(groupId, artifactId, version, artifactType,
                         content, metaData, branches, isDraft, dryRun, owner));
         if (!dryRun) {
-            limitsService.artifactVersionCreated(groupId, artifactId);
+            handles.afterCommit(() -> limitsService.artifactVersionCreated(groupId, artifactId));
         }
         return dto;
     }
@@ -93,7 +101,7 @@ public class RegistryStorageLimitsEnforcer extends RegistryStorageDecoratorBase
                 () -> limitsService.canCreateArtifactVersion(groupId, artifactId, metaData, content.getContent()))
                 .execute(() -> delegate.createArtifactVersionIfLatest(groupId, artifactId, version, artifactType,
                         content, metaData, branches, isDraft, owner, expectedBaseVersionOrder, artifactMetaData));
-        limitsService.artifactVersionCreated(groupId, artifactId);
+        handles.afterCommit(() -> limitsService.artifactVersionCreated(groupId, artifactId));
         return result;
     }
 
@@ -130,7 +138,7 @@ public class RegistryStorageLimitsEnforcer extends RegistryStorageDecoratorBase
     public List<String> deleteArtifact(String groupId, String artifactId)
             throws ArtifactNotFoundException, RegistryStorageException {
         List<String> ids = delegate.deleteArtifact(groupId, artifactId);
-        limitsService.artifactDeleted();
+        handles.afterCommit(limitsService::artifactDeleted);
         return ids;
     }
 
@@ -139,7 +147,7 @@ public class RegistryStorageLimitsEnforcer extends RegistryStorageDecoratorBase
      */
     public void deleteArtifacts(String groupId) throws RegistryStorageException {
         delegate.deleteArtifacts(groupId);
-        limitsService.artifactDeleted();
+        handles.afterCommit(limitsService::artifactDeleted);
     }
 
     /**
@@ -149,7 +157,7 @@ public class RegistryStorageLimitsEnforcer extends RegistryStorageDecoratorBase
     public void deleteArtifactVersion(String groupId, String artifactId, String version)
             throws ArtifactNotFoundException, VersionNotFoundException, RegistryStorageException {
         delegate.deleteArtifactVersion(groupId, artifactId, version);
-        limitsService.artifactVersionDeleted(groupId, artifactId);
+        handles.afterCommit(() -> limitsService.artifactVersionDeleted(groupId, artifactId));
     }
 
     /**

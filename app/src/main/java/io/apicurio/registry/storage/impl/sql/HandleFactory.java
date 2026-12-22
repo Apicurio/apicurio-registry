@@ -50,6 +50,36 @@ public interface HandleFactory {
      * not be rolled back to, the unit fails and is not retried.</li>
      * </ul>
      * Outside units, handle calls behave as before. The work must stay on the calling thread.
+     * <p>
+     * On SQL Server, savepoints are not released (the driver does not support it): each call inside the
+     * unit adds one, and they all last until the unit ends. A unit making a very large number of calls
+     * therefore holds that many savepoints; keep units short.
+     * <p>
+     * Also on SQL Server, READ COMMITTED reads take shared locks unless the database enables
+     * READ_COMMITTED_SNAPSHOT, and a unit holds every lock it takes until it ends. Concurrent units that
+     * write the same rows can therefore keep deadlocking for longer than the bounded retry, and a unit can
+     * fail with the deadlock. It then fails as a whole, with nothing committed, so the caller can retry it.
      */
     <R> R inUnitOfWork(Supplier<R> work);
+
+    /**
+     * Runs the action once the transaction open on this thread commits, or now if no transaction is open
+     * (so outside SQL transactions, e.g. on KafkaSQL request threads, nothing changes). The action is
+     * dropped if the transaction rolls back, if the savepoint-scoped call or nested unit of work that
+     * registered it is rolled back, and if the transaction is retried after a deadlock (the retried work
+     * registers it again). Use it for side effects of a write that other threads or systems can observe,
+     * such as events and counters. A deferred action that fails is logged; the commit is not undone.
+     */
+    void afterCommit(Runnable action);
+
+    /**
+     * True when a transaction is open on this thread, so storage reads on this thread can see writes that
+     * have not been committed yet.
+     */
+    boolean isInTransaction();
+
+    /**
+     * True inside {@link #inUnitOfWork(Supplier)} on this thread.
+     */
+    boolean isInUnitOfWork();
 }

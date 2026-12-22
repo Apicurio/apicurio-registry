@@ -6,6 +6,7 @@ import io.apicurio.registry.storage.decorator.RegistryStorageDecorator;
 import io.apicurio.registry.storage.decorator.RegistryStorageDecoratorBase;
 import io.apicurio.registry.storage.decorator.RegistryStorageDecoratorOrderConstants;
 import io.apicurio.registry.storage.error.RegistryStorageException;
+import io.apicurio.registry.storage.impl.sql.HandleFactory;
 import io.quarkus.scheduler.Scheduled;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -29,6 +30,9 @@ public class RegistryStorageConfigCache extends RegistryStorageDecoratorBase
 
     @Inject
     Logger log;
+
+    @Inject
+    HandleFactory handles;
 
     @ConfigProperty(name = "apicurio.config.cache.enabled", defaultValue = "true")
     @Info(category = CATEGORY_CACHE, description = "Registry cache enabled", availableSince = "2.2.2.Final")
@@ -59,7 +63,7 @@ public class RegistryStorageConfigCache extends RegistryStorageDecoratorBase
      */
     public void setConfigProperty(DynamicConfigPropertyDto property) throws RegistryStorageException {
         delegate.setConfigProperty(property);
-        invalidateCache();
+        invalidateCacheNowAndAfterCommit();
     }
 
     /**
@@ -67,13 +71,18 @@ public class RegistryStorageConfigCache extends RegistryStorageDecoratorBase
      */
     public void deleteConfigProperty(String propertyName) throws RegistryStorageException {
         delegate.deleteConfigProperty(propertyName);
-        invalidateCache();
+        invalidateCacheNowAndAfterCommit();
     }
 
     /**
      * @see io.apicurio.registry.storage.decorator.RegistryStorageDecorator#getConfigProperty(java.lang.String)
      */
     public DynamicConfigPropertyDto getConfigProperty(String propertyName) {
+        if (handles.isInTransaction()) {
+            // The transaction may see changes that are not committed yet (inside a unit of work), which
+            // must not be cached for other threads.
+            return delegate.getConfigProperty(propertyName);
+        }
         DynamicConfigPropertyDto cached = configCache.get(propertyName);
         if (cached != null) {
             return cached == NULL_DTO ? null : cached;
@@ -92,6 +101,15 @@ public class RegistryStorageConfigCache extends RegistryStorageDecoratorBase
             return cacheGeneration.get() == generation ? toCache : null;
         });
         return loaded;
+    }
+
+    /**
+     * Invalidates now, so this thread sees the change, and again once the change commits: until then,
+     * another thread can load and cache the previous value. Outside a transaction both happen now.
+     */
+    private void invalidateCacheNowAndAfterCommit() {
+        invalidateCache();
+        handles.afterCommit(this::invalidateCache);
     }
 
     private void invalidateCache() {

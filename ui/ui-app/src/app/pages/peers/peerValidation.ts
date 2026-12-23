@@ -1,9 +1,4 @@
-/**
- * Client-side checks for the peer registry form. They mirror the structural rules of the server's
- * PeerValidator so that obvious mistakes are caught before a request is sent. The server stays
- * authoritative: it also applies the scheme and address policy (https only, no loopback or
- * link-local addresses unless an administrator opted in), which the UI cannot know.
- */
+// Mirrors the server's PeerValidator structure checks; the server still decides.
 
 export const RESERVED_PEER_ID = "local";
 export const MAX_PEER_ID_LENGTH = 256;
@@ -43,7 +38,7 @@ export const validatePeerUrl = (url: string): string | undefined => {
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
         return "The URL must start with https:// (or http:// if your administrator allows it).";
     }
-    // The browser accepts port 0 (and rejects ports above 65535 when parsing), the server accepts 1 to 65535.
+    // The browser accepts port 0, the server does not.
     if (parsed.port === "0") {
         return "The URL port must be between 1 and 65535.";
     }
@@ -83,11 +78,7 @@ export const validatePeerDescription = (description: string): string | undefined
     return undefined;
 };
 
-/**
- * Returns the message the server sent with an error (its problem details) when there is one.
- * The server prefixes the detail with the name of its exception class, which means nothing to a
- * user, so that prefix is dropped.
- */
+// The server starts the detail with its exception class name, so drop it.
 export const peerErrorMessage = (error: any, fallback: string): string => {
     const message: string = error?.detail || error?.title || error?.message || fallback;
     return message.replace(/^\w+Exception:\s*/, "");

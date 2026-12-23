@@ -7,9 +7,6 @@ export type FederatedSourcesProps = {
     sources: FederatedSearchSource[];
 };
 
-/**
- * The outcome of every registry a federated agent search asked: this one first, then each peer.
- */
 export const FederatedSources: FunctionComponent<FederatedSourcesProps> = (props: FederatedSourcesProps) => {
     return (
         <LabelGroup categoryName="Registries searched" numLabels={props.sources.length}

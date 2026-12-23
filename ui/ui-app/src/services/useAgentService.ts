@@ -147,10 +147,7 @@ const toArray = (value?: string | string[]): string[] | undefined => {
     return values.length > 0 ? values : undefined;
 };
 
-/**
- * Searches this registry and every enabled peer registry in one request. There is no paging:
- * every source returns at most perSourceLimit agents, and each has an outcome of its own.
- */
+// No paging: each source returns at most perSourceLimit agents.
 const searchFederatedAgents = async (
     config: ConfigService,
     auth: AuthService,

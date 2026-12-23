@@ -4,8 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 
 const { access } = vi.hoisted(() => {
-    // useConfigService.ts reads this global at module load time (normally injected by the app's
-    // config.js in a real browser).
+    // useConfigService.ts reads this global when it loads.
     const registryConfig = { artifacts: { url: "http://localhost:8080/apis/registry/v3/" } };
     (globalThis as any).ApicurioRegistryConfig = registryConfig;
     (globalThis as any).window.ApicurioRegistryConfig = registryConfig;

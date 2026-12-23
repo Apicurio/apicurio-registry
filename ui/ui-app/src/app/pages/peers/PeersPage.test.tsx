@@ -4,8 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 const { adminMock, configMock } = vi.hoisted(() => {
-    // useConfigService.ts reads this global at module load time (normally injected by the app's
-    // config.js in a real browser).
+    // useConfigService.ts reads this global when it loads.
     const registryConfig = { artifacts: { url: "http://localhost:8080/apis/registry/v3/" } };
     (globalThis as any).ApicurioRegistryConfig = registryConfig;
     (globalThis as any).window.ApicurioRegistryConfig = registryConfig;
@@ -76,7 +75,7 @@ const manyPeers = (count: number): any[] => Array.from({ length: count }, (_, i)
     return { peerId, url: `https://${peerId}.example.com`, enabled: true };
 });
 
-// Answers like the server's peers endpoint over a list that removals change, one page at a time.
+// Pages through the list like the server does.
 const servePeers = (all: any[]): void => {
     adminMock.getPeers.mockImplementation((paging: { page: number; pageSize: number }) => {
         const start = (paging.page - 1) * paging.pageSize;
@@ -300,7 +299,6 @@ describe("PeersPage", () => {
         await waitFor(() => expect(adminMock.updatePeer).toHaveBeenCalledTimes(1));
         expect(adminMock.updatePeer.mock.calls[0][0]).toBe("peer-12");
         expect(adminMock.updatePeer.mock.calls[0][1].url).toBe("https://peer-12b.example.com");
-        // The list is refreshed on the page the peer was edited on.
         await waitFor(() => expect(adminMock.getPeers).toHaveBeenLastCalledWith({ page: 2, pageSize: 10 }));
         expect(adminMock.getPeers).toHaveBeenCalledTimes(3);
     });

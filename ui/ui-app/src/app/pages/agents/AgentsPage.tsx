@@ -68,9 +68,7 @@ const DEFAULT_PAGING: Paging = {
     pageSize: 12
 };
 
-/**
- * An agent as shown on the page. The source is set only when remote registries were searched.
- */
+// source is set only when remote registries were searched.
 type ShownAgent = AgentSearchResult & {
     source?: string;
 };
@@ -97,9 +95,6 @@ const toShownAgent = (agent: FederatedAgentSearchResult): ShownAgent => {
     };
 };
 
-/**
- * Whether a URL is an http or https address. An agent from a remote registry is only linked when it is.
- */
 const isWebUrl = (url: string): boolean => {
     try {
         const protocol = new URL(url).protocol;
@@ -166,7 +161,7 @@ export const AgentsPage: FunctionComponent<PageProperties> = () => {
             }
         } catch (error) {
             if (remote && isErrorStatus(error, 409)) {
-                // Federation is not enabled, or too many peers are: say why and show this registry's agents.
+                // Federation is off or too many peers are enabled: fall back to this registry.
                 setRemoteProblem(peerErrorMessage(error, "Remote registries could not be searched."));
                 setIncludeRemote(false);
                 await search(filters, paging, false);
@@ -289,7 +284,7 @@ export const AgentsPage: FunctionComponent<PageProperties> = () => {
 
                     {primaryInterface?.url && (
                         <div className="agent-url">
-                            {/* The URL of a remote agent comes from another registry, so only a web address is a link. */}
+                            {/* Remote URLs come from another registry: only link web addresses. */}
                             {!isRemote || isWebUrl(primaryInterface.url) ? (
                                 <a href={primaryInterface.url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}>
                                     {primaryInterface.url}

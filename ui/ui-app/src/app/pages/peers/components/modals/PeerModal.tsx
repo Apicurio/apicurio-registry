@@ -25,23 +25,17 @@ import {
     validatePeerUrl
 } from "@app/pages/peers/peerValidation.ts";
 
-/**
- * Properties
- */
 export type PeerModalProps = {
     isOpen: boolean;
-    // The peer being edited, or undefined when a new peer is being added.
+    // Undefined when adding a new peer.
     peer?: Peer;
     onClose: () => void;
-    // Rejects with the server's error when the peer cannot be saved, so the modal can show it.
+    // Rejects with the server's error, which the modal shows.
     onSave: (peer: NewPeer, isEdit: boolean) => Promise<void>;
 };
 
 type Field = "peerId" | "url" | "name" | "description" | "credentialSecretRef";
 
-/**
- * Models the modal dialog for adding or editing a remote registry (a peer).
- */
 export const PeerModal: FunctionComponent<PeerModalProps> = (props: PeerModalProps) => {
     const [peerId, setPeerId] = useState("");
     const [url, setUrl] = useState("");

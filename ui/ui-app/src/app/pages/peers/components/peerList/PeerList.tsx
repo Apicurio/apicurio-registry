@@ -7,21 +7,13 @@ import {
 import { Table, Tbody, Td, Th, Thead, Tr } from "@patternfly/react-table";
 import { Peer } from "@sdk/lib/generated-client/models";
 
-/**
- * Properties
- */
 export type PeerListProps = {
     peers: Peer[];
-    // When true the rows have no edit or remove actions (read-only UI).
     isReadOnly: boolean;
     onEdit: (peer: Peer) => void;
     onRemove: (peer: Peer) => void;
 };
 
-
-/**
- * Models the table of configured remote registries.
- */
 export const PeerList: FunctionComponent<PeerListProps> = (props: PeerListProps) => {
     const [isRemoveModalOpen, setIsRemoveModalOpen] = useState(false);
     const [currentPeer, setCurrentPeer] = useState<Peer>();
@@ -75,7 +67,7 @@ export const PeerList: FunctionComponent<PeerListProps> = (props: PeerListProps)
                             </Td>
                             <Td dataLabel="URL">{ peer.url }</Td>
                             <Td dataLabel="Federated search">
-                                {/* A setting, not connection health: health is only known from a search's source outcomes. */}
+                                {/* A setting, not connection health. */}
                                 { peer.enabled === false ?
                                     <Label color="grey">Disabled</Label> :
                                     <Label color="blue">Enabled</Label> }

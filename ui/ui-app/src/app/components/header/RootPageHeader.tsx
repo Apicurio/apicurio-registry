@@ -112,9 +112,7 @@ export const RootPageHeader: FunctionComponent<RootPageHeaderProps> = (props: Ro
         );
     }
 
-    // Show the Remote registries tab to admins (peer management is an admin operation) when the
-    // Agents feature is on: federation only covers agent search. The page itself explains when
-    // federation is not enabled on the server.
+    // Federation only covers agent search, so no tab without Agents.
     if (config.featureAgents() && user.isUserAdmin()) {
         tabs.push(
             <Tab data-testid="peers-tab" key={PEERS_PAGE_IDX} eventKey={PEERS_PAGE_IDX} title={<TabTitleText>Remote registries</TabTitleText>} />

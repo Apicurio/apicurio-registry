@@ -4,8 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 const { agentMock, navigateTo } = vi.hoisted(() => {
-    // useConfigService.ts reads this global at module load time (normally injected by the app's
-    // config.js in a real browser).
+    // useConfigService.ts reads this global when it loads.
     const registryConfig = { artifacts: { url: "http://localhost:8080/apis/registry/v3/" } };
     (globalThis as any).ApicurioRegistryConfig = registryConfig;
     (globalThis as any).window.ApicurioRegistryConfig = registryConfig;
@@ -191,7 +190,6 @@ describe("AgentsPage across registries", () => {
 
     it("says why remote registries could not be searched and shows this registry's agents", async () => {
         agentMock.searchAgents.mockResolvedValue(localOnly);
-        // The server puts the name of its exception class in front of the detail.
         agentMock.searchFederatedAgents.mockRejectedValue({
             responseStatusCode: 409,
             detail: "ConflictException: Federation is not enabled on this registry instance."
@@ -240,7 +238,6 @@ describe("AgentsPage across registries", () => {
         const grpc = await card("agent-card-eu-west-grpc");
         expect(grpc.queryByRole("link")).not.toBeInTheDocument();
         expect(grpc.getByTestId("agent-url-text")).toHaveTextContent("grpc://agents.eu.example.com:50051");
-        // An agent of this registry keeps its link whatever the URL is, as before.
         expect((await card("agent-card-local-local-grpc")).getByRole("link"))
             .toHaveAttribute("href", "grpc://agents.internal:50051");
     });

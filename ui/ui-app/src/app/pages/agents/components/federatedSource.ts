@@ -1,8 +1,5 @@
 import { FederatedSearchSource } from "@sdk/lib/generated-client/models";
 
-/**
- * The source id the server gives this registry's own results.
- */
 export const LOCAL_SOURCE = "local";
 
 const REASONS: Record<string, string> = {
@@ -26,9 +23,6 @@ export const sourceName = (source?: string | null): string => {
     return source === LOCAL_SOURCE ? "This registry" : source || "";
 };
 
-/**
- * The short text of a source's label.
- */
 export const sourceLabel = (source: FederatedSearchSource): string => {
     const name = sourceName(source.source);
     switch (source.outcome) {
@@ -43,9 +37,6 @@ export const sourceLabel = (source: FederatedSearchSource): string => {
     }
 };
 
-/**
- * What a source's outcome means, shown when hovering its label.
- */
 export const describeSource = (source: FederatedSearchSource): string => {
     switch (source.outcome) {
         case "ok": {

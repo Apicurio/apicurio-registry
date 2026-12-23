@@ -9,22 +9,12 @@ import {
 } from "@patternfly/react-core";
 import { ExclamationCircleIcon, PlusCircleIcon } from "@patternfly/react-icons";
 
-/**
- * Properties
- */
 export type PeersEmptyStateProps = {
-    // The server answered that federation is switched off on this registry.
     isFederationDisabled?: boolean;
-    // When true there is no "Add remote registry" button (read-only UI).
     isReadOnly?: boolean;
     onAddPeer?: () => void;
 };
 
-
-/**
- * Models the empty state for the Remote registries page: either federation is switched off,
- * or it is on and no remote registry has been added yet.
- */
 export const PeersEmptyState: FunctionComponent<PeersEmptyStateProps> = (props: PeersEmptyStateProps) => {
     if (props.isFederationDisabled) {
         return (

@@ -32,10 +32,6 @@ const DEFAULT_PAGING: Paging = {
     pageSize: 10
 };
 
-/**
- * The remote registries (peers) page: lists the registries this registry federates agent search with,
- * and lets an administrator add, edit and remove them.
- */
 export const PeersPage: FunctionComponent<PageProperties> = () => {
     const [pageError, setPageError] = useState<PageError>();
     const [loaders, setLoaders] = useState<Promise<any> | Promise<any>[] | undefined>();

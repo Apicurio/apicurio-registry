@@ -142,6 +142,8 @@ export const VersionPage: FunctionComponent<PageProperties> = () => {
                 errorMessage: "Content is not available while this version is disabled.",
                 error: e
             });
+        } else if (is404(e)) {
+            setArtifactContent("Artifact version content not available (404 Not Found).");
         } else {
             const pageError: PageError = toPageError(e, "Error loading page data.");
             setPageError(pageError);
@@ -334,7 +336,7 @@ export const VersionPage: FunctionComponent<PageProperties> = () => {
                 const gid: string | null = groupId === "default" ? null : groupId as string;
                 return groups.getArtifactVersionContentWithType(gid, artifactId as string, version as string)
                     .then(handleVersionContentLoaded)
-                    .catch(handleVersionContentError);
+                    .catch(error => logger.warn("Failed to refetch artifact content after changing version state: ", error));
             }
             return Promise.resolve();
         }).then(() => {

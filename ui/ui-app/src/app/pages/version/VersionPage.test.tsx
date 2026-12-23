@@ -73,7 +73,10 @@ vi.mock("@services/useArtifactTypesService.ts", () => ({
 vi.mock("@app/pages", async () => ({
     EXPLORE_PAGE_IDX: 0,
     PageDataLoader: (await import("@app/pages/PageDataLoader.tsx")).PageDataLoader,
-    PageErrorHandler: ({ children }: { children?: ReactNode }) => <>{ children }</>,
+    toPageError: (error: unknown) => ({ error }),
+    PageErrorHandler: ({ error, children }: { error?: unknown, children?: ReactNode }) => error
+        ? <div role="alert">Page error</div>
+        : <>{ children }</>,
     VersionPageHeader: () => null,
     VersionOverviewTabContent: ({ version, onChangeState }: {
         version: VersionMetaData,
@@ -211,6 +214,30 @@ describe("VersionPage", () => {
         expect(screen.queryByText(/Content: Artifact version content not available/)).not.toBeInTheDocument();
     });
 
+    it("keeps content-not-found errors inline on the version page", async () => {
+        getArtifactMetaData.mockResolvedValue({ groupId: "g", artifactId: "a", artifactType: "JSON" });
+        getArtifactVersionMetaData.mockResolvedValue({
+            groupId: "g", artifactId: "a", version: "1", artifactType: "JSON", state: "ENABLED"
+        });
+        getArtifactVersionContentWithType.mockRejectedValue({
+            responseStatusCode: 404,
+            nameEscaped: "ContentNotFoundException"
+        });
+
+        render(
+            <MemoryRouter initialEntries={ ["/explore/g/a/versions/1/content"] }>
+                <Routes>
+                    <Route path="/explore/:groupId/:artifactId/versions/:version/*" element={ <VersionPage /> } />
+                </Routes>
+            </MemoryRouter>
+        );
+
+        expect(await screen.findByText("Content: Artifact version content not available (404 Not Found)."))
+            .toBeVisible();
+        expect(screen.getByRole("tab", { name: "Content" })).toBeVisible();
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
     it("refetches content after re-enabling a disabled version", async () => {
         getArtifactMetaData.mockResolvedValue({ groupId: "g", artifactId: "a", artifactType: "JSON" });
         getArtifactVersionMetaData.mockResolvedValue({
@@ -238,5 +265,37 @@ describe("VersionPage", () => {
         await waitFor(() => expect(getArtifactVersionContentWithType).toHaveBeenCalledTimes(2));
         fireEvent.click(screen.getByRole("tab", { name: "Content" }));
         expect(screen.getByText("Content: refetched content")).toBeVisible();
+    });
+
+    it("keeps the version page open when refetching after re-enable fails", async () => {
+        getArtifactMetaData.mockResolvedValue({ groupId: "g", artifactId: "a", artifactType: "JSON" });
+        getArtifactVersionMetaData.mockResolvedValue({
+            groupId: "g", artifactId: "a", version: "1", artifactType: "JSON", state: "DISABLED"
+        });
+        getArtifactVersionContentWithType
+            .mockRejectedValueOnce({ responseStatusCode: 404, nameEscaped: "VersionContentNotAvailableException" })
+            .mockRejectedValueOnce({ responseStatusCode: 500 });
+
+        render(
+            <MemoryRouter initialEntries={ ["/explore/g/a/versions/1/content"] }>
+                <Routes>
+                    <Route path="/explore/:groupId/:artifactId/versions/:version/*" element={ <VersionPage /> } />
+                </Routes>
+            </MemoryRouter>
+        );
+        await screen.findByRole("alert");
+
+        fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+        fireEvent.click(screen.getByRole("button", { name: "Change version state" }));
+        fireEvent.click(screen.getByRole("button", { name: "Enable version" }));
+
+        await waitFor(() => expect(getArtifactVersionContentWithType).toHaveBeenCalledTimes(2));
+        await flush();
+        expect(updateArtifactVersionState).toHaveBeenCalledWith("g", "a", "1", "ENABLED");
+        expect(screen.getByText("Overview of version 1")).toBeVisible();
+        expect(screen.queryByText("Page error")).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole("tab", { name: "Content" }));
+        expect(screen.getByRole("alert")).toHaveTextContent("Content is not available while this version is disabled.");
     });
 });

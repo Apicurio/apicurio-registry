@@ -182,5 +182,9 @@ public class VersionStateTest extends AbstractResourceTestBase {
         });
         Assertions.assertEquals(404, exception.getStatus());
         Assertions.assertEquals("VersionContentNotAvailableException", exception.getName());
+        Assertions.assertEquals(
+                "Content for version '" + amd.getVersion() + "' of artifact with ID '" + artifactId
+                        + "' in group '" + groupId + "' is not available while its state is 'DISABLED'.",
+                exception.getTitle());
     }
 }

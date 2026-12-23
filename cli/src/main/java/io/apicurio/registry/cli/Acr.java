@@ -1,6 +1,7 @@
 package io.apicurio.registry.cli;
 
 import io.apicurio.registry.cli.admin.AdminCommand;
+import io.apicurio.registry.cli.agent.AgentCommand;
 import io.apicurio.registry.cli.artifact.ArtifactCommand;
 import io.apicurio.registry.cli.auth.LoginCommand;
 import io.apicurio.registry.cli.auth.LogoutCommand;
@@ -35,6 +36,7 @@ import static picocli.CommandLine.ScopeType.INHERIT;
         },
         subcommands = {
                 AdminCommand.class,
+                AgentCommand.class,
                 ArtifactCommand.class,
                 ConfigPropertyCommand.class,
                 ContentCommand.class,

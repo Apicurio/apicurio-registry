@@ -58,4 +58,14 @@ public final class Columns {
     public static final String RESULT = "Result";
     public static final String CREATED_AT = "Created At";
     public static final String COMPLETED_AT = "Completed At";
+
+    public static final String SKILLS = "Skills";
+    public static final String CAPABILITIES = "Capabilities";
+    public static final String INTERFACES = "Interfaces";
+    public static final String INPUT_MODES = "Input Modes";
+    public static final String OUTPUT_MODES = "Output Modes";
+    public static final String PROVIDER = "Provider";
+    public static final String TYPE = "Type";
+    public static final String IDENTIFIER = "Identifier";
+    public static final String URL = "URL";
 }

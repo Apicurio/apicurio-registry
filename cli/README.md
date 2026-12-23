@@ -600,6 +600,20 @@ The output lists the result for each tool (`CREATED`, `NEW_VERSION`, `UNCHANGED`
 
 Headers for the MCP server, such as credentials, are never taken as plain options, which would end up in shell history. Use `--header-file <file>` (one `Name: value` per line, `-` for stdin) or `--header-env Name=VARIABLE`. With `--verbose`, this request is not logged, because its body carries the headers.
 
+### Agents
+
+Find the A2A agents registered in the registry, and what they can do. The registry must have agent discovery enabled (`apicurio.a2a.enabled`, `apicurio.ai-catalog.enabled` and `apicurio.ard.enabled`, or `apicurio.agents.enabled` for all of them, with `apicurio.features.experimental.enabled`).
+
+```bash
+acr agent                                                   # list all agents
+acr agent get <artifact-id> -g <group-id> [--version <version>] [-o json]
+acr search agent --skill translate --capability streaming   # agents that match every filter
+acr agent catalog                                           # show the ARD catalog: agents, tools and skills
+acr search catalog <text> [--type a2a-agent-card] [--tag <label>]
+```
+
+`acr agent get -o json` prints the Agent Card exactly as it was registered. Other filters for `acr search agent` are `--name`, `--input-mode`, `--output-mode` and `--public-only`. Use `--capability <name>:false` to find agents without a capability.
+
 ### Interactive mode (experimental)
 
 The `acr artifact` and `acr search artifact` commands accept `--interactive`, which opens the results in a selectable terminal table instead of printing a static listing. Interactive mode is experimental and subject to backwards-incompatible change or removal. It requires an interactive terminal (TTY); with redirected input the command fails with an error.

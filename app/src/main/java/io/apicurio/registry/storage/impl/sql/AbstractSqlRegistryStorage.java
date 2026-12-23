@@ -617,7 +617,8 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
                     // branch head and is ENABLED unless it is a draft (in which case nothing is
                     // indexed), its content is exactly versionContent, and there are no prior rows.
                     if (!versionIsDraft) {
-                        updateStructuredContentRaw(handle, groupId, artifactId, artifactType, versionContent);
+                        updateStructuredContentRaw(handle, groupId, artifactId, artifactType, versionContent,
+                                false);
                     }
                     ArtifactVersionMetaDataDto vmdDto = createArtifactVersionRaw(handle, true, groupId,
                             artifactId, version, versionMetaData, owner, createdOn, contentId,
@@ -669,7 +670,7 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
      * they never fail the enclosing artifact operation.
      */
     private void updateStructuredContentRaw(Handle handle, String groupId, String artifactId,
-            String artifactType, ContentWrapperDto content) {
+            String artifactType, ContentWrapperDto content, boolean deleteExisting) {
         if (artifactType == null || content == null || content.getContent() == null) {
             return;
         }
@@ -685,8 +686,12 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
             elements = List.of();
         }
         // SQL failures must roll back the content write; swallowing one leaves PostgreSQL aborted.
-        handle.createUpdate(sqlStatements.deleteArtifactStructuredContent())
-                .bind(0, normalizeGroupId(groupId)).bind(1, artifactId).execute();
+        // Skip the DELETE for brand-new artifacts: no prior rows exist, and deleting an empty range
+        // acquires InnoDB X gap locks under REPEATABLE READ that deadlock concurrent creates in a new group.
+        if (deleteExisting) {
+            handle.createUpdate(sqlStatements.deleteArtifactStructuredContent())
+                    .bind(0, normalizeGroupId(groupId)).bind(1, artifactId).execute();
+        }
         Set<String> seen = new HashSet<>();
         for (StructuredElement element : elements) {
             if (!isIndexable(element)) {
@@ -726,7 +731,7 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
         }
         if (selected.isPresent()) {
             updateStructuredContentRaw(handle, groupId, artifactId, type,
-                    contentRepository.getContentById(selected.get()));
+                    contentRepository.getContentById(selected.get()), true);
         } else {
             handle.createUpdate(sqlStatements.deleteArtifactStructuredContent())
                     .bind(0, normalizeGroupId(groupId)).bind(1, artifactId).execute();
@@ -948,7 +953,7 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
         }
         String type = artifactRepository.getArtifactMetaData(groupId, artifactId).getArtifactType();
         if (hasStructuredContentExtractor(type)) {
-            updateStructuredContentRaw(handle, groupId, artifactId, type, content);
+            updateStructuredContentRaw(handle, groupId, artifactId, type, content, true);
         }
     }
 

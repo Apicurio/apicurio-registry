@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import textwrap
@@ -101,9 +102,17 @@ class CatalogChannelsTest(unittest.TestCase):
         # The development version continues from the newest release in the rolling channel,
         # read from the template so this does not need updating after every release.
         newest = [e for e in self.channels(before)["3.x"] if e["name"] != PLACEHOLDER][0]["name"]
-        after = self.run_update("3.4.x")
+        # Likewise the minor to bump to: the one after the newest X.Y.x channel in the template.
+        # The post-release bookkeeping adds the released minor's channel, so a fixed name would
+        # already exist, with the release in it, after the next release.
+        minors = [tuple(int(p) for p in name.split(".")[:2])
+                  for name in self.channels(before) if re.fullmatch(r"\d+\.\d+\.x", name)]
+        major, minor = max(minors)
+        next_minor = f"{major}.{minor + 1}.x"
+        self.assertNotIn(next_minor, self.channels(before))
+        after = self.run_update(next_minor)
         channels = self.channels(after)
-        self.assertEqual(channels["3.4.x"], [{"name": PLACEHOLDER, "replaces": newest}])
+        self.assertEqual(channels[next_minor], [{"name": PLACEHOLDER, "replaces": newest}])
         for name, entries in self.channels(before).items():
             self.assertEqual([e for e in channels[name] if e["name"] != PLACEHOLDER],
                              [e for e in entries if e["name"] != PLACEHOLDER])
@@ -147,6 +156,80 @@ class OpenShiftChannelTest(unittest.TestCase):
                     subprocess.run(["bash", "-euo", "pipefail", "-c", loop],
                                    env=env, cwd=directory, check=True, capture_output=True, timeout=30)
                     self.assertEqual(template.read_text(), first)
+
+    def test_workflow_adds_bundle_skips_to_the_new_entry_in_each_channel(self):
+        workflow = (SCRIPTS.parents[1] / ".github/workflows/release-operator.yaml").read_text()
+        start = workflow.index("          for tpl in catalog-templates/v4.*.yaml; do")
+        end = workflow.index("          make catalogs", start)
+        loop = textwrap.dedent(workflow[start:end])
+        with tempfile.TemporaryDirectory() as directory:
+            templates = Path(directory) / "catalog-templates"
+            templates.mkdir()
+            template = templates / "v4.20.yaml"
+            template.write_text(json.dumps({"entries": [
+                {"schema": "olm.channel", "name": "3.x", "entries": [{"name": "operator.v3.3.6"}]},
+                {"schema": "olm.channel", "name": "3.2.x", "entries": [{"name": "operator.v3.2.6"}]},
+            ]}))
+            env = {**os.environ, "YQ": os.environ.get("YQ", "yq"),
+                   "PKG_NAME": "operator", "CSV_NAME": "operator.v3.4.0",
+                   "PREVIOUS_CSV": "operator.v3.3.6", "CSV_SKIPS": "operator.v3.2.6", "CHANNELS": "3.x 3.4.x",
+                   "BUNDLE_IMG": "quay.io/community-operator-pipeline-prod/operator@sha256:" + "a" * 64}
+            for _ in range(2):
+                subprocess.run(["bash", "-euo", "pipefail", "-c", loop],
+                               env=env, cwd=directory, check=True, capture_output=True, timeout=30)
+            data = json.loads(subprocess.check_output([env["YQ"], "-o=json", ".", str(template)]))
+            channels = {e["name"]: e["entries"] for e in data["entries"] if e["schema"] == "olm.channel"}
+            expected = {"name": "operator.v3.4.0", "replaces": "operator.v3.3.6", "skips": ["operator.v3.2.6"]}
+            self.assertEqual(channels["3.x"], [expected, {"name": "operator.v3.3.6"}])
+            self.assertEqual(channels["3.4.x"], [expected])
+            self.assertEqual(channels["3.2.x"], [{"name": "operator.v3.2.6"}])
+
+
+class UpgradePathTest(unittest.TestCase):
+    """Runs the workflow's "Determine upgrade path and channels" step against dated release tags."""
+
+    # Release dates of the real 3.2.x/3.3.x history: 3.2.6 shipped after 3.3.0.
+    TAGS = [("3.2.4", "2026-05-04"), ("3.2.5", "2026-06-03"), ("3.3.0", "2026-06-08"),
+            ("3.2.6", "2026-07-03"), ("3.3.6", "2026-11-27"), ("3.4.0", "2026-12-10")]
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.repo = Path(self.temp.name)
+        workflow = SCRIPTS.parents[1] / ".github/workflows/release-operator.yaml"
+        self.step = subprocess.check_output([
+            os.environ.get("YQ", "yq"),
+            '.jobs["release-build"].steps[] | select(.name == "Determine upgrade path and channels") | .run',
+            str(workflow)], text=True)
+        self.git("init", "-q")
+        for version, date in self.TAGS:
+            env = {"GIT_AUTHOR_DATE": f"{date}T12:00:00Z", "GIT_COMMITTER_DATE": f"{date}T12:00:00Z"}
+            self.git("commit", "-q", "--allow-empty", "-m", version, env=env)
+            self.git("tag", version)
+
+    def git(self, *args, env=None):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                        *args], cwd=self.repo, check=True, env={**os.environ, **(env or {})})
+
+    def resolve(self, version):
+        output = self.repo / "env"
+        output.write_text("")
+        subprocess.run(["bash", "-euo", "pipefail", "-c", self.step], cwd=self.repo, check=True,
+                       capture_output=True, timeout=30,
+                       env={**os.environ, "RELEASE_VERSION": version, "GITHUB_ENV": str(output)})
+        return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+    def test_newest_release_skips_older_minor_head_released_after_a_newer_minor(self):
+        self.assertEqual(self.resolve("3.4.0"), {
+            "PREVIOUS_PACKAGE_VERSION": "3.3.6", "ROLLING": "true", "SKIPS": "apicurio-registry-3.v3.2.6"})
+
+    def test_older_minor_heads_that_reached_the_rolling_channel_are_not_skipped(self):
+        # 3.3.6 was the newest release when it shipped, so 3.4.0 replaces it and only 3.2.6 is skipped.
+        self.assertNotIn("3.3.6", self.resolve("3.4.0")["SKIPS"])
+
+    def test_maintenance_release_adds_no_skips(self):
+        self.assertEqual(self.resolve("3.3.6"), {
+            "PREVIOUS_PACKAGE_VERSION": "3.3.0", "ROLLING": "false", "SKIPS": ""})
 
 
 class PublishedBundleTest(unittest.TestCase):

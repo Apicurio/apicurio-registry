@@ -184,8 +184,8 @@ All properties follow `.claude/rules/config-properties.md` (`apicurio.*` prefix,
 
 | Layer | Source | Responsibility |
 |---|---|---|
-| Configuration | [`agents/aicatalog`](../app/src/main/java/io/apicurio/registry/agents/aicatalog/), [`agents/ard`](../app/src/main/java/io/apicurio/registry/agents/ard/) | `AiCatalogConfig`, `ArdConfig`, constants |
-| Well-known endpoints | [`agents/rest/wellknown`](../app/src/main/java/io/apicurio/registry/agents/rest/wellknown/) | `WellKnownResource`, `AiCatalogDiscovery` |
+| Configuration | [`agents/aicatalog`](../agents/src/main/java/io/apicurio/registry/agents/aicatalog/), [`agents/ard`](../agents/src/main/java/io/apicurio/registry/agents/ard/) | `AiCatalogConfig`, `ArdConfig`, constants |
+| Well-known endpoints | [`agents/rest/wellknown`](../agents/src/main/java/io/apicurio/registry/agents/rest/wellknown/) | `WellKnownResource`, `AiCatalogDiscovery` |
 | Content extraction | [`AgentCardStructuredContentExtractor`](../schema-util/agents/src/main/java/io/apicurio/registry/agents/content/extract/AgentCardStructuredContentExtractor.java) | Indexed fields used by search |
 
 ## Limitations and open work
@@ -238,7 +238,7 @@ All properties follow `.claude/rules/config-properties.md` (`apicurio.*` prefix,
 | ARD API | `WellKnownArdTest` |
 
 ```bash
-./mvnw test -pl app -Dtest='AiCatalogFeatureGateTest,WellKnownAiCatalogTest,WellKnownArdTest'
+./mvnw test -pl agents -Dtest='AiCatalogFeatureGateTest,WellKnownAiCatalogTest,WellKnownArdTest'
 ```
 
 ### References

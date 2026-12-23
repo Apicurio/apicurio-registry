@@ -46,7 +46,7 @@ class GitOpsZipWriterTest {
 
         assertTrue(entries.containsKey("registry.registry.yaml"));
         final JsonNode yaml = parseYaml(entries.get("registry.registry.yaml"));
-        assertEquals("registry-v0", yaml.get("$type").asText());
+        assertEquals("registry-v1", yaml.get("$type").asText());
         assertEquals("main", yaml.get("registryId").asText());
         assertEquals(1, yaml.get("globalRules").size());
         assertEquals("VALIDITY", yaml.get("globalRules").get(0).get("ruleType").asText());
@@ -75,7 +75,7 @@ class GitOpsZipWriterTest {
 
         assertTrue(entries.containsKey("orders/orders.registry.yaml"));
         final JsonNode yaml = parseYaml(entries.get("orders/orders.registry.yaml"));
-        assertEquals("group-v0", yaml.get("$type").asText());
+        assertEquals("group-v1", yaml.get("$type").asText());
         assertEquals("orders", yaml.get("groupId").asText());
         assertEquals("Order schemas", yaml.get("description").asText());
         assertEquals(1, yaml.get("rules").size());
@@ -90,7 +90,7 @@ class GitOpsZipWriterTest {
         assertTrue(entries.containsKey(yamlPath));
 
         final JsonNode yaml = parseYaml(entries.get(yamlPath));
-        assertEquals("artifact-v0", yaml.get("$type").asText());
+        assertEquals("artifact-v1", yaml.get("$type").asText());
         assertEquals("mygroup", yaml.get("groupId").asText());
         assertEquals("my-artifact", yaml.get("artifactId").asText());
         assertEquals("AVRO", yaml.get("artifactType").asText());
@@ -157,7 +157,7 @@ class GitOpsZipWriterTest {
 
         assertTrue(entries.containsKey("content/1.content.registry.yaml"));
         final JsonNode metadata = parseYaml(entries.get("content/1.content.registry.yaml"));
-        assertEquals("content-v0", metadata.get("$type").asText());
+        assertEquals("content-v1", metadata.get("$type").asText());
         assertEquals(1, metadata.get("references").size());
         assertEquals("address", metadata.get("references").get(0).get("artifactId").asText());
     }
@@ -171,7 +171,7 @@ class GitOpsZipWriterTest {
                 "Content metadata should be written even without references to preserve contentId");
         final JsonNode metadataYaml = parseYaml(
                 entries.get("content/1.content.registry.yaml"));
-        assertEquals("content-v0", metadataYaml.get("$type").asText());
+        assertEquals("content-v1", metadataYaml.get("$type").asText());
         assertEquals(1, metadataYaml.get("contentId").asLong());
         assertTrue(metadataYaml.get("references") == null || metadataYaml.get("references").isNull(),
                 "References should be absent when content has none");

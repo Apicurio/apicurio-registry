@@ -195,7 +195,7 @@ export const ExplorePage: FunctionComponent<ExplorePageProps> = () => {
     };
 
     const onExportArtifacts = (format?: GetFormatQueryParameterType): void => {
-        const filename = format === "gitops-v0" ? "all-artifacts-gitops.zip" : "all-artifacts.zip";
+        const filename = format?.startsWith("gitops-") ? "all-artifacts-gitops.zip" : "all-artifacts.zip";
         admin.exportAs(filename, format).then(dref => {
             const link = document.createElement("a");
             link.href = dref.href || "";

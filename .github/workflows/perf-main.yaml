@@ -74,7 +74,7 @@ jobs:
       # /etc/docker/daemon.json with "storage-driver": "overlay2" and restarts Docker. On a runner
       # whose Docker uses the containerd image store (ubuntu-26.04), images built before that are
       # no longer visible, and the push below fails with "An image does not exist locally".
-      - uses: apicurio/apicurio-github-actions/setup-minikube@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+      - uses: apicurio/apicurio-github-actions/setup-minikube@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3
         id: minikube-setup
         continue-on-error: true
         timeout-minutes: 10
@@ -84,7 +84,7 @@ jobs:
           olm-enable: 'false'
           olm-v1-enable: 'false'
 
-      - uses: apicurio/apicurio-github-actions/setup-minikube@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+      - uses: apicurio/apicurio-github-actions/setup-minikube@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3
         if: steps.minikube-setup.outcome == 'failure'
         timeout-minutes: 10
         with:
@@ -393,7 +393,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Notify
-        uses: Apicurio/apicurio-github-actions/notify-slack@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2.4.0
+        uses: Apicurio/apicurio-github-actions/notify-slack@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
           level: general
           text: ":warning: Performance Tests (main) failed at ${{ github.sha }}"

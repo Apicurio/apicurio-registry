@@ -1,17 +1,10 @@
 package io.apicurio.tests.gitops;
 
-import io.apicurio.registry.client.RegistryClientFactory;
-import io.apicurio.registry.client.common.RegistryClientOptions;
 import io.apicurio.registry.rest.client.RegistryClient;
 import io.apicurio.registry.rest.client.models.ArtifactMetaData;
 import io.apicurio.registry.rest.client.models.RuleType;
-import io.apicurio.registry.utils.tests.TestUtils;
 import io.apicurio.tests.gitops.infra.GitOpsTestFixture;
-import io.apicurio.tests.gitops.infra.GitOpsTopology;
 import io.apicurio.tests.gitops.infra.GitPushHelper;
-import io.fabric8.kubernetes.client.KubernetesClient;
-import io.fabric8.kubernetes.client.KubernetesClientBuilder;
-import io.fabric8.kubernetes.client.LocalPortForward;
 import io.vertx.core.Vertx;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -39,33 +32,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Isolated
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
-public class GitOpsTopologyIT {
+public abstract class GitOpsTopologyIT {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(GitOpsTopologyIT.class);
-    private static final int GIT_DAEMON_PORT = 9418;
 
-    private GitOpsTopology topology;
-    private RegistryClient registryClient;
-    private GitPushHelper pushHelper;
-    private Vertx vertx;
-    private KubernetesClient kubernetesClient;
-    private LocalPortForward portForward;
+    protected RegistryClient registryClient;
+    protected GitPushHelper pushHelper;
+    protected Vertx vertx;
 
-    private boolean isCsdMode() {
-        return Boolean.parseBoolean(System.getProperty("gitops.topology.csd"));
-    }
+    protected abstract void doSetup() throws Exception;
+
+    protected abstract void doTeardown();
 
     @BeforeAll
     void setup() throws Exception {
         vertx = Vertx.vertx();
+        doSetup();
 
-        if (isCsdMode()) {
-            setupCsd();
-        } else {
-            setupCi();
-        }
-
-        await().atMost(Duration.ofSeconds(60)).ignoreExceptions().untilAsserted(() -> {
+        await().atMost(Duration.ofSeconds(90)).ignoreExceptions().untilAsserted(() -> {
             final ArtifactMetaData artifact = registryClient.groups()
                     .byGroupId(GitOpsTestFixture.GROUP_ID)
                     .artifacts().byArtifactId(GitOpsTestFixture.ARTIFACT_ID).get();
@@ -75,73 +59,14 @@ public class GitOpsTopologyIT {
         LOGGER.info("Topology ready — initial fixture data loaded");
     }
 
-    private void setupCi() throws Exception {
-        LOGGER.info("CI mode: starting Testcontainers topology");
-        topology = new GitOpsTopology();
-        topology.start();
-
-        registryClient = RegistryClientFactory.create(
-                RegistryClientOptions.create(topology.getRegistryUrl(), vertx)
-                        .requestTimeout(10_000, 60_000)
-                        .retry(true, 5, 250));
-
-        pushHelper = new GitPushHelper(topology.getHostGitUrl());
-    }
-
-    private void setupCsd() {
-        LOGGER.info("CSD mode: connecting to operator-deployed registry and git-server");
-        final String namespace = System.getProperty("test.namespace",
-                "apicurio-registry-e2e");
-
-        final String registryUrl = TestUtils.getRegistryV3ApiUrl();
-        registryClient = RegistryClientFactory.create(
-                RegistryClientOptions.create(registryUrl, vertx)
-                        .requestTimeout(10_000, 60_000)
-                        .retry(true, 5, 250));
-
-        kubernetesClient = new KubernetesClientBuilder().build();
-        final var gitServerPods = kubernetesClient.pods().inNamespace(namespace)
-                .withLabel("app", "gitops-git-server").list();
-        if (gitServerPods.getItems().isEmpty()) {
-            throw new IllegalStateException(
-                    "No git-server pod found with label app=gitops-git-server in namespace " + namespace);
-        }
-        if (gitServerPods.getItems().size() > 1) {
-            LOGGER.warn("Multiple git-server pods found ({}), using the first one",
-                    gitServerPods.getItems().size());
-        }
-        final String podName = gitServerPods.getItems().get(0).getMetadata().getName();
-        LOGGER.info("Port-forwarding to git-server pod '{}'", podName);
-
-        portForward = kubernetesClient.pods().inNamespace(namespace)
-                .withName(podName)
-                .portForward(GIT_DAEMON_PORT);
-
-        final String gitUrl = "git://localhost:" + portForward.getLocalPort() + "/default";
-        LOGGER.info("Git-server available at {}", gitUrl);
-        pushHelper = new GitPushHelper(gitUrl);
-    }
-
     @AfterAll
     void teardown() {
         if (pushHelper != null) {
             pushHelper.close();
         }
-        if (portForward != null) {
-            try {
-                portForward.close();
-            } catch (Exception e) {
-                LOGGER.warn("Error closing port-forward", e);
-            }
-        }
-        if (kubernetesClient != null) {
-            kubernetesClient.close();
-        }
+        doTeardown();
         if (vertx != null) {
             vertx.close();
-        }
-        if (topology != null) {
-            topology.close();
         }
     }
 

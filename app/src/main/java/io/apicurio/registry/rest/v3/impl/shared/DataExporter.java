@@ -2,6 +2,7 @@ package io.apicurio.registry.rest.v3.impl.shared;
 
 import io.apicurio.registry.rest.v3.impl.shared.gitops.GitOpsExportStrategy;
 import io.apicurio.registry.storage.RegistryStorage;
+import io.apicurio.registry.storage.impl.polling.format.FormatVersion;
 import io.apicurio.registry.utils.impexp.Entity;
 import io.apicurio.registry.cdi.Current;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -51,7 +52,10 @@ public class DataExporter {
 
     private ExportFormatStrategy resolveStrategy(String format) {
         if ("gitops-v0".equals(format)) {
-            return new GitOpsExportStrategy(log);
+            return new GitOpsExportStrategy(log, FormatVersion.V0);
+        }
+        if ("gitops-v1".equals(format)) {
+            return new GitOpsExportStrategy(log, FormatVersion.V1);
         }
         return new DefaultExportStrategy();
     }

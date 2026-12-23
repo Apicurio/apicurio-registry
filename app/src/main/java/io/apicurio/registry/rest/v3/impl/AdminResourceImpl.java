@@ -459,8 +459,10 @@ public class AdminResourceImpl implements AdminResource {
     @Audited
     @Authorized(style = AuthorizedStyle.None, level = AuthorizedLevel.Admin)
     public Response exportData(Boolean forBrowser, String groupId, String format) {
-        if (format != null && !"default".equals(format) && !"gitops-v0".equals(format)) {
-            throw new InvalidParameterValueException("format", "default or gitops-v0", format);
+        if (format != null && !"default".equals(format)
+                && !"gitops-v0".equals(format) && !"gitops-v1".equals(format)) {
+            throw new InvalidParameterValueException("format",
+                    "default, gitops-v0, or gitops-v1", format);
         }
 
         // If a groupId is specified, validate that the group exists (throws GroupNotFoundException -> 404)

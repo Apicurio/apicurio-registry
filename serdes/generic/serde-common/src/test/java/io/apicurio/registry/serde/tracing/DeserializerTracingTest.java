@@ -10,6 +10,7 @@ import io.apicurio.registry.resolver.data.Record;
 import io.apicurio.registry.resolver.strategy.ArtifactReference;
 import io.apicurio.registry.resolver.strategy.ArtifactReferenceResolverStrategy;
 import io.apicurio.registry.serde.AbstractDeserializer;
+import io.apicurio.registry.serde.Default4ByteIdHandler;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
@@ -27,6 +28,8 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * A payload whose schema comes from the record headers (no ID prefix) is traced like one with an ID
@@ -39,6 +42,7 @@ class DeserializerTracingTest {
     private final ArtifactReference reference = ArtifactReference.builder().globalId(42L).build();
     private StringDeserializer deserializer;
     private boolean failFirstLookup;
+    private RuntimeException lookupFailure;
 
     @BeforeEach
     void setUp() {
@@ -97,6 +101,39 @@ class DeserializerTracingTest {
         assertEquals(deserializeId, spans.get(1).getParentSpanId());
     }
 
+    /**
+     * {@code AbstractDeserializer.deserializeData} routes every failure through the
+     * {@code recoverDeserialization} hook. Only ProtobufDeserializer overrides it; Avro, JSON Schema
+     * and any deserializer written outside Registry inherit the default, which rethrows. This pins
+     * that default: the original exception must come back out unchanged and {@code serde.deserialize}
+     * must still be ERROR. A default that swallowed the failure would turn a dropped record into a
+     * successful-looking span, which no other test would catch.
+     */
+    @Test
+    void theDefaultRecoverDeserializationRethrowsAndLeavesTheDeserializeSpanInError() {
+        deserializer.getSerdeConfigurer().setIdHandler(new Default4ByteIdHandler());
+        lookupFailure = new IllegalStateException("registry unreachable");
+
+        IllegalStateException thrown = assertThrows(IllegalStateException.class,
+                () -> deserializer.deserializeData("orders", idPrefixed("hello")));
+
+        assertSame(lookupFailure, thrown,
+                "The inherited default must rethrow the original exception, not wrap or replace it");
+        List<SpanData> spans = spanExporter.getFinishedSpanItems();
+        assertEquals(List.of("serde.resolve_schema", "serde.deserialize"),
+                spans.stream().map(SpanData::getName).toList());
+        assertEquals(StatusCode.ERROR, spans.get(0).getStatus().getStatusCode());
+        assertEquals(StatusCode.ERROR, spans.get(1).getStatus().getStatusCode());
+        assertEquals(spans.get(1).getSpanContext().getSpanId(), spans.get(0).getParentSpanId());
+    }
+
+    /** {@code [0x00 magic][4-byte contentId][payload]} - the Default4ByteIdHandler wire format. */
+    private static byte[] idPrefixed(String payload) {
+        byte[] body = payload.getBytes(StandardCharsets.UTF_8);
+        return ByteBuffer.allocate(1 + Integer.BYTES + body.length)
+                .put((byte) 0x00).putInt(42).put(body).array();
+    }
+
     private static final class StringDeserializer extends AbstractDeserializer<String, String> {
         StringDeserializer(SchemaResolver<String, String> resolver) {
             super(resolver);
@@ -117,6 +154,9 @@ class DeserializerTracingTest {
         @Override
         public SchemaLookupResult<String> resolveSchemaByArtifactReference(ArtifactReference ref) {
             lookups.incrementAndGet();
+            if (lookupFailure != null) {
+                throw lookupFailure;
+            }
             if (failFirstLookup) {
                 failFirstLookup = false;
                 throw new IllegalStateException("no schema for " + ref.getGlobalId());

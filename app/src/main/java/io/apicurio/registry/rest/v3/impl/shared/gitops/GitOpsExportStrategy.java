@@ -1,6 +1,7 @@
 package io.apicurio.registry.rest.v3.impl.shared.gitops;
 
 import io.apicurio.registry.rest.v3.impl.shared.ExportFormatStrategy;
+import io.apicurio.registry.storage.impl.polling.format.FormatVersion;
 import io.apicurio.registry.utils.impexp.Entity;
 import io.apicurio.registry.utils.impexp.v3.ContentEntity;
 import org.slf4j.Logger;
@@ -18,12 +19,18 @@ public class GitOpsExportStrategy implements ExportFormatStrategy {
     private static final String SHARED_CONTENT_DIR = "content/";
 
     private final Logger log;
+    private final FormatVersion formatVersion;
     private final GitOpsEntityCollector collector = new GitOpsEntityCollector();
     private final Map<Long, String> contentIdToPath = new HashMap<>();
     private ZipOutputStream zip;
 
     public GitOpsExportStrategy(Logger log) {
+        this(log, FormatVersion.current());
+    }
+
+    public GitOpsExportStrategy(Logger log, FormatVersion formatVersion) {
         this.log = log;
+        this.formatVersion = formatVersion;
     }
 
     @Override
@@ -45,7 +52,7 @@ public class GitOpsExportStrategy implements ExportFormatStrategy {
         for (final String warning : warnings) {
             log.warn(warning);
         }
-        final GitOpsZipWriter writer = new GitOpsZipWriter(zip, collector, contentIdToPath);
+        final GitOpsZipWriter writer = new GitOpsZipWriter(zip, collector, contentIdToPath, null, formatVersion);
         writer.write();
         if (!warnings.isEmpty()) {
             writeWarningsFile(warnings);

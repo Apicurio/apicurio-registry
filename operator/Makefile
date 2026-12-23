@@ -47,7 +47,7 @@ NAMESPACE ?= default
 PACKAGE_NAME ?= apicurio-registry-3
 PACKAGE ?= $(PACKAGE_NAME).v$(LC_VERSION)
 
-PREVIOUS_PACKAGE_VERSION ?= 3.3.3
+PREVIOUS_PACKAGE_VERSION ?= 3.4.0
 PREVIOUS_PACKAGE ?= $(PACKAGE_NAME).v$(PREVIOUS_PACKAGE_VERSION)
 
 # Auto-derive channel from version (e.g., 3.2.1 -> 3.2.x, 3.3.0-snapshot -> 3.3.x)
@@ -64,6 +64,10 @@ else
   CHANNELS ?= $(CHANNEL)
   DEFAULT_CHANNEL ?= $(CHANNEL)
 endif
+
+# Comma-separated CSV names the bundle skips (spec.skips). Passed by CI for versions that would
+# otherwise have no upgrade path, see the release-operator workflow.
+SKIPS ?=
 
 BUNDLE_OPTS ?= --package $(PACKAGE_NAME) --version $(LC_VERSION) --channels=$(CHANNELS) --default-channel=$(DEFAULT_CHANNEL)
 BUNDLE_DIR ?= target/bundle/$(PACKAGE_NAME)/$(LC_VERSION)
@@ -443,6 +447,9 @@ bundle-build: install-operator-sdk install-yq ## Generate bundle metadata
 	sed -i '\|^# .*$$|d' $(BUNDLE_DIR)/bundle.Dockerfile
 	sed -i '\|^LABEL operators\.operatorframework.io\.metrics\..*$$|d' $(BUNDLE_DIR)/bundle.Dockerfile
 	sed -i 's|^FROM scratch$$|FROM scratch\n\nLABEL com.redhat.openshift.versions=v4.12|g' $(BUNDLE_DIR)/bundle.Dockerfile
+ifneq ($(SKIPS),)
+	SKIPS="$(SKIPS)" $(YQ) '.spec.skips = (strenv(SKIPS) | split(","))' -i $(BUNDLE_DIR)/manifests/$(PACKAGE_NAME).clusterserviceversion.yaml
+endif
 	# Validate
 	$(OPERATOR_SDK) bundle validate $(BUNDLE_DIR)
 
@@ -471,6 +478,12 @@ endif
 bundle: bundle-build bundle-image-build bundle-image-push ## TODO
 
 
+# Extra flags for `opm alpha render-template basic`, which pulls the bundle image to read its
+# metadata while rendering the catalog. CI sets this to `--use-http` for a local, plain-HTTP
+# test registry (localhost:5000); left empty, opm pulls over HTTPS as normal, which is what the
+# real publish to IMAGE_REGISTRY (quay.io) needs.
+OPM_RENDER_OPTS ?=
+
 .PHONY: catalog-build
 catalog-build: install-opm install-yq ## TODO
 	$(call target_dir,$(CATALOG_TARGET_DIR))
@@ -480,7 +493,7 @@ catalog-build: install-opm install-yq ## TODO
 	YQ=$(YQ) bash scripts/catalog-channels.sh $(CATALOG_TARGET_DIR)/catalog.template.yaml $(CHANNEL)
 	cat $(CATALOG_TARGET_DIR)/catalog.template.yaml | envsubst >$(CATALOG_TARGET_DIR)/catalog.yaml
 	# Build
-	cd $(CATALOG_TARGET_DIR) && $(OPM) alpha render-template basic catalog.yaml --output=yaml >configs/index.yaml
+	cd $(CATALOG_TARGET_DIR) && $(OPM) alpha render-template basic catalog.yaml --output=yaml $(OPM_RENDER_OPTS) >configs/index.yaml
 	cd $(CATALOG_TARGET_DIR) && $(OPM) generate dockerfile configs
 	# Workaround for Docker error: FromAsCasing: 'as' and 'FROM' keywords' casing do not match (line 3)
 	sed -i 's|^FROM \(.*\) as builder$$|FROM \1 AS builder|g' $(CATALOG_TARGET_DIR)/configs.Dockerfile

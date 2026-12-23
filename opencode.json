@@ -1,14 +1,12 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "github-copilot/claude-sonnet-5",
-  "small_model": "github-copilot/claude-haiku-4.5",
-  "agent": {
+  "model": "github-copilot/claude-sonnet-5.5",
+  "agents": {
     "plan": {
-      "model": "github-copilot/claude-opus-5",
-      "variant": "high"
+      "model": "github-copilot/claude-opus-5.5#high"
     },
-    "build": {
-      "model": "github-copilot/claude-sonnet-5"
+    "explore": {
+      "model": "github-copilot/claude-haiku-5.5"
     }
   }
 }

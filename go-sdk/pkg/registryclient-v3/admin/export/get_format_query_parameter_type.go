@@ -9,10 +9,11 @@ type GetFormatQueryParameterType int
 const (
 	DEFAULT_GETFORMATQUERYPARAMETERTYPE GetFormatQueryParameterType = iota
 	GITOPSV0_GETFORMATQUERYPARAMETERTYPE
+	GITOPSV1_GETFORMATQUERYPARAMETERTYPE
 )
 
 func (i GetFormatQueryParameterType) String() string {
-	return []string{"default", "gitops-v0"}[i]
+	return []string{"default", "gitops-v0", "gitops-v1"}[i]
 }
 
 func ParseGetFormatQueryParameterType(v string) (any, error) {
@@ -22,6 +23,8 @@ func ParseGetFormatQueryParameterType(v string) (any, error) {
 		result = DEFAULT_GETFORMATQUERYPARAMETERTYPE
 	case "gitops-v0":
 		result = GITOPSV0_GETFORMATQUERYPARAMETERTYPE
+	case "gitops-v1":
+		result = GITOPSV1_GETFORMATQUERYPARAMETERTYPE
 	default:
 		return nil, nil
 	}

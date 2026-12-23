@@ -103,7 +103,7 @@ public class GitOpsExportRoundTripTest extends AbstractResourceTestBase {
 
         final Registry registry = YAML_MAPPER.readValue(
                 getExportedEntries().get("registry.registry.yaml"), Registry.class);
-        Assertions.assertEquals("registry-v0", registry.getType());
+        Assertions.assertEquals("registry-v1", registry.getType());
         Assertions.assertEquals("main", registry.getRegistryId());
         Assertions.assertNotNull(registry.getGlobalRules());
         Assertions.assertEquals(1, registry.getGlobalRules().size());
@@ -118,7 +118,7 @@ public class GitOpsExportRoundTripTest extends AbstractResourceTestBase {
         Assertions.assertTrue(getExportedEntries().containsKey(groupYamlPath));
 
         final Group group = YAML_MAPPER.readValue(getExportedEntries().get(groupYamlPath), Group.class);
-        Assertions.assertEquals("group-v0", group.getType());
+        Assertions.assertEquals("group-v1", group.getType());
         Assertions.assertEquals(GROUP_ID, group.getGroupId());
         Assertions.assertEquals("A test group for GitOps export", group.getDescription());
         Assertions.assertNotNull(group.getRules());
@@ -131,7 +131,7 @@ public class GitOpsExportRoundTripTest extends AbstractResourceTestBase {
     @Test
     public void testArtifactMetadata() throws Exception {
         final Artifact artifact = readArtifactYaml();
-        Assertions.assertEquals("artifact-v0", artifact.getType());
+        Assertions.assertEquals("artifact-v1", artifact.getType());
         Assertions.assertEquals(GROUP_ID, artifact.getGroupId());
         Assertions.assertEquals(ARTIFACT_ID, artifact.getArtifactId());
         Assertions.assertEquals(ArtifactType.AVRO, artifact.getArtifactType());
@@ -237,6 +237,55 @@ public class GitOpsExportRoundTripTest extends AbstractResourceTestBase {
     }
 
     @Test
+    public void testGitOpsV0ExportProducesV0Types() throws Exception {
+        getExportedEntries();
+        final Map<String, byte[]> v0Entries = exportAndReadZip("gitops-v0");
+        final Registry registry = YAML_MAPPER.readValue(
+                v0Entries.get("registry.registry.yaml"), Registry.class);
+        Assertions.assertEquals("registry-v0", registry.getType(),
+                "gitops-v0 export must produce v0 type strings for registry");
+
+        final String groupYamlPath = GROUP_ID + "/" + GROUP_ID + ".registry.yaml";
+        final Group group = YAML_MAPPER.readValue(v0Entries.get(groupYamlPath), Group.class);
+        Assertions.assertEquals("group-v0", group.getType(),
+                "gitops-v0 export must produce v0 type strings for group");
+
+        final String artifactPath = GROUP_ID + "/" + ARTIFACT_ID + "/" + ARTIFACT_ID + ".registry.yaml";
+        final Artifact artifact = YAML_MAPPER.readValue(v0Entries.get(artifactPath), Artifact.class);
+        Assertions.assertEquals("artifact-v0", artifact.getType(),
+                "gitops-v0 export must produce v0 type strings for artifact");
+    }
+
+    @Test
+    public void testGitOpsV1ExportProducesV1Types() throws Exception {
+        getExportedEntries();
+        final Map<String, byte[]> v1Entries = exportAndReadZip("gitops-v1");
+        final Registry registry = YAML_MAPPER.readValue(
+                v1Entries.get("registry.registry.yaml"), Registry.class);
+        Assertions.assertEquals("registry-v1", registry.getType(),
+                "gitops-v1 export must produce v1 type strings for registry");
+
+        final String groupYamlPath = GROUP_ID + "/" + GROUP_ID + ".registry.yaml";
+        final Group group = YAML_MAPPER.readValue(v1Entries.get(groupYamlPath), Group.class);
+        Assertions.assertEquals("group-v1", group.getType(),
+                "gitops-v1 export must produce v1 type strings for group");
+
+        final String artifactPath = GROUP_ID + "/" + ARTIFACT_ID + "/" + ARTIFACT_ID + ".registry.yaml";
+        final Artifact artifact = YAML_MAPPER.readValue(v1Entries.get(artifactPath), Artifact.class);
+        Assertions.assertEquals("artifact-v1", artifact.getType(),
+                "gitops-v1 export must produce v1 type strings for artifact");
+    }
+
+    @Test
+    public void testGitOpsV1FormatAccepted() {
+        given().when()
+                .queryParam("format", "gitops-v1")
+                .get("/registry/v3/admin/export")
+                .then()
+                .statusCode(200);
+    }
+
+    @Test
     public void testInvalidFormatReturnsBadRequest() {
         given().when()
                 .queryParam("format", "invalid-format")
@@ -268,8 +317,12 @@ public class GitOpsExportRoundTripTest extends AbstractResourceTestBase {
     }
 
     private Map<String, byte[]> exportAndReadZip() throws IOException {
+        return exportAndReadZip("gitops-v1");
+    }
+
+    private Map<String, byte[]> exportAndReadZip(String format) throws IOException {
         final String href = given().when()
-                .queryParam("format", "gitops-v0")
+                .queryParam("format", format)
                 .accept(CT_JSON)
                 .get("/registry/v3/admin/export")
                 .then()

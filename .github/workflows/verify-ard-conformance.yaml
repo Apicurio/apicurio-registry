@@ -25,6 +25,7 @@ on:
 
 permissions:
   contents: read
+  actions: read  # load-docker-image's artifact lookup lists this run's own artifacts
 
 env:
   # ards-project/ard-spec main @ 2026-09-12 (PR #85); spec/ard.md states "Version: v0.91".
@@ -54,12 +55,9 @@ jobs:
 
       - name: Load Registry image for this commit
         if: inputs.image-tag != ''
-        uses: apicurio/apicurio-github-actions/load-docker-image@bd19cbe33797325a571cd7ffd58f639b62e128a2 # v2
+        uses: apicurio/apicurio-github-actions/load-docker-image@510645ad04a4cd64c6e6f14390b60b628ac51ce8 # v3.0.0
         with:
-          artifact-name: apicurio-registry-${{ inputs.image-tag }}.tar
-          image-file: /tmp/apicurio-registry-${{ inputs.image-tag }}.tar
-          image-name: apicurio/apicurio-registry
-          tag: ${{ inputs.image-tag }}
+          images: apicurio/apicurio-registry:${{ inputs.image-tag }}
 
       - name: Start Registry with AI Catalog and ARD enabled
         env:

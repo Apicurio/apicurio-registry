@@ -1,0 +1,9 @@
+$type: artifact-v1
+registryIds: [test]
+groupId: default
+artifactId: gadget
+artifactType: AVRO
+versions:
+  - version: "1"
+    state: ENABLED
+    content: ./content/gadget-source.avsc

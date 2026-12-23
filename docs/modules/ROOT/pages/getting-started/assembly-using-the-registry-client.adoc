@@ -167,6 +167,8 @@ You configure the client by calling methods on a `RegistryClientOptions` instanc
 |Configure TLS trust for a registry served over HTTPS with custom certificates.
 |`enableOpenTelemetry()`
 |Enable OpenTelemetry trace context propagation.
+|`enableCookies()`
+|Keep the cookies that {registry}, or a proxy in front of it, sets in memory, and send them back on later requests from the same client. Use this option when a load balancer uses cookie-based sticky routing to keep a client on one replica. Both the Vert.x and the JDK HTTP clients support this option. A custom Vert.x client that is already a `WebClientSession` uses its own cookie store instead.
 |===
 
 **Retry configuration**

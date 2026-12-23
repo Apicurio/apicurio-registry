@@ -33,6 +33,7 @@ import io.apicurio.registry.utils.impexp.v3.ArtifactRuleEntity;
 import io.apicurio.registry.utils.impexp.v3.ArtifactVersionEntity;
 import io.apicurio.registry.utils.impexp.v3.BranchEntity;
 import io.apicurio.registry.model.BranchId;
+import io.apicurio.registry.model.GroupId;
 import io.apicurio.registry.utils.impexp.v3.ContentEntity;
 import io.apicurio.registry.utils.impexp.v3.GlobalRuleEntity;
 import io.apicurio.registry.utils.impexp.v3.GroupEntity;
@@ -58,6 +59,8 @@ import java.util.stream.Collectors;
  * commitChange, getPreviousMarker) and provide the registry ID and commit time.
  */
 public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMarker> implements PollingDataSourceManager<MARKER> {
+
+    private static final String DEFAULT_GROUP_ID = "default";
 
     @Inject
     Logger log;
@@ -176,6 +179,14 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
             processGlobalRules(state);
             processPeers(state);
 
+            for (PollingDataFile groupFile : state.fromTypeIndex(Type.GROUP)) {
+                Group group = groupFile.getEntityUnchecked();
+                if (group.getGroupId() == null || new GroupId(group.getGroupId()).isDefaultGroup()) {
+                    state.recordError(groupFile,
+                            "The default group is implicit and can't be configured; remove this file, and use global rules in the registry file for rules that apply to it.");
+                }
+            }
+
             for (PollingDataFile file : state.fromTypeIndex(Type.ARTIFACT)) {
                 Artifact artifact = file.getEntityUnchecked();
 
@@ -183,6 +194,10 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
                     log.debug("Ignoring artifact {} (registryIds {} does not include {})",
                             artifact.getArtifactId(), artifact.getRegistryIds(), pollingConfig.getRegistryId());
                     continue;
+                }
+
+                if (artifact.getGroupId() == null || artifact.getGroupId().isBlank()) {
+                    artifact.setGroupId(DEFAULT_GROUP_ID);
                 }
 
                 if (state.checkArtifactConflict(artifact.getGroupId(), artifact.getArtifactId(), file.getSourceId())) {
@@ -336,31 +351,44 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
 
     private void importArtifactMetadata(ProcessingState state, PollingDataFile artifactFile,
                                        Artifact artifact, AtomicBoolean artifactImported) {
-        if (artifact.getArtifactType() == null) {
+        if (artifact.getArtifactType() == null || artifact.getArtifactType().isBlank()) {
             state.recordError(artifactFile,
-                    "Versionless artifact '%s:%s' must specify artifactType explicitly.",
+                    "Versionless artifact '%s:%s' must specify artifactType explicitly: artifactType is required when there are no versions.",
                     artifact.getGroupId(), artifact.getArtifactId());
+            return;
+        }
+        String validatedType;
+        try {
+            validatedType = utils.determineArtifactType(null, artifact.getArtifactType());
+        } catch (Exception ex) {
+            state.recordError(artifactFile, "Artifact '%s' has invalid artifactType '%s': %s",
+                    artifact.getArtifactId(), artifact.getArtifactType(), ex.getMessage());
             return;
         }
         ArtifactEntity artifactEntity = new ArtifactEntity();
         artifactEntity.groupId = artifact.getGroupId();
         artifactEntity.artifactId = artifact.getArtifactId();
-        artifactEntity.artifactType = artifact.getArtifactType();
+        artifactEntity.artifactType = validatedType;
         artifactEntity.name = artifact.getName();
         artifactEntity.description = artifact.getDescription();
         artifactEntity.labels = withSourceLabel(artifact.getLabels(), artifactFile.getSourceId());
         artifactEntity.owner = artifact.getOwner();
         artifactEntity.createdOn = TimestampParser.parse(artifact.getCreatedOn(), state.getCommitTime());
         artifactEntity.modifiedOn = TimestampParser.parse(artifact.getModifiedOn(), state.getCommitTime());
-        state.getStorage().importArtifact(artifactEntity);
-        state.incrementArtifactCount();
-        artifactImported.set(true);
+        try {
+            state.getStorage().importArtifact(artifactEntity);
+            state.incrementArtifactCount();
+            artifactImported.set(true);
+        } catch (Exception ex) {
+            state.recordError(artifactFile, "Could not import artifact '%s': %s",
+                    artifact.getArtifactId(), ex.getMessage());
+        }
     }
 
     private void importVersion(ProcessingState state, PollingDataFile artifactFile, Artifact artifact,
             Version version, int i, String yamlArtifactType, AtomicBoolean artifactImported,
             List<String> publishedVersions) {
-        final VersionContentResult result = processVersionContent(state, artifactFile, version,
+        final VersionContentResult result = processVersionContent(state, artifactFile, artifact, version,
                 yamlArtifactType);
         if (result == null) {
             state.recordError(artifactFile, "Could not import content for artifact version %s.",
@@ -406,6 +434,9 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
         if (version.getGlobalId() != null) {
             e.globalId = version.getGlobalId();
         } else if (pollingConfig.isDeterministicIdGenerationEnabled()) {
+            // See DeterministicIdGenerator's Javadoc: these coordinates are what serializers'
+            // embedded IDs resolve against in production. Don't change what's hashed here
+            // without a versioned ID scheme and a migration path.
             e.globalId = DeterministicIdGenerator.globalId(
                     artifact.getGroupId(), artifact.getArtifactId(), version.getVersion());
         } else {
@@ -472,6 +503,14 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
     }
 
     private Group processGroupRef(ProcessingState state, String groupName) {
+        final boolean isDefault = groupName == null || new GroupId(groupName).isDefaultGroup();
+        if (isDefault) {
+            // The default group is implicit; no physical group metadata file is allowed.
+            Group defaultGroup = new Group();
+            defaultGroup.setGroupId(DEFAULT_GROUP_ID);
+            return defaultGroup;
+        }
+
         var groupFiles = state.fromTypeIndex(Type.GROUP).stream().filter(f -> {
             Group group = f.getEntityUnchecked();
             return matchesRegistryId(group.getRegistryIds()) && groupName.equals(group.getGroupId());
@@ -528,7 +567,7 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
      * @return the content result with contentId and resolved artifact type, or null on failure
      */
     private VersionContentResult processVersionContent(ProcessingState state, PollingDataFile artifactFile,
-                                                       Version version, String artifactType) {
+                                                       Artifact artifact, Version version, String artifactType) {
         String contentPath = version.getContent();
         String contentMetadataPath = version.getContentMetadata();
 
@@ -556,12 +595,27 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
             return null;
         }
 
+        if (data.bytes().length == 0) {
+            state.recordError(dataFile, "Empty content is not allowed for artifact version '%s'",
+                    artifact.getGroupId() + ":" + artifact.getArtifactId() + ":" + version.getVersion());
+            return null;
+        }
+
         try {
             String contentType = detectContentType(dataFile.getPath(), ContentTypes.APPLICATION_JSON);
 
-            // Only convert YAML to JSON for file types that should be stored as JSON
-            // (e.g., .avsc, .json, or files with no YAML extension).
-            // Preserve YAML content as-is for .yaml/.yml files to avoid lossy conversion.
+            // Convert YAML to JSON only for content written in genuine YAML syntax that isn't
+            // already JSON-object- or XML-shaped: isParsableYaml() rejects anything starting with
+            // `{` or `<`, so most .avsc/.json files (and .yaml/.yml files that happen to contain
+            // a JSON object) are hashed as committed, not converted.
+            //
+            // COMPATIBILITY WARNING: `data` after this point is what contentId/contentHash are
+            // computed from (see resolveContentId() below), not the source file's own bytes.
+            // yamlToJson()'s byte-for-byte output is not a stable hashing contract -- it depends
+            // on the Jackson/SnakeYAML versions in use, and a dependency bump that changes its
+            // formatting silently changes contentId for everyone already relying on it. See
+            // "Deterministic ID stability" in docs/dev/compatibility.md before touching this, or
+            // before bumping either library.
             if (!ContentTypes.APPLICATION_YAML.equals(contentType)
                     && ContentTypeUtil.isParsableYaml(data)) {
                 data = ContentTypeUtil.yamlToJson(data);
@@ -628,6 +682,15 @@ public abstract class AbstractPollingDataSourceManager<MARKER extends SourceMark
         }
     }
 
+    /**
+     * Resolves the {@code contentId} to store: an explicit one from the metadata file if given,
+     * otherwise a generated one. {@code data} here is already the post-{@code yamlToJson()}
+     * bytes for content written in genuine YAML syntax that isn't already JSON-object- or
+     * XML-shaped (see the call site in {@link #processVersionContent}); most schema files (JSON
+     * objects) are unaffected and reach this method as committed. Either way, changing what
+     * reaches this method changes the generated contentId. See DeterministicIdGenerator's
+     * Javadoc and "Deterministic ID stability" in docs/dev/compatibility.md.
+     */
     private Long resolveContentId(ProcessingState state, PollingDataFile dataFile,
                                   Content contentMetadata, ContentHandle data) {
         if (contentMetadata != null && contentMetadata.getContentId() != null) {

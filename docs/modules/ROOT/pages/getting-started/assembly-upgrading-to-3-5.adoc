@@ -1,0 +1,31 @@
+include::{mod-loc}shared/all-attributes.adoc[]
+
+[id="upgrading-to-3-5_{context}"]
+= Upgrading to {registry} 3.5
+
+:_mod-docs-content-type: ASSEMBLY
+
+[role="_abstract"]
+{registry} 3.5 upgrades in place from 3.4.x and earlier 3.x versions. Most deployments need no changes, but some changes in this version can affect your clients.
+Review this page before you upgrade, together with the release notes.
+
+For the general upgrade procedure, backups, and rollbacks, see the versioning and support policy in Additional resources.
+
+[role="_additional-resources"]
+.Additional resources
+* xref:getting-started/assembly-versioning-support-policy.adoc[]
+
+
+// ref-upgrading-to-3-5-clients
+[id="upgrading-to-3-5-clients_{context}"]
+== Changes for client applications in {registry} 3.5
+
+:_mod-docs-content-type: REFERENCE
+
+[role="_abstract"]
+{registry} 3.5 changes the following existing behavior that client applications can observe.
+
+Conditional requests with opaque ETags::
+With HTTP caching and opaque ETags enabled, the default in the `prod` profile, a request whose `If-None-Match` header carries the ETag of the current content now returns HTTP 304 Not Modified.
+Before 3.5, such requests always returned HTTP 200 with the full content, because the header was compared with the unhashed ETag (link:https://github.com/Apicurio/apicurio-registry/issues/11207[#11207]).
+Usage telemetry does not record HTTP 304 responses until link:https://github.com/Apicurio/apicurio-registry/issues/11528[#11528] is fixed, so a client that revalidates its cached copy can look inactive.

@@ -4,7 +4,7 @@
 - **Decision date:** 2026-11-17.
 - **Author:** Apicurio Registry maintainers.
 - **Tracking:** [#11183](https://github.com/Apicurio/apicurio-registry/issues/11183),
-  [#11207](https://github.com/Apicurio/apicurio-registry/issues/11207).
+  [#11207](https://github.com/Apicurio/apicurio-registry/issues/11207) (fixed).
 - **Scope:** How the v3 REST API lets a reverse proxy cache (Varnish in the example) keep responses:
   cacheability levels, the headers, ETags and conditional requests, invalidation, and correctness with
   several replicas and with polling storage. Not covered: the serdes' client-side schema caches
@@ -74,9 +74,7 @@ staleness for `MODERATE` and correctness relying on immutability for `HIGH`.
 ### Conditional requests
 
 A cache revalidating a stale `MODERATE` entry sends `If-None-Match`; an unchanged response is a 304
-with no body. In the `prod` profile this never matches today: the registry sends the hashed ETag but
-compares with the unhashed one, so revalidation always downloads the content again
-([#11207](https://github.com/Apicurio/apicurio-registry/issues/11207)). Results stay correct.
+with no body. With opaque ETags, `If-None-Match` is compared with the hashed ETag that was sent.
 
 ## Configuration
 
@@ -106,11 +104,9 @@ compares with the unhashed one, so revalidation always downloads the content aga
 1. No invalidation: deletes, imports, restores and GitOps changes need a manual purge of the affected
    coordinate URLs and, on GitOps and KubernetesOps, global-ID URLs
    ([#11183](https://github.com/Apicurio/apicurio-registry/issues/11183)).
-2. Conditional requests never match with opaque ETags
-   ([#11207](https://github.com/Apicurio/apicurio-registry/issues/11207)).
-3. Only content and reference endpoints are cacheable; metadata, search and lists are not.
-4. `Vary: Authorization` makes per-caller entries; there is no shared caching of authorized content.
-5. The default TTLs are not based on measurements yet.
+2. Only content and reference endpoints are cacheable; metadata, search and lists are not.
+3. `Vary: Authorization` makes per-caller entries; there is no shared caching of authorized content.
+4. The default TTLs are not based on measurements yet.
 
 ## Alternatives
 
@@ -125,15 +121,14 @@ compares with the unhashed one, so revalidation always downloads the content aga
 
 - **Benefits:** most reads answered without the registry; content IDs and hashes cacheable for ever; staleness bounded
   and explicit for moving targets; works with any number of replicas.
-- **Costs:** a cache to run and configure; deletes need purges; revalidation savings lost in `prod`
-  until #11207 is fixed.
+- **Costs:** a cache to run and configure; deletes need purges.
 
 ## Example and verification
 
 - **Example:** [`examples/http-caching`](../examples/http-caching/): `./demo.sh` checks the levels and
   headers, hits, misses and 304s, that writes and 404s are not cached, the stale content after a delete
   and recreate (and the purge that fixes it), and two KafkaSQL replicas in `prod` behind one Varnish
-  (same ETags, the 304 issue, `branch=latest` bounded by the TTL); then the 93-check per-endpoint suite.
+  (same ETags, 304s, `branch=latest` bounded by the TTL); then the 93-check per-endpoint suite.
   CI runs it.
 - **User documentation:** the [HTTP caching README](../app/src/main/java/io/apicurio/registry/rest/cache/README.md).
 
@@ -149,3 +144,4 @@ compares with the unhashed one, so revalidation always downloads the content aga
 |---|---|
 | HTTP caching phases 1 and 2 | Strategies, ETags, Varnish example and suite |
 | This ADR | First written record; the example extended to replicas and staleness |
+| [#11532](https://github.com/Apicurio/apicurio-registry/pull/11532) | Fixed: with opaque ETags, `If-None-Match` is compared with the hashed ETag, so conditional requests get 304 in `prod` (#11207) |

@@ -95,11 +95,8 @@ Varnish that sends each request to the next replica ([`varnish/cluster.vcl`](var
 
 - a write to replica A reaches replica B through the journal;
 - both give **the same ETag** (in `prod` the ETag is a hash of the same inputs on every replica), so
-  any replica could revalidate an entry another one filled;
-- but a conditional request gets `200`, not `304`, even on the replica that issued the ETag: in
-  `prod` the registry compares `If-None-Match` with the unhashed value
-  ([#11207](https://github.com/Apicurio/apicurio-registry/issues/11207)). Revalidation still gives the
-  right content, just without saving the download;
+  any replica can revalidate an entry another one filled;
+- a conditional request with that ETag gets `304` from either replica;
 - `branch=latest` is served from the cache after a new version, until the entry expires (5 seconds
   here, 30 by default), then the new version: staleness is bounded by the `MODERATE` TTL.
 
@@ -166,5 +163,4 @@ registry on 8080).
 |---|---|
 | Every request is a `MISS` | Check the registry sends `Surrogate-Control` (`curl -I localhost:8080/apis/registry/v3/ids/globalIds/1`); HTTP caching is off by default |
 | Old content after a delete | Purge the URL (#11183) |
-| Never a `304` in production | Known issue (#11207); content is still correct |
 | `test/run-tests.sh` fails at "Setting Up Test Data" | It needs opaque ETags off, and `REGISTRY_MANAGEMENT_URL` when ports are changed |

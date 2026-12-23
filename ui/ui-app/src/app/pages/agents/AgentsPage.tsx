@@ -56,6 +56,7 @@ import {
     FederatedSearchSource
 } from "@sdk/lib/generated-client/models";
 import { isErrorStatus } from "@utils/rest.utils.ts";
+import { peerErrorMessage } from "@app/pages/peers/peerValidation.ts";
 
 const EMPTY_RESULTS: AgentSearchResults = {
     agents: [],
@@ -94,6 +95,18 @@ const toShownAgent = (agent: FederatedAgentSearchResult): ShownAgent => {
         createdOn: agent.createdOn || undefined,
         owner: agent.owner || undefined
     };
+};
+
+/**
+ * Whether a URL is an http or https address. An agent from a remote registry is only linked when it is.
+ */
+const isWebUrl = (url: string): boolean => {
+    try {
+        const protocol = new URL(url).protocol;
+        return protocol === "http:" || protocol === "https:";
+    } catch {
+        return false;
+    }
 };
 
 const CAPABILITY_OPTIONS = [
@@ -154,7 +167,7 @@ export const AgentsPage: FunctionComponent<PageProperties> = () => {
         } catch (error) {
             if (remote && isErrorStatus(error, 409)) {
                 // Federation is not enabled, or too many peers are: say why and show this registry's agents.
-                setRemoteProblem((error as any)?.detail || "Remote registries could not be searched.");
+                setRemoteProblem(peerErrorMessage(error, "Remote registries could not be searched."));
                 setIncludeRemote(false);
                 await search(filters, paging, false);
                 return;
@@ -276,10 +289,15 @@ export const AgentsPage: FunctionComponent<PageProperties> = () => {
 
                     {primaryInterface?.url && (
                         <div className="agent-url">
-                            <a href={primaryInterface.url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}>
-                                {primaryInterface.url}
-                                <ExternalLinkAltIcon className="external-icon" />
-                            </a>
+                            {/* The URL of a remote agent comes from another registry, so only a web address is a link. */}
+                            {!isRemote || isWebUrl(primaryInterface.url) ? (
+                                <a href={primaryInterface.url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}>
+                                    {primaryInterface.url}
+                                    <ExternalLinkAltIcon className="external-icon" />
+                                </a>
+                            ) : (
+                                <span className="agent-url-text" data-testid="agent-url-text">{primaryInterface.url}</span>
+                            )}
                             {primaryInterface.protocolBinding && (
                                 <Label color="teal" isCompact className="agent-protocol-binding">
                                     {primaryInterface.protocolBinding}

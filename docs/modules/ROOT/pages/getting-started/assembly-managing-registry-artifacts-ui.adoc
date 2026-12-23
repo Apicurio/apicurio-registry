@@ -774,7 +774,7 @@ IMPORTANT: This feature is experimental and subject to backwards-incompatible ch
 .Prerequisites
 
 * {registry} runs with `apicurio.features.experimental.enabled=true` and `apicurio.federation.enabled=true`. When federation is not enabled, the tab shows *Federation is not enabled*.
-* You are an administrator. The web console shows the *Remote registries* tab only to administrators.
+* You are an administrator, and the *Agents* tab is available, as described in xref:browsing-agent-cards-using-console_{context}[Browsing and registering agent cards using the {registry} web console]. The web console shows the *Remote registries* tab only to administrators, and only when it shows the *Agents* tab, because federation covers only agent search.
 * To add, edit, or remove peers, the web console is not in read-only mode.
 
 .Procedure
@@ -824,7 +824,7 @@ The tab searches this registry and every enabled peer with the same name, skill,
 +
 Only an administrator sees the peer IDs and the failure reasons. Other users see the peers as `peer-1`, `peer-2`, and so on, without a reason.
 
-. To open the `AGENT_CARD` artifact of an agent from this registry, click its card. The card of an agent from a peer does not open, because the artifact is stored in the peer.
+. To open the `AGENT_CARD` artifact of an agent from this registry, click its card. The card of an agent from a peer does not open, because the artifact is stored in the peer. The URL on the card of an agent from a peer is a link only when it is an `http` or `https` address. Any other URL is shown as text.
 
 .Verification
 

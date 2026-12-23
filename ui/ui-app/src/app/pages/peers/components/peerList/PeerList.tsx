@@ -62,6 +62,7 @@ export const PeerList: FunctionComponent<PeerListProps> = (props: PeerListProps)
                         <Th>URL</Th>
                         <Th>Federated search</Th>
                         <Th>Credential reference</Th>
+                        { props.isReadOnly ? null : <Th screenReaderText="Actions" /> }
                     </Tr>
                 </Thead>
                 <Tbody>

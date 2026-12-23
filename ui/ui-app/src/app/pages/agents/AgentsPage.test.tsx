@@ -191,19 +191,57 @@ describe("AgentsPage across registries", () => {
 
     it("says why remote registries could not be searched and shows this registry's agents", async () => {
         agentMock.searchAgents.mockResolvedValue(localOnly);
+        // The server puts the name of its exception class in front of the detail.
         agentMock.searchFederatedAgents.mockRejectedValue({
             responseStatusCode: 409,
-            detail: "Federation is not enabled on this registry instance."
+            detail: "ConflictException: Federation is not enabled on this registry instance."
         });
         await renderPage();
 
         includeRemoteRegistries();
 
-        expect(await screen.findByTestId("remote-problem"))
-            .toHaveTextContent("Federation is not enabled on this registry instance.");
+        const problem = await screen.findByTestId("remote-problem");
+        expect(problem).toHaveTextContent("Federation is not enabled on this registry instance.");
+        expect(problem).not.toHaveTextContent("ConflictException");
         await waitFor(() => expect(agentMock.searchAgents).toHaveBeenCalledTimes(2));
         expect(screen.getByTestId("agent-card-local-mine")).toBeInTheDocument();
         expect(screen.getByTestId("include-remote-registries")).not.toBeChecked();
         expect(screen.queryByTestId("federated-sources")).not.toBeInTheDocument();
+    });
+
+    it("links the URL of a remote agent only when it is a web address", async () => {
+        const withUrl = (source: string, artifactId: string, url: string) => ({
+            source, groupId: "g", artifactId, name: artifactId,
+            supportedInterfaces: [{ url, protocolBinding: "JSONRPC" }]
+        });
+        agentMock.searchAgents.mockResolvedValue(localOnly);
+        agentMock.searchFederatedAgents.mockResolvedValue({
+            agents: [
+                withUrl("local", "local-grpc", "grpc://agents.internal:50051"),
+                withUrl("eu-west", "web", "https://agents.eu.example.com/a2a"),
+                withUrl("eu-west", "script", "javascript:alert(document.cookie)"),
+                withUrl("eu-west", "grpc", "grpc://agents.eu.example.com:50051")
+            ],
+            sources: [
+                { source: "local", outcome: "ok", count: 1, truncated: false },
+                { source: "eu-west", outcome: "ok", count: 3, truncated: false }
+            ]
+        });
+        await renderPage();
+
+        includeRemoteRegistries();
+
+        const card = async (testId: string) => within(await screen.findByTestId(testId));
+        expect((await card("agent-card-eu-west-web")).getByRole("link"))
+            .toHaveAttribute("href", "https://agents.eu.example.com/a2a");
+        const script = await card("agent-card-eu-west-script");
+        expect(script.queryByRole("link")).not.toBeInTheDocument();
+        expect(script.getByTestId("agent-url-text")).toHaveTextContent("javascript:alert(document.cookie)");
+        const grpc = await card("agent-card-eu-west-grpc");
+        expect(grpc.queryByRole("link")).not.toBeInTheDocument();
+        expect(grpc.getByTestId("agent-url-text")).toHaveTextContent("grpc://agents.eu.example.com:50051");
+        // An agent of this registry keeps its link whatever the URL is, as before.
+        expect((await card("agent-card-local-local-grpc")).getByRole("link"))
+            .toHaveAttribute("href", "grpc://agents.internal:50051");
     });
 });

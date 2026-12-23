@@ -48,7 +48,8 @@
     margin-bottom: 12px;
 }
 
-.agent-card .agent-url a {
+.agent-card .agent-url a,
+.agent-card .agent-url .agent-url-text {
     font-family: var(--pf-t--global--font--family--mono);
     font-size: 12px;
     color: var(--pf-t--global--color--link--default);

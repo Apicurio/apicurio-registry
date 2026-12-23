@@ -63,6 +63,18 @@ describe("PeerList", () => {
         render(list(true));
 
         expect(screen.queryByLabelText("Kebab toggle")).not.toBeInTheDocument();
+        expect(screen.getAllByRole("columnheader")).toHaveLength(4);
+        expect(screen.queryByRole("columnheader", { name: "Actions" })).not.toBeInTheDocument();
+        expect(within(screen.getByTestId("peer-row-eu-west")).getAllByRole("cell")).toHaveLength(4);
+    });
+
+    it("has a header for the actions column so that every row cell has one", () => {
+        render(list(false));
+
+        const headers = screen.getAllByRole("columnheader");
+        expect(headers).toHaveLength(5);
+        expect(headers[4]).toHaveAccessibleName("Actions");
+        expect(within(screen.getByTestId("peer-row-eu-west")).getAllByRole("cell")).toHaveLength(5);
     });
 
     it("edits the peer chosen from its row menu", () => {

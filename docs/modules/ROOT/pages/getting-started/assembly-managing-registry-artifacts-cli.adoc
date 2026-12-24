@@ -54,12 +54,20 @@ On Linux and macOS:
 $ unzip apicurio-registry-cli-VERSION-linux-x86_64.zip -d ~/apicurio-cli
 ----
 +
-On Windows:
+On Windows (Command Prompt):
 +
 [source,subs="+quotes"]
 ----
 > mkdir %USERPROFILE%\apicurio-cli
 > tar -xf apicurio-registry-cli-VERSION-windows-x86_64.zip -C %USERPROFILE%\apicurio-cli
+----
++
+On Windows (PowerShell):
++
+[source,subs="+quotes"]
+----
+> mkdir $env:USERPROFILE\apicurio-cli
+> tar -xf apicurio-registry-cli-VERSION-windows-x86_64.zip -C $env:USERPROFILE\apicurio-cli
 ----
 . Install the CLI for the current user:
 +
@@ -71,12 +79,20 @@ $ cd ~/apicurio-cli
 $ ./acr install
 ----
 +
-On Windows:
+On Windows (Command Prompt):
 +
 [source,subs="+quotes"]
 ----
 > cd %USERPROFILE%\apicurio-cli
-> acr.cmd install
+> .\acr.cmd install
+----
++
+On Windows (PowerShell):
++
+[source,subs="+quotes"]
+----
+> cd $env:USERPROFILE\apicurio-cli
+> .\acr.cmd install
 ----
 +
 This command copies the CLI files to `$HOME/.apicurio/apicurio-registry-cli`, creates symbolic links in `$HOME/bin`, updates your `~/.bashrc` file (Linux) or `~/.zshrc` file (macOS), and configures shell completions.

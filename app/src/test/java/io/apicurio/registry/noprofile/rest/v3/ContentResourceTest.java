@@ -13,6 +13,9 @@ import java.util.Collections;
 import java.util.List;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.not;
 
 @QuarkusTest
 public class ContentResourceTest extends AbstractResourceTestBase {
@@ -166,6 +169,35 @@ public class ContentResourceTest extends AbstractResourceTestBase {
             Assertions.assertNull(ref.getArtifactId());
             Assertions.assertNull(ref.getVersion());
         }
+    }
+
+    /**
+     * Tests that an unknown artifact type is rejected as a client error.
+     */
+    @Test
+    public void testDetectReferencesUnknownArtifactType() {
+        given().when().contentType(CT_JSON)
+                .queryParam("artifactType", "GARBAGE")
+                .body("{\"content\": \"{}\", \"contentType\": \"application/json\"}")
+                .post("/registry/v3/content/references")
+                .then().statusCode(400)
+                .body("name", equalTo("InvalidArtifactTypeException"))
+                .body("title", equalTo("Invalid or unknown artifact type: GARBAGE"));
+    }
+
+    /**
+     * Tests that content which cannot be parsed as the given artifact type is rejected as a client error.
+     */
+    @Test
+    public void testDetectReferencesUnparseableContent() {
+        given().when().contentType(CT_JSON)
+                .queryParam("artifactType", ArtifactType.AVRO)
+                .body("{\"content\": \"not json\", \"contentType\": \"application/json\"}")
+                .post("/registry/v3/content/references")
+                .then().statusCode(400)
+                .body("name", equalTo("InvalidContentException"))
+                .body("title", equalTo("Unable to detect references: the content could not be parsed as AVRO."))
+                .body("detail", not(containsString("Unrecognized token")));
     }
 
     @Test

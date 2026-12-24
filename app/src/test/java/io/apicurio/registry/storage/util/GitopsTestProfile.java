@@ -12,7 +12,10 @@ public class GitopsTestProfile implements QuarkusTestProfile {
     public Map<String, String> getConfigOverrides() {
         return Map.of(
                 "apicurio.storage.kind", "gitops",
-                "apicurio.features.experimental.enabled", "true"
+                "apicurio.features.experimental.enabled", "true",
+                "apicurio.federation.enabled", "true",
+                "apicurio.rest.deletion.artifact.enabled", "true",
+                "apicurio.rest.deletion.group.enabled", "true"
         );
     }
 

@@ -30,7 +30,7 @@ public class AppRoleResource extends CRUDKubernetesDependentResource<Role, Apicu
         var role = new RoleBuilder()
                 .withMetadata(new ObjectMetaBuilder()
                         .withName(KubernetesOps.getRoleName(primary))
-                        .withNamespace(KubernetesOps.getNamespace(primary))
+                        .withNamespace(primary.getMetadata().getNamespace())
                         .build())
                 .withRules(List.of(
                         new PolicyRuleBuilder()

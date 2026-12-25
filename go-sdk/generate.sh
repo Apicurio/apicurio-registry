@@ -19,8 +19,9 @@ if [[ "$OSTYPE" == linux* ]]; then
   OS=linux
 elif [[ "$OSTYPE" == darwin* ]]; then
   OS=osx
+elif [[ "$OSTYPE" == msys* || "$OSTYPE" == cygwin* ]]; then
+  OS=win
 else
-  # Windows not supported yet.
   echo "ERROR: Detected OS is not recognized or supported: $OSTYPE"
   exit 1
 fi

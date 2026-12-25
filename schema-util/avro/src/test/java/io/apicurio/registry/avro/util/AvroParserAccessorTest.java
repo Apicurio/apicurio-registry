@@ -3,7 +3,9 @@ package io.apicurio.registry.avro.util;
 import io.apicurio.registry.content.ContentHandle;
 import io.apicurio.registry.content.TypedContent;
 import io.apicurio.registry.types.ContentTypes;
+import org.apache.avro.AvroTypeException;
 import org.apache.avro.Schema;
+import org.apache.avro.SchemaParseException;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -19,6 +21,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -170,42 +173,77 @@ class AvroParserAccessorTest {
     }
 
     /**
-     * Found while investigating #9000: a resolved-reference map's flat {@code Map<String, TypedContent>}
-     * shape means two references anywhere in a graph sharing a name can collide — but even disambiguating
-     * by registry reference name would not help Avro specifically. Avro's own {@link Schema.Parser}
-     * resolves by its fully-qualified type name, entirely independent of the registry reference name used
-     * to look an entry up in the map — so if two references passed to one parser declare the <em>same</em>
-     * Avro type name with genuinely different shapes, seeding one parser with both still collides, on a
-     * different axis entirely (Avro identity, not registry reference name).
-     * <p>
-     * Raw {@code Schema.Parser} throws {@code SchemaParseException: Can't redefine} on this — loud, not
-     * silent. But {@link AvroParserAccessor#newParser(Map)}'s own retry-to-fixpoint loop (added for #9188,
-     * to tolerate references offered to the parser out of dependency order) catches every
-     * {@code AvroRuntimeException}, including this one, as "maybe it depends on something not parsed yet."
-     * The redefinition is retried, fails identically every time, and the loop simply gives up on it without
-     * raising anything: {@code b.avsc}'s definition is silently absent from the parser's final state, with
-     * no exception and no warning. This is a real, pre-existing gap in #9188's fix — filed separately as
-     * #10766. Pinning the actual (silent) behaviour here, not the loud one raw {@code Schema.Parser} gives,
-     * so a future change to the retry loop's catch clause is a deliberate decision rather than an
-     * accidental one.
+     * Two references declaring the same fully-qualified Avro type with different shapes. Raw
+     * {@code Schema.Parser} rejects this with {@code Can't redefine}; before #10766 the accessor's retry loop
+     * swallowed it as if it were an ordering problem, and the parser silently kept whichever definition was
+     * parsed first. It must now fail, naming the reference that could not be added and the type.
      */
     @Test
-    void sameAvroTypeNameWithDifferentShapesFromTwoReferencesIsSilentlyDropped() {
+    void sameAvroTypeNameWithDifferentShapesFromTwoReferencesIsRejected() {
         Map<String, TypedContent> references = new LinkedHashMap<>();
         references.put("a.avsc", content(ADDRESS));
         references.put("b.avsc", content(ADDRESS_DIFFERENT_SHAPE));
 
-        // No exception: the retry loop swallows the redefinition conflict the same way it tolerates a
-        // genuine ordering issue, and simply stops retrying the entry that never succeeds.
+        SchemaParseException ex = assertThrows(SchemaParseException.class,
+                () -> AvroParserAccessor.newParser(references));
+
+        assertEquals("Referenced schema 'b.avsc' cannot be combined with the other referenced schemas: "
+                + "Can't redefine: com.example.Address", ex.getMessage());
+        assertInstanceOf(SchemaParseException.class, ex.getCause());
+    }
+
+    /**
+     * One of the two Address definitions needs City, which is parsed last, so the early passes fail partly
+     * for ordering reasons and the redefinition cannot be judged yet. Once City resolves the conflict
+     * remains, and it must be reported rather than lost among the retries.
+     */
+    @Test
+    void conflictIsReportedWhenTheConflictingReferenceAlsoNeedsALaterReference() {
+        Map<String, TypedContent> references = new LinkedHashMap<>();
+        references.put("address-with-city.avsc", content(ADDRESS_WITH_CITY));
+        references.put("address.avsc", content(ADDRESS));
+        references.put("city.avsc", content(CITY));
+
+        SchemaParseException ex = assertThrows(SchemaParseException.class,
+                () -> AvroParserAccessor.newParser(references));
+
+        assertEquals("Referenced schema 'address.avsc' cannot be combined with the other referenced schemas: "
+                + "Can't redefine: com.example.Address", ex.getMessage());
+    }
+
+    /**
+     * The false-positive guard for the conflict check: the same type declared identically by two references,
+     * where that type also needs a third reference parsed after both. Each early attempt fails only to
+     * resolve City, which is an ordering problem and must not be mistaken for a conflict.
+     */
+    @Test
+    void identicalSharedTypeWithAForwardDependencyIsNotAConflict() {
+        Map<String, TypedContent> references = new LinkedHashMap<>();
+        references.put("a.avsc", content(ADDRESS_WITH_CITY));
+        references.put("b.avsc", content(ADDRESS_WITH_CITY));
+        references.put("city.avsc", content(CITY));
+
+        Schema parsed = AvroParserAccessor.newParser(references).parse(PERSON_REFERENCING_ADDRESS);
+
+        assertEquals("city", parsed.getField("address").schema().getFields().get(0).name());
+    }
+
+    /**
+     * As above, but City is never provided. Avro still reports the second, identical Address as a
+     * redefinition, because the first one never resolves. That must not be reported as a conflict: the real
+     * problem is the missing type, and the main parse must still name it.
+     */
+    @Test
+    void identicalSharedTypeWithAMissingDependencyReportsTheMissingType() {
+        Map<String, TypedContent> references = new LinkedHashMap<>();
+        references.put("a.avsc", content(ADDRESS_WITH_CITY));
+        references.put("b.avsc", content(ADDRESS_WITH_CITY));
+
         Schema.Parser parser = AvroParserAccessor.newParser(references);
 
-        // Whichever of the two insertion-ordered entries the parser happened to accept first wins; the
-        // other is silently absent — not present under any name, and no error was raised about it.
-        assertTrue(parser.getTypes().containsKey("com.example.Address"));
-        assertEquals("street",
-                parser.getTypes().get("com.example.Address").getFields().get(0).name(),
-                "expected the first entry (ADDRESS, field 'street') to have won silently; if this starts "
-                        + "failing, the retry loop's behaviour around redefinition has changed");
+        AvroTypeException ex = assertThrows(AvroTypeException.class,
+                () -> parser.parse(PERSON_REFERENCING_ADDRESS));
+        assertEquals("Undefined schema: com.example.City", ex.getMessage());
     }
 
     /**

@@ -4,8 +4,9 @@ import io.apicurio.registry.content.extract.StructuredContentExtractor;
 import io.apicurio.registry.content.extract.StructuredElement;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.apicurio.registry.content.ContentHandle;
+import io.apicurio.registry.content.TypedContent;
+import io.apicurio.registry.content.util.ContentTypeUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -23,12 +24,12 @@ public class PromptTemplateStructuredContentExtractor implements StructuredConte
 
     private static final Logger log = LoggerFactory.getLogger(PromptTemplateStructuredContentExtractor.class);
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
-
     @Override
     public List<StructuredElement> extract(ContentHandle content) {
         try {
-            JsonNode root = objectMapper.readTree(content.content());
+            // Parser fallback must be able to reread stream-backed content in full.
+            content.bytes();
+            JsonNode root = ContentTypeUtil.parseJsonOrYaml(TypedContent.create(content, null));
             List<StructuredElement> elements = new ArrayList<>();
 
             extractTextField(root, "templateId", "templateid", elements);

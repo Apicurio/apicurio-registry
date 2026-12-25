@@ -4,8 +4,9 @@ import io.apicurio.registry.content.extract.ContentExtractor;
 import io.apicurio.registry.content.extract.ExtractedMetaData;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.apicurio.registry.content.ContentHandle;
+import io.apicurio.registry.content.TypedContent;
+import io.apicurio.registry.content.util.ContentTypeUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -20,12 +21,12 @@ public class PromptTemplateContentExtractor implements ContentExtractor {
 
     private static final Logger log = LoggerFactory.getLogger(PromptTemplateContentExtractor.class);
 
-    private static final ObjectMapper mapper = new ObjectMapper();
-
     @Override
     public ExtractedMetaData extract(ContentHandle content) {
         try {
-            JsonNode root = mapper.readTree(content.bytes());
+            // Parser fallback must be able to reread stream-backed content in full.
+            content.bytes();
+            JsonNode root = ContentTypeUtil.parseJsonOrYaml(TypedContent.create(content, null));
             ExtractedMetaData metaData = null;
 
             JsonNode templateId = root.get("templateId");

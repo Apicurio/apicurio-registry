@@ -713,6 +713,61 @@ $ acr mcp import weather --url https://weather.example.com/mcp --header-env Auth
 +
 Use `--header-file -` to read the headers from standard input. With `--verbose`, the CLI does not log this request, because its body carries the headers.
 
+[id="discovering-agents-using-registry-cli_{context}"]
+== Discovering agents using the CLI
+
+:_mod-docs-content-type: PROCEDURE
+
+[role="_abstract"]
+You can use the CLI to find the A2A agents that are registered in {registry}, and to search the Agentic Resource Discovery (ARD) catalog, which also lists MCP tools and skills.
+
+.Prerequisites
+* You have configured at least one CLI context.
+* Agent discovery is enabled in {registry}. The `acr agent`, `acr agent get` and `acr search agent` commands require `apicurio.a2a.enabled`, the `acr agent catalog` command requires `apicurio.ai-catalog.enabled`, and the `acr search catalog` command requires `apicurio.ard.enabled`. To enable all of them, set `apicurio.agents.enabled`. These features are experimental, so they also require `apicurio.features.experimental.enabled`.
+
+.Procedure
+. List all agents:
++
+[source,bash]
+----
+$ acr agent
+----
+. Find the agents that match a set of filters. An agent must match every filter:
++
+[source,bash]
+----
+$ acr search agent --skill translation --capability streaming
+----
++
+You can also filter with `--name`, `--input-mode`, `--output-mode` and `--public-only`. The `--name` option matches part of the artifact name or ID. To find agents that do not have a capability, add `:false` to its name, for example `--capability streaming:false`.
+. Show one agent:
++
+[source,bash]
+----
+$ acr agent get translator-agent --group demo
+----
++
+To save the Agent Card exactly as it was registered, use the `-o json` option:
++
+[source,bash]
+----
+$ acr agent get translator-agent --group demo -o json > agent-card.json
+----
+. Show the ARD catalog:
++
+[source,bash]
+----
+$ acr agent catalog
+----
+. Search the ARD catalog:
++
+[source,bash]
+----
+$ acr search catalog transla --type a2a-agent-card
+----
++
+The `--type` option accepts a media type or part of one. The `--tag` option matches artifact labels.
+
 [id="synchronizing-gitops-using-registry-cli_{context}"]
 == Checking and synchronizing GitOps storage using the CLI
 
@@ -1027,6 +1082,9 @@ The following commands are available. Running a parent command, such as `acr gro
 | `acr role`
 | List role mappings. Subcommands: `create`, `get`, `update`, `delete`. Alias: `roles`.
 
+| `acr agent`
+| List the A2A agents of all groups. Subcommands: `get`, `catalog`. Alias: `agents`.
+
 | `acr search group`
 | Search groups by identifier, description, or labels. Alias: `groups`.
 
@@ -1035,6 +1093,12 @@ The following commands are available. Running a parent command, such as `acr gro
 
 | `acr search version`
 | Search versions, with additional version and state filters. Alias: `versions`.
+
+| `acr search agent`
+| Search A2A agents by name, skill, capability, or input and output modes. Alias: `agents`.
+
+| `acr search catalog`
+| Search the ARD catalog of agents, MCP tools, and skills.
 
 | `acr search content`
 | Search artifacts by content from a file or standard input. Supports canonical content matching with the `--canonical` option. Alias: `contents`.

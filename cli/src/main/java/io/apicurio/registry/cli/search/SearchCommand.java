@@ -6,10 +6,12 @@ import picocli.CommandLine.Command;
 
 @Command(
         name = "search",
-        description = "Search for groups, artifacts, versions, and content",
+        description = "Search for groups, artifacts, versions, content, and agents",
         subcommands = {
+                SearchAgentsCommand.class,
                 SearchArtifactsCommand.class,
                 SearchByContentCommand.class,
+                SearchCatalogCommand.class,
                 SearchGroupsCommand.class,
                 SearchVersionsCommand.class
         }

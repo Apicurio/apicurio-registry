@@ -26,6 +26,8 @@ spec:
       containers:
         - name: postgresql
           image: docker.io/library/postgres:16
+          # Keep above APICURIO_DATASOURCE_JDBC_MAX_SIZE in registry-cr.yaml (400).
+          args: ["-c", "max_connections=500"]
           env:
             - name: POSTGRES_USER
               value: "postgres"

@@ -1250,40 +1250,52 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
     @Override
     public void updateContractMetadata(String groupId, String artifactId, String prefix,
             Map<String, String> labels) throws RegistryStorageException {
-        // Atomic merge scoped to the contract prefix.
-        mergeArtifactLabels(groupId, artifactId, prefix, labels);
+        // Outer transaction so the label merge and the outbox write either both commit or both roll
+        // back; an outbox failure must not leave committed metadata without its contract event.
+        handles.withHandleNoException(handle -> {
+            // Atomic merge scoped to the contract prefix.
+            mergeArtifactLabels(groupId, artifactId, prefix, labels);
 
-        outboxEvent.fire(SqlOutboxEvent.of(ContractMetadataUpdated.of(groupId, artifactId)));
+            outboxEvent.fire(SqlOutboxEvent.of(ContractMetadataUpdated.of(groupId, artifactId)));
+        });
     }
 
     @Override
     public void updateContractMetadata(String groupId, String artifactId, String prefix,
             Map<String, String> labels, Map<String, String> expected) throws RegistryStorageException {
-        mergeArtifactLabelsIfMatch(groupId, artifactId, prefix, labels, expected);
+        // Outer transaction so the label merge and the outbox write either both commit or both roll
+        // back; an outbox failure must not leave committed metadata without its contract event.
+        handles.withHandleNoException(handle -> {
+            mergeArtifactLabelsIfMatch(groupId, artifactId, prefix, labels, expected);
 
-        outboxEvent.fire(SqlOutboxEvent.of(ContractMetadataUpdated.of(groupId, artifactId)));
+            outboxEvent.fire(SqlOutboxEvent.of(ContractMetadataUpdated.of(groupId, artifactId)));
+        });
     }
 
     @Override
     public void transitionContractStatus(String groupId, String artifactId, String fromStatus,
             String toStatus, String prefix, String effectiveDate) throws RegistryStorageException {
-        // A single compare-and-set on the status and lifecycle date labels: the transition was
-        // validated against fromStatus, so it only applies if the status has not changed since.
-        String statusKey = prefix + ContractLabels.SUFFIX_STATUS;
-        Map<String, String> expected = new HashMap<>();
-        expected.put(statusKey, fromStatus);
-        Map<String, String> labels = new HashMap<>();
-        labels.put(statusKey, toStatus);
-        if (ContractStatus.STABLE.name().equals(toStatus)) {
-            labels.put(prefix + ContractLabels.SUFFIX_STABLE_DATE, effectiveDate);
-        }
-        if (ContractStatus.DEPRECATED.name().equals(toStatus)) {
-            labels.put(prefix + ContractLabels.SUFFIX_DEPRECATED_DATE, effectiveDate);
-        }
-        mergeArtifactLabelsIfMatch(groupId, artifactId, null, labels, expected);
+        // Outer transaction covering the label compare-and-set and the outbox write, so
+        // an outbox failure cannot leave the status changed without its event.
+        handles.withHandleNoException(handle -> {
+            // A single compare-and-set on the status and lifecycle date labels: the transition was
+            // validated against fromStatus, so it only applies if the status has not changed since.
+            String statusKey = prefix + ContractLabels.SUFFIX_STATUS;
+            Map<String, String> expected = new HashMap<>();
+            expected.put(statusKey, fromStatus);
+            Map<String, String> labels = new HashMap<>();
+            labels.put(statusKey, toStatus);
+            if (ContractStatus.STABLE.name().equals(toStatus)) {
+                labels.put(prefix + ContractLabels.SUFFIX_STABLE_DATE, effectiveDate);
+            }
+            if (ContractStatus.DEPRECATED.name().equals(toStatus)) {
+                labels.put(prefix + ContractLabels.SUFFIX_DEPRECATED_DATE, effectiveDate);
+            }
+            mergeArtifactLabelsIfMatch(groupId, artifactId, null, labels, expected);
 
-        outboxEvent.fire(SqlOutboxEvent
-                .of(ContractStatusChanged.of(groupId, artifactId, fromStatus, toStatus)));
+            outboxEvent.fire(SqlOutboxEvent
+                    .of(ContractStatusChanged.of(groupId, artifactId, fromStatus, toStatus)));
+        });
     }
 
     @Override

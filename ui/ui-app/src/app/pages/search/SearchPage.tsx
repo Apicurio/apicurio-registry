@@ -1,4 +1,4 @@
-import { FunctionComponent, useEffect, useState } from "react";
+import { FunctionComponent, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import "./SearchPage.css";
 import { PageSection, PageSectionVariants, Content } from "@patternfly/react-core";
@@ -34,6 +34,7 @@ import {
 } from "@sdk/lib/generated-client/models";
 import { SortOrder } from "@models/SortOrder.ts";
 import { useAppNavigation } from "@services/useAppNavigation.ts";
+import { LoaderGuard, newLoaderGuard } from "@utils/loader.utils.ts";
 import { isRuleViolation, SubmittedContent, toSubmittedContent } from "@utils/ruleViolation.utils.ts";
 
 const EMPTY_RESULTS: ArtifactSearchResults = {
@@ -92,6 +93,7 @@ export const SearchPage: FunctionComponent<PageProperties> = () => {
     const [isCreateArtifactModalOpen, setIsCreateArtifactModalOpen] = useState<boolean>(false);
     const [invalidContentError, setInvalidContentError] = useState<RuleViolationProblemDetails>();
     const [invalidContent, setInvalidContent] = useState<SubmittedContent>();
+    const searchGuard = useRef<LoaderGuard | undefined>(undefined);
 
     const searchSvc = useSearchService();
     const appNav = useAppNavigation();
@@ -117,11 +119,11 @@ export const SearchPage: FunctionComponent<PageProperties> = () => {
             });
     };
 
-    const createLoaders = (): Promise<any> => {
+    const createLoaders = (): Promise<void> => {
         return search(searchType, filters, sortBy, sortOrder, paging);
     };
 
-    const onResultsLoaded = (results: ArtifactSearchResults | GroupSearchResults): void => {
+    const onResultsLoaded = (results: ArtifactSearchResults | GroupSearchResults | VersionSearchResults): void => {
         setSearching(false);
         setResults(results);
     };
@@ -167,28 +169,31 @@ export const SearchPage: FunctionComponent<PageProperties> = () => {
     };
 
     const search = async (searchType: SearchType, filters: SearchFilter[],
-        sortBy: GroupSortBy | ArtifactSortBy | VersionSortBy, sortOrder: SortOrder, paging: Paging): Promise<any> =>
+        sortBy: GroupSortBy | ArtifactSortBy | VersionSortBy, sortOrder: SortOrder, paging: Paging): Promise<void> =>
     {
+        searchGuard.current?.cancel();
+        const guard = newLoaderGuard();
+        searchGuard.current = guard;
         setSearching(true);
 
         if (searchType === SearchType.ARTIFACT) {
-            return searchSvc.searchArtifacts(filters, sortBy as ArtifactSortBy, sortOrder, paging).then(results => {
-                onResultsLoaded(results);
-            }).catch(error => {
-                setPageError(toPageError(error, "Error searching for artifacts."));
-            });
+            return searchSvc.searchArtifacts(filters, sortBy as ArtifactSortBy, sortOrder, paging)
+                .then(guard.wrap(onResultsLoaded))
+                .catch(guard.wrap(error => {
+                    setPageError(toPageError(error, "Error searching for artifacts."));
+                }));
         } else if (searchType === SearchType.GROUP) {
-            return searchSvc.searchGroups(filters, sortBy as GroupSortBy, sortOrder, paging).then(results => {
-                onResultsLoaded(results);
-            }).catch(error => {
-                setPageError(toPageError(error, "Error searching for groups."));
-            });
+            return searchSvc.searchGroups(filters, sortBy as GroupSortBy, sortOrder, paging)
+                .then(guard.wrap(onResultsLoaded))
+                .catch(guard.wrap(error => {
+                    setPageError(toPageError(error, "Error searching for groups."));
+                }));
         } else if (searchType === SearchType.VERSION) {
-            return searchSvc.searchVersions(filters, sortBy as VersionSortBy, sortOrder, paging).then(results => {
-                onResultsLoaded(results);
-            }).catch(error => {
-                setPageError(toPageError(error, "Error searching for versions."));
-            });
+            return searchSvc.searchVersions(filters, sortBy as VersionSortBy, sortOrder, paging)
+                .then(guard.wrap(onResultsLoaded))
+                .catch(guard.wrap(error => {
+                    setPageError(toPageError(error, "Error searching for versions."));
+                }));
         }
     };
 
@@ -249,6 +254,7 @@ export const SearchPage: FunctionComponent<PageProperties> = () => {
 
     useEffect(() => {
         setLoaders(createLoaders());
+        return () => searchGuard.current?.cancel();
     }, []);
 
     const toolbar = (

@@ -13,6 +13,10 @@ on:
         type: boolean
         default: true
 
+env:
+  # OLM v1 for the olm-v1 tests; see operator/scripts/crdify-config.yaml.
+  OLM_V1_VERSION: '1.3.0'
+
 permissions:
   contents: read
 
@@ -296,6 +300,7 @@ jobs:
           ingress-enable: 'true'
           olm-enable: ${{ matrix.olm-enable }}
           olm-v1-enable: ${{ matrix.olm-v1-enable }}
+          olm-v1-version: ${{ env.OLM_V1_VERSION }}
           start-args: '--alsologtostderr --v=2'
 
       - name: Run ${{ matrix.name }} tests on Minikube

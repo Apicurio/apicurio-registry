@@ -42,6 +42,8 @@ public class RuleConfigValidationTest extends AbstractResourceTestBase {
 
         given().when().contentType(CT_JSON).body(BOGUS_COMPATIBILITY).post("/registry/v3/admin/rules").then()
                 .statusCode(400);
+        given().when().contentType(CT_JSON).body("{\"config\":\"BOGUS\"}")
+                .put("/registry/v3/admin/rules/COMPATIBILITY").then().statusCode(400);
     }
 
     @Test

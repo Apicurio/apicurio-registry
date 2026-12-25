@@ -268,7 +268,10 @@ NOTE: `REGISTRY_FEATURE_READ_ONLY` only hides these actions in the web console. 
 |Yes
 |===
 
-Settings that can be changed at runtime are set with `PUT /apis/registry/v3/admin/config/properties/\{name}`. They are stored in the database, so every replica applies them within `apicurio.config.refresh.every` (default `1m`).
+Use `PUT /apis/registry/v3/admin/config/properties/\{name}` to override a setting at runtime.
+Use `DELETE /apis/registry/v3/admin/config/properties/\{name}` to remove the override and restore the value from the deployment configuration or the default.
+Other replicas pick up both changes and resets on their next cache refresh after the change reaches their storage.
+The refresh interval is controlled by `apicurio.config.refresh.every` (default `1m`).
 
 [role="_additional-resources"]
 .Additional resources

@@ -7,8 +7,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
-import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -19,7 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -117,39 +118,76 @@ public class RegistryStorageConfigCacheTest {
     }
 
     @Test
-    void scheduledRefreshInvalidatesCacheWhenStalePropertiesAreDetected() {
-        DynamicConfigPropertyDto property = new DynamicConfigPropertyDto("apicurio.a", "1");
-        when(delegate.getConfigProperty("apicurio.a")).thenReturn(property);
+    void scheduledRefreshPicksUpAResetOnAnotherReplica() {
+        String name = "apicurio.a";
+        Map<String, DynamicConfigPropertyDto> stored = new HashMap<>();
+        stored.put(name, new DynamicConfigPropertyDto(name, "1"));
         when(delegate.isReady()).thenReturn(true);
+        when(delegate.getConfigProperty(name)).thenAnswer(invocation -> stored.get(name));
+        when(delegate.getConfigProperties()).thenAnswer(invocation -> List.copyOf(stored.values()));
+        doAnswer(invocation -> stored.remove(name)).when(delegate).deleteConfigProperty(name);
 
-        // Warm the cache, then run the scheduled refresh once so lastRefresh is set to a non-null
-        // instant (the first run only records a baseline timestamp - see class javadoc/refresh()).
-        cache.getConfigProperty("apicurio.a");
+        RegistryStorageConfigCache writer = new RegistryStorageConfigCache();
+        writer.setDelegate(delegate);
+        assertEquals("1", cache.getConfigProperty(name).getValue());
         cache.run();
-        verify(delegate, times(1)).getConfigProperty("apicurio.a");
+        writer.deleteConfigProperty(name);
+        assertEquals("1", cache.getConfigProperty(name).getValue());
 
-        // No stale properties: cache must NOT be invalidated.
-        when(delegate.getStaleConfigProperties(any(Instant.class))).thenReturn(List.of());
         cache.run();
-        cache.getConfigProperty("apicurio.a");
-        verify(delegate, times(1)).getConfigProperty("apicurio.a");
+        assertNull(cache.getConfigProperty(name));
+        verify(delegate, times(2)).getConfigProperty(name);
+    }
 
-        // A stale property reported by storage (e.g. another replica wrote a new value): cache
-        // must be invalidated, so the next read goes back to storage.
-        when(delegate.getStaleConfigProperties(any(Instant.class))).thenReturn(List.of(property));
+    @Test
+    void scheduledRefreshKeepsUnchangedEntriesAndDetectsUpdates() {
+        String name = "apicurio.a";
+        DynamicConfigPropertyDto property = new DynamicConfigPropertyDto(name, "1");
+        when(delegate.isReady()).thenReturn(true);
+        when(delegate.getConfigProperty(name)).thenReturn(property);
+        when(delegate.getConfigProperties()).thenReturn(List.of(new DynamicConfigPropertyDto(name, "1")));
+
+        assertEquals("1", cache.getConfigProperty(name).getValue());
         cache.run();
-        cache.getConfigProperty("apicurio.a");
-        verify(delegate, times(2)).getConfigProperty("apicurio.a");
+        assertEquals("1", cache.getConfigProperty(name).getValue());
+        verify(delegate, times(1)).getConfigProperty(name);
+
+        DynamicConfigPropertyDto updated = new DynamicConfigPropertyDto(name, "2");
+        when(delegate.getConfigProperties()).thenReturn(List.of(updated));
+        when(delegate.getConfigProperty(name)).thenReturn(updated);
+        cache.run();
+        assertEquals("2", cache.getConfigProperty(name).getValue());
+    }
+
+    @Test
+    void firstRefreshDetectsAnOverrideForACachedMiss() {
+        String name = "apicurio.a";
+        when(delegate.isReady()).thenReturn(true);
+        assertNull(cache.getConfigProperty(name));
+
+        DynamicConfigPropertyDto property = new DynamicConfigPropertyDto(name, "1");
+        when(delegate.getConfigProperties()).thenReturn(List.of(property));
+        when(delegate.getConfigProperty(name)).thenReturn(property);
+        cache.run();
+        assertEquals(property, cache.getConfigProperty(name));
+    }
+
+    @Test
+    void scheduledRefreshSkipsEmptyCache() {
+        when(delegate.isReady()).thenReturn(true);
+        cache.run();
+        verify(delegate, times(0)).getConfigProperties();
     }
 
     @Test
     void scheduledRefreshDoesNothingWhenDisabled() {
+        cache.getConfigProperty("apicurio.a");
         cache.enabled = false;
 
         cache.run();
 
         verify(delegate, times(0)).isReady();
-        verify(delegate, times(0)).getStaleConfigProperties(any(Instant.class));
+        verify(delegate, times(0)).getConfigProperties();
     }
 
     @Test

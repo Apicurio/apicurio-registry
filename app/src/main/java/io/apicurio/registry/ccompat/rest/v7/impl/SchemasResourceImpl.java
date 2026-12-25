@@ -143,8 +143,8 @@ public class SchemasResourceImpl extends AbstractResource implements SchemasReso
         Set<Long> seenContentIds = new HashSet<>();
 
         for (SearchedVersionDto version : searchResults.getVersions()) {
-            // Filter by subject prefix if provided
-            if (subjectPrefix != null && !version.getArtifactId().startsWith(subjectPrefix)) {
+            String subject = toSubject(version);
+            if (!isListed(version, subject, subjectPrefix)) {
                 continue;
             }
 
@@ -159,15 +159,25 @@ public class SchemasResourceImpl extends AbstractResource implements SchemasReso
 
             try {
                 ContentWrapperDto contentWrapper = storage.getContentById(contentId);
-                Schema schema = converter.convert(contentWrapper.getContent(),
-                        version.getArtifactType(), contentWrapper.getReferences());
-                schemas.add(schema);
+                schemas.add(converter.convert(subject, version, contentWrapper));
             } catch (Exception e) {
                 // Skip schemas that can't be loaded
             }
         }
 
         return schemas;
+    }
+
+    private String toSubject(SearchedVersionDto version) {
+        return cconfig.groupConcatEnabled
+                ? toSubjectWithGroupConcat(version.getGroupId(), version.getArtifactId())
+                : version.getArtifactId();
+    }
+
+    // Same types as GET /subjects and GET /schemas/types, and the subject prefix filter if provided
+    private boolean isListed(SearchedVersionDto version, String subject, String subjectPrefix) {
+        return isCcompatManagedType(version.getArtifactType())
+                && (subjectPrefix == null || subject.startsWith(subjectPrefix));
     }
 
     @Override

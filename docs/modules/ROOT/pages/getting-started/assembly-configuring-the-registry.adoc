@@ -268,6 +268,8 @@ NOTE: `REGISTRY_FEATURE_READ_ONLY` only hides these actions in the web console. 
 |Yes
 |===
 
+{registry} does not limit the request rate. `apicurio.limits.config.max-requests-per-second` is deprecated, has no effect, and will be removed in 4.0.0. Limit the request rate in an API gateway or ingress in front of {registry}.
+
 Settings that can be changed at runtime are set with `PUT /apis/registry/v3/admin/config/properties/\{name}`. They are stored in the database, so every replica applies them within `apicurio.config.refresh.every` (default `1m`).
 
 [role="_additional-resources"]

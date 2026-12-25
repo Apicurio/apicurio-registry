@@ -143,6 +143,7 @@ public class DeprecatedPropertiesCheckTest {
                 "apicurio.a2a.agent.protocol-version",
                 "apicurio.ai-catalog.spec-version",
                 "apicurio.ard.federation.default",
+                "apicurio.limits.config.max-requests-per-second",
                 "apicurio.a2a.agent.name",
                 "apicurio.ai-catalog.host-name",
                 "apicurio.kafkasql.ssl.truststore.password",
@@ -159,9 +160,10 @@ public class DeprecatedPropertiesCheckTest {
                 "apicurio.gitops.workdir"), oldNames);
         List<String> replacementNames = defaultCheck.getRegistry().stream()
                 .map(DeprecatedPropertiesCheck.DeprecatedPropertyDef::getReplacementName).toList();
-        // The JSON Schema checker, dead-threshold and advertised-version properties have no
-        // replacement: they do nothing.
+        // The JSON Schema checker, dead-threshold, advertised-version and request rate properties
+        // have no replacement: they do nothing.
         assertEquals(Arrays.asList(
+                null,
                 null,
                 null,
                 null,
@@ -271,5 +273,20 @@ public class DeprecatedPropertiesCheckTest {
                 "apicurio.usage.dead-threshold-days", "3.4.0", "4.0.0",
                 " It has no effect: a schema version whose last fetch is older than the stale threshold"
                         + " (apicurio.usage.stale-threshold-days) is classified as DEAD.");
+    }
+
+    @Test
+    void testMaxRequestsPerSecondDeprecationWarnsThatItHasNoEffect() {
+        DeprecatedPropertiesCheck defaultCheck = new DeprecatedPropertiesCheck();
+        defaultCheck.config = config;
+        defaultCheck.log = log;
+        when(config.getOptionalValue("apicurio.limits.config.max-requests-per-second", String.class)).thenReturn(Optional.of("100"));
+
+        assertDoesNotThrow(() -> defaultCheck.validate());
+
+        verify(log).warn("Property '{}' is deprecated since {} and will be removed in {}.{}",
+                "apicurio.limits.config.max-requests-per-second", "3.5.0", "4.0.0",
+                " It has no effect: the registry does not limit the request rate."
+                        + " Limit it in an API gateway or ingress in front of the registry.");
     }
 }

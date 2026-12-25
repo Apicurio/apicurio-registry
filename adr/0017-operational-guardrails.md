@@ -77,7 +77,7 @@ thing wanted, and they must reach every replica without redeploying.
 | `apicurio.limits.config.max-schema-size.bytes` | `-1` | Content size |
 | `apicurio.limits.config.max-artifact-labels`, `max-label-size.bytes`, `max-property-key-size.bytes`, `max-property-value-size.bytes`, `max-artifact-properties` | `-1` | Label limits |
 | `apicurio.limits.config.max-name-length`, `max-description-length` | `-1` | Metadata limits |
-| `apicurio.limits.config.max-requests-per-second` | `-1` | Accepted, not enforced ([#11219](https://github.com/Apicurio/apicurio-registry/issues/11219)) |
+| `apicurio.limits.config.max-requests-per-second` | `-1` | Deprecated since 3.5.0, no effect, removal in 4.0.0 ([#11219](https://github.com/Apicurio/apicurio-registry/issues/11219)) |
 | `apicurio.storage.metrics.cache.check-period.ms` | `30000` | How long a count-limit counter is used before it is reloaded from storage |
 | `apicurio.disable.apis` | none | Path regular expressions answered with 404 |
 | `apicurio.rest.deletion.group.enabled`, `.artifact.enabled`, `.artifact-version.enabled` | `false` | Deletes (runtime) |
@@ -102,7 +102,7 @@ thing wanted, and they must reach every replica without redeploying.
    limit ([#11218](https://github.com/Apicurio/apicurio-registry/issues/11218)).
 2. Imports and draft content edits are not limited; the deletion switches do not cover the
    Confluent-compatible API ([#11222](https://github.com/Apicurio/apicurio-registry/issues/11222)).
-3. `max-requests-per-second` does nothing
+3. There is no request rate limit: `max-requests-per-second` never had an effect and is deprecated
    ([#11219](https://github.com/Apicurio/apicurio-registry/issues/11219)).
 4. Limits are global: there are no per-group or per-team quotas.
 5. Runtime settings reach other replicas only after the refresh period.

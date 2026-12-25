@@ -39,6 +39,14 @@ class DeprecatedPropertiesDefaultSilenceTest {
     }
 
     @Test
+    void maxRequestsPerSecondIsNotConfiguredByDefault() {
+        assertEquals(Optional.empty(),
+                config.getOptionalValue("apicurio.limits.config.max-requests-per-second", String.class),
+                "DeprecatedPropertiesCheck.isConfigured reads exactly this lookup, so a non-empty value"
+                        + " would log a deprecation WARN on every start");
+    }
+
+    @Test
     void deprecatedAgentPropertiesAreNotConfiguredByDefault() {
         for (String name : List.of("apicurio.a2a.agent.protocol-version", "apicurio.ai-catalog.spec-version",
                 "apicurio.ard.federation.default", "apicurio.a2a.agent.name", "apicurio.ai-catalog.host-name")) {

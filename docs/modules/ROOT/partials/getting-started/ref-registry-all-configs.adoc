@@ -946,7 +946,7 @@ The following {registry} configuration options are available for each component 
 |`long`
 |`-1`
 |`2.2.3.Final`
-|Max artifact requests per second
+|Deprecated, has no effect, and will be removed in 4.0.0: limit the request rate in an API gateway or ingress instead
 |`apicurio.limits.config.max-schema-size.bytes`
 |`long`
 |`-1`

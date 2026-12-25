@@ -240,6 +240,11 @@ The following table lists the deprecated properties.
 | 3.4.0
 | 4.0.0
 
+| `apicurio.limits.config.max-requests-per-second`
+| None. The property has no effect. Limit the request rate in an API gateway or ingress.
+| 3.5.0
+| 4.0.0
+
 | `apicurio.a2a.agent.name`
 | `apicurio.instance.name`
 | 3.4.0
@@ -351,6 +356,7 @@ If the target version has an upgrade page, review it too, and follow any steps t
 
 [role="_additional-resources"]
 .Additional resources
+* xref:getting-started/assembly-upgrading-to-3-5.adoc[]
 * xref:getting-started/assembly-upgrading-to-3-4.adoc[]
 
 

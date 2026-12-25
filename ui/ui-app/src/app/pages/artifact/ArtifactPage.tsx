@@ -202,6 +202,7 @@ export const ArtifactPage: FunctionComponent<PageProperties> = () => {
             pleaseWait(false, "");
             appNavigation.navigateTo("/explore");
         }).catch(error => {
+            pleaseWait(false, "");
             setPageError(toPageError(error, "Error deleting an artifact."));
         });
     };
@@ -272,6 +273,7 @@ export const ArtifactPage: FunctionComponent<PageProperties> = () => {
                 versionDeleteSuccessCallback();
             }
         }).catch(error => {
+            pleaseWait(false);
             setPageError(toPageError(error, "Error deleting a version."));
         });
     };
@@ -331,6 +333,7 @@ export const ArtifactPage: FunctionComponent<PageProperties> = () => {
                 branchDeleteSuccessCallback();
             }
         }).catch(error => {
+            pleaseWait(false);
             setPageError(toPageError(error, "Error deleting a branch."));
         });
     };

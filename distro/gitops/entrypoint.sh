@@ -90,6 +90,8 @@ TEMPLATE_DIR="/usr/local/share/apicurio-gitops"
 # Arrays to hold per-repo configuration (populated by build_repo_list)
 REPO_DIRS=()
 REPO_BRANCHES=()
+REPO_TAGS=()
+REPO_COMMITS=()
 REPO_URLS=()
 REPO_SSH_KEYS=()
 REPO_MODES=()
@@ -181,6 +183,8 @@ build_repo_list() {
     while true; do
         local dir_var="APICURIO_GITOPS_REPOS_${i}_DIR"
         local branch_var="APICURIO_GITOPS_REPOS_${i}_BRANCH"
+        local tag_var="APICURIO_GITOPS_REPOS_${i}_TAG"
+        local commit_var="APICURIO_GITOPS_REPOS_${i}_COMMIT"
         local url_var="APICURIO_GITOPS_REPOS_${i}_URL"
         local ssh_keys_var="APICURIO_GITOPS_REPOS_${i}_SSH_KEYS"
         local mode_var="APICURIO_GITOPS_REPOS_${i}_MODE"
@@ -195,8 +199,21 @@ build_repo_list() {
             break
         fi
 
+        local b="${!branch_var:-}"
+        local t="${!tag_var:-}"
+        local c="${!commit_var:-}"
+        local set_count=0
+        [ -n "${b}" ] && set_count=$((set_count + 1))
+        [ -n "${t}" ] && set_count=$((set_count + 1))
+        [ -n "${c}" ] && set_count=$((set_count + 1))
+        if [ "${set_count}" -gt 1 ]; then
+            error "[${dir}] Only one of BRANCH, TAG, or COMMIT may be set"
+        fi
+
         REPO_DIRS+=("${dir}")
-        REPO_BRANCHES+=("${!branch_var:-main}")
+        REPO_BRANCHES+=("${b:-main}")
+        REPO_TAGS+=("${t}")
+        REPO_COMMITS+=("${c}")
         REPO_URLS+=("${!url_var:-}")
         REPO_SSH_KEYS+=("${!ssh_keys_var:-}")
         REPO_MODES+=("${!mode_var:-${MODE}}")
@@ -204,18 +221,30 @@ build_repo_list() {
     done
 
     local has_shorthand=false
-    if [ -n "${APICURIO_GITOPS_REPO_DIR:-}" ] || [ -n "${APICURIO_GITOPS_REPO_BRANCH:-}" ] || [ -n "${APICURIO_GITOPS_REPO_URL:-}" ]; then
+    if [ -n "${APICURIO_GITOPS_REPO_DIR:-}" ] || [ -n "${APICURIO_GITOPS_REPO_BRANCH:-}" ] || [ -n "${APICURIO_GITOPS_REPO_TAG:-}" ] || [ -n "${APICURIO_GITOPS_REPO_COMMIT:-}" ] || [ -n "${APICURIO_GITOPS_REPO_URL:-}" ]; then
         has_shorthand=true
     fi
 
     if [ ${#REPO_DIRS[@]} -gt 0 ] && [ "${has_shorthand}" = "true" ]; then
-        error "Cannot use both single-repo (APICURIO_GITOPS_REPO_DIR/BRANCH/URL) and multi-repo (APICURIO_GITOPS_REPOS_N_*) configuration. Use one or the other."
+        error "Cannot use both single-repo (APICURIO_GITOPS_REPO_DIR/BRANCH/TAG/COMMIT/URL) and multi-repo (APICURIO_GITOPS_REPOS_N_*) configuration. Use one or the other."
     fi
 
     # Fall back to single-repo shorthand if no indexed repos found
     if [ ${#REPO_DIRS[@]} -eq 0 ]; then
+        local b="${APICURIO_GITOPS_REPO_BRANCH:-}"
+        local t="${APICURIO_GITOPS_REPO_TAG:-}"
+        local c="${APICURIO_GITOPS_REPO_COMMIT:-}"
+        local set_count=0
+        [ -n "${b}" ] && set_count=$((set_count + 1))
+        [ -n "${t}" ] && set_count=$((set_count + 1))
+        [ -n "${c}" ] && set_count=$((set_count + 1))
+        if [ "${set_count}" -gt 1 ]; then
+            error "Only one of APICURIO_GITOPS_REPO_BRANCH, TAG, or COMMIT may be set"
+        fi
         REPO_DIRS+=("${APICURIO_GITOPS_REPO_DIR:-default}")
-        REPO_BRANCHES+=("${APICURIO_GITOPS_REPO_BRANCH:-main}")
+        REPO_BRANCHES+=("${b:-main}")
+        REPO_TAGS+=("${t}")
+        REPO_COMMITS+=("${c}")
         REPO_URLS+=("${APICURIO_GITOPS_REPO_URL:-}")
         REPO_SSH_KEYS+=("")
         REPO_MODES+=("${MODE}")
@@ -499,6 +528,8 @@ init_repo() {
     local repo_branch="$2"
     local repo_url="$3"
     local repo_mode="$4"
+    local repo_tag="${5:-}"
+    local repo_commit="${6:-}"
     local repo_path="${WORKSPACE}/${repo_dir}"
 
     if [ -d "${repo_path}/.git" ]; then
@@ -511,14 +542,29 @@ init_repo() {
             error "[${repo_dir}] Repository URL is required when pull mode is enabled"
         fi
 
-        log "[${repo_dir}] Cloning $(sanitize_url "${repo_url}") (branch: ${repo_branch})..."
         local depth_args=""
         if [ "${PULL_DEPTH}" -gt 0 ] 2>/dev/null; then
             depth_args="--depth ${PULL_DEPTH}"
         fi
-        # shellcheck disable=SC2086
-        git clone ${depth_args} --branch "${repo_branch}" --single-branch \
-            "${repo_url}" "${repo_path}"
+        if [ -n "${repo_commit}" ]; then
+            log "[${repo_dir}] Fetching pinned commit ${repo_commit} from $(sanitize_url "${repo_url}")..."
+            mkdir -p "${repo_path}"
+            git init "${repo_path}" >/dev/null 2>&1
+            git -C "${repo_path}" remote add origin "${repo_url}"
+            # shellcheck disable=SC2086
+            git -C "${repo_path}" fetch ${depth_args} origin "${repo_commit}"
+            git -C "${repo_path}" checkout --detach FETCH_HEAD >/dev/null 2>&1
+        elif [ -n "${repo_tag}" ]; then
+            log "[${repo_dir}] Cloning $(sanitize_url "${repo_url}") (tag: ${repo_tag})..."
+            # shellcheck disable=SC2086
+            git clone ${depth_args} --branch "${repo_tag}" --single-branch \
+                "${repo_url}" "${repo_path}"
+        else
+            log "[${repo_dir}] Cloning $(sanitize_url "${repo_url}") (branch: ${repo_branch})..."
+            # shellcheck disable=SC2086
+            git clone ${depth_args} --branch "${repo_branch}" --single-branch \
+                "${repo_url}" "${repo_path}"
+        fi
         success "[${repo_dir}] Clone complete"
     else
         # Push-only mode: init a bare-like repo that can receive pushes
@@ -533,6 +579,8 @@ init_repo() {
 pull_once() {
     local repo_dir="$1"
     local repo_branch="$2"
+    local repo_tag="${3:-}"
+    local repo_commit="${4:-}"
     local repo_path="${WORKSPACE}/${repo_dir}"
 
     if [ ! -d "${repo_path}/.git" ]; then
@@ -543,6 +591,26 @@ pull_once() {
     local fetch_args=""
     if [ "${PULL_DEPTH}" -gt 0 ] 2>/dev/null; then
         fetch_args="--depth ${PULL_DEPTH}"
+    fi
+
+    if [ -n "${repo_commit}" ]; then
+        # shellcheck disable=SC2086
+        if git -C "${repo_path}" fetch ${fetch_args} origin "${repo_commit}" 2>&1; then
+            git -C "${repo_path}" checkout --detach FETCH_HEAD >/dev/null 2>&1
+            return 0
+        else
+            warning "[${repo_dir}] Fetch failed for pinned commit ${repo_commit}"
+            return 1
+        fi
+    elif [ -n "${repo_tag}" ]; then
+        # shellcheck disable=SC2086
+        if git -C "${repo_path}" fetch ${fetch_args} origin "refs/tags/${repo_tag}:refs/tags/${repo_tag}" 2>&1; then
+            git -C "${repo_path}" checkout --detach "refs/tags/${repo_tag}" >/dev/null 2>&1
+            return 0
+        else
+            warning "[${repo_dir}] Fetch failed for pinned tag ${repo_tag}"
+            return 1
+        fi
     fi
 
     # shellcheck disable=SC2086
@@ -561,7 +629,7 @@ pull_loop() {
         sleep "${PULL_INTERVAL}"
         for i in "${!REPO_DIRS[@]}"; do
             if [ "${REPO_MODES[$i]}" = "pull" ]; then
-                pull_once "${REPO_DIRS[$i]}" "${REPO_BRANCHES[$i]}" || true
+                pull_once "${REPO_DIRS[$i]}" "${REPO_BRANCHES[$i]}" "${REPO_TAGS[$i]}" "${REPO_COMMITS[$i]}" || true
             fi
         done
     done
@@ -841,7 +909,7 @@ main() {
 
     # Initialize all repositories
     for i in "${!REPO_DIRS[@]}"; do
-        init_repo "${REPO_DIRS[$i]}" "${REPO_BRANCHES[$i]}" "${REPO_URLS[$i]}" "${REPO_MODES[$i]}"
+        init_repo "${REPO_DIRS[$i]}" "${REPO_BRANCHES[$i]}" "${REPO_URLS[$i]}" "${REPO_MODES[$i]}" "${REPO_TAGS[$i]}" "${REPO_COMMITS[$i]}"
     done
 
     # Start push mode (SSH server) if any repo uses push

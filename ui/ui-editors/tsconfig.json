@@ -8,13 +8,14 @@
     "declaration": false,
     "downlevelIteration": true,
     "experimentalDecorators": true,
-    "moduleResolution": "node",
+    "moduleResolution": "bundler",
     "importHelpers": true,
-    "target": "es2022",
-    "module": "es2020",
+    "target": "ES2022",
+    "module": "ES2022",
+    "useDefineForClassFields": false,
     "allowSyntheticDefaultImports": true,
     "lib": [
-      "es2018",
+      "ES2022",
       "dom"
     ]
   },

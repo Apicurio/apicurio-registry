@@ -72,6 +72,7 @@ import org.apache.commons.lang3.tuple.Pair;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.slf4j.Logger;
 
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
@@ -103,6 +104,19 @@ import static io.apicurio.registry.utils.StringUtil.sanitizeForLog;
  * it simply uses native SQL for all operations.
  */
 public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
+
+    /**
+     * Key of the PostgreSQL advisory lock that serializes database initialization and upgrade across
+     * replicas (hash of "apicurio-init"). Used by {@link PostgreSQLSqlStatements} and by the tests.
+     */
+    public static final long INIT_LOCK_KEY = 1886352239L;
+
+    /**
+     * Name of the named lock (MySQL GET_LOCK, SQL Server sp_getapplock) that serializes database
+     * initialization and upgrade across replicas. Used by {@link MySQLSqlStatements},
+     * {@link SQLServerSqlStatements} and by the tests.
+     */
+    public static final String INIT_LOCK_NAME = "apicurio_init_lock";
 
     private static final int DB_VERSION = Integer
             .parseInt(IoUtil.toString(AbstractSqlRegistryStorage.class.getResourceAsStream("db-version")));
@@ -229,30 +243,7 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
 
         handles.withHandleNoException((handle) -> {
             if (initDB) {
-                // Acquire database lock to prevent race conditions when multiple replicas
-                // attempt to initialize or upgrade the database simultaneously
-                log.info("Acquiring database initialization lock...");
-                handle.createQuery(this.sqlStatements.acquireInitLock()).map(DatabaseLockMapper.instance).one();
-                log.info("Database initialization lock acquired.");
-
-                try {
-                    if (!isDatabaseInitializedRaw(handle)) {
-                        log.info("Database not initialized.");
-                        initializeDatabaseRaw(handle);
-                    } else {
-                        log.info("Database was already initialized, skipping.");
-                    }
-
-                    if (!isDatabaseCurrentRaw(handle)) {
-                        log.info("Old database version detected, upgrading.");
-                        upgradeDatabaseRaw(handle);
-                    }
-                } finally {
-                    // Always release the lock, even if initialization or upgrade fails
-                    log.info("Releasing database initialization lock...");
-                    handle.createQuery(this.sqlStatements.releaseInitLock()).map(DatabaseLockMapper.instance).one();
-                    log.info("Database initialization lock released.");
-                }
+                initializeDatabaseUnderLock(handle);
             } else {
                 if (!isDatabaseInitializedRaw(handle)) {
                     log.error(
@@ -292,6 +283,74 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
              * cumbersome, try using ManagedExecutor.
              */
             storageEvent.fireAsync(StorageEvent.builder().type(StorageEventType.READY).build());
+        }
+    }
+
+    /**
+     * Initializes or upgrades the database while holding the initialization lock, so that multiple replicas
+     * starting at the same time do not race. The lock is session-scoped on every database, so it stays held
+     * across the commit: the schema work is committed (or rolled back on failure) before the lock is
+     * released, and the replica that acquires the lock next never sees an uncommitted or half-applied schema.
+     */
+    void initializeDatabaseUnderLock(Handle handle) throws SQLException {
+        // Acquire database lock to prevent race conditions when multiple replicas
+        // attempt to initialize or upgrade the database simultaneously
+        log.info("Acquiring database initialization lock...");
+        Integer lockResult = handle.createQuery(this.sqlStatements.acquireInitLock())
+                .map(DatabaseLockMapper.instance).one();
+        verifyInitLockAcquired(lockResult);
+        log.info("Database initialization lock acquired (result: {}).", lockResult);
+
+        try {
+            if (!isDatabaseInitializedRaw(handle)) {
+                log.info("Database not initialized.");
+                initializeDatabaseRaw(handle);
+            } else {
+                log.info("Database was already initialized, skipping.");
+            }
+
+            if (!isDatabaseCurrentRaw(handle)) {
+                log.info("Old database version detected, upgrading.");
+                upgradeDatabaseRaw(handle);
+            }
+
+            // Commit the schema work before the lock is released (in the finally block below), so
+            // the replica that acquires the lock next always sees the committed schema.
+            // Once this commit has run, a later rollback (explicit, or the one the handle factory
+            // issues when the callback fails) only undoes work done after this point, not the
+            // schema work above. That only matters because the lock release still runs on this
+            // handle after the commit; see Handle.commit().
+            handle.commit();
+        } catch (Exception e) {
+            // Roll back explicitly, before the lock is released below, so no replica sees a
+            // half-applied schema. This is not deferred to the handle factory with
+            // handle.setRollback(true): on PostgreSQL a failed statement aborts the transaction,
+            // so pg_advisory_unlock() in the finally block would fail with "current transaction is
+            // aborted" and leave the session lock held on this pooled connection.
+            try {
+                handle.rollback();
+            } catch (Exception rollbackFailure) {
+                e.addSuppressed(rollbackFailure);
+            }
+            throw e;
+        } finally {
+            // Always release the lock, even if initialization or upgrade fails
+            log.info("Releasing database initialization lock...");
+            handle.createQuery(this.sqlStatements.releaseInitLock()).map(DatabaseLockMapper.instance).one();
+            log.info("Database initialization lock released.");
+        }
+    }
+
+    /**
+     * Fails startup if the database initialization lock was not acquired. Each dialect's acquireInitLock()
+     * returns zero or a positive value on success (SQL Server sp_getapplock returns 0 or 1) and a negative
+     * value on timeout or error (e.g. sp_getapplock -1 timeout, -999 error). Continuing without the lock
+     * would reintroduce the initialization race between replicas.
+     */
+    static void verifyInitLockAcquired(Integer lockResult) {
+        if (lockResult == null || lockResult < 0) {
+            throw new RegistryStorageException(
+                    "Could not acquire the database initialization lock (result: " + lockResult + ").");
         }
     }
 
@@ -346,7 +405,7 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
     /**
      * @return true if the database has already been initialized
      */
-    private boolean isDatabaseInitializedRaw(Handle handle) {
+    protected boolean isDatabaseInitializedRaw(Handle handle) {
         log.info("Checking to see if the DB is initialized.");
         if ("*".equals(dbSchema)) {
             int count = handle.createQuery(this.sqlStatements.isDatabaseInitialized()).mapTo(Integer.class)
@@ -390,7 +449,7 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
         return version == DB_VERSION;
     }
 
-    private void initializeDatabaseRaw(Handle handle) {
+    protected void initializeDatabaseRaw(Handle handle) {
         log.info("Initializing the Apicurio Registry database.");
         log.info("\tDatabase type: " + this.sqlStatements.dbType());
 

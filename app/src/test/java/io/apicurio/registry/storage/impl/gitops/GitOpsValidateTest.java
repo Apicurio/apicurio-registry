@@ -9,10 +9,14 @@ import jakarta.inject.Inject;
 import org.eclipse.jgit.api.Git;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -234,6 +238,56 @@ public class GitOpsValidateTest {
                 .delete("/apis/registry/v3/admin/gitops/validate/" + taskId)
                 .then()
                 .statusCode(404);
+    }
+
+    /**
+     * Regression test for #9740: the cleanup of a finished task must unlink a symlink
+     * found under the task directory, never delete through it. The link sits next to
+     * the checkout and points at a directory outside the workspace that holds a sentinel
+     * file, so a cleanup that follows the link deletes the sentinel and the test fails.
+     */
+    @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "creating symbolic links needs a privilege")
+    void taskCleanupRemovesSymlinkWithoutFollowingIt(@TempDir Path sentinelDir) throws Exception {
+        final var testRepository = GitTestRepositoryManager.getTestRepository();
+        testRepository.load("git/smoke01");
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            given().get("/apis/registry/v3/admin/gitops/status")
+                    .then().statusCode(200)
+                    .body("syncState", equalTo("IDLE"));
+        });
+
+        final var taskId = given()
+                .contentType("application/json")
+                .body("""
+                        {"type": "pull", "repoId": "%s", "ref": "main"}
+                        """.formatted(repoId()))
+                .when()
+                .post("/apis/registry/v3/admin/gitops/validate")
+                .then()
+                .statusCode(200)
+                .extract().path("taskId").toString();
+
+        final var validateDir = Path.of(testRepository.getGitRepoUrl()).getParent().resolve("validate");
+        final var taskDir = validateDir.resolve(localFileName(taskId));
+        final var sentinel = sentinelDir.resolve("sentinel.txt");
+        Files.writeString(sentinel, "must survive the cleanup");
+        Files.createDirectories(taskDir);
+        Files.createSymbolicLink(taskDir.resolve("link"), sentinelDir);
+
+        simulateSidecarFetch(taskId, testRepository);
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            given().get("/apis/registry/v3/admin/gitops/validate/" + taskId)
+                    .then().statusCode(200)
+                    .body("state", equalTo("completed"));
+        });
+
+        // A finished task's files are removed by the next scheduled poll.
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() ->
+                assertFalse(Files.exists(taskDir, LinkOption.NOFOLLOW_LINKS), "the task directory should be gone"));
+        assertFalse(Files.exists(validateDir.resolve(localFileName(taskId) + ".json"), LinkOption.NOFOLLOW_LINKS),
+                "the request file should be gone");
+        assertTrue(Files.exists(sentinel), "the sentinel file was deleted through the link");
     }
 
     @Test

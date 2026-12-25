@@ -1157,6 +1157,95 @@ public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBa
     }
 
     /**
+     * A limit of 0 is a valid request for an empty page that still reports the real total. SQL Server
+     * rejects FETCH NEXT 0 ROWS, so this has to hold on every storage variant.
+     */
+    @Test
+    public void testZeroLimitReturnsEmptyPageWithTotalCount() throws Exception {
+        String prefix = "testZeroLimit-" + UUID.randomUUID() + "-";
+        String groupA = prefix + "a";
+        String groupB = prefix + "b";
+        try {
+            storage().createGroup(GroupMetaDataDto.builder().groupId(groupA).build());
+            storage().createGroup(GroupMetaDataDto.builder().groupId(groupB).build());
+            for (int idx = 0; idx < 3; idx++) {
+                storage().createArtifact(groupA, "artifact-" + idx, ArtifactType.OPENAPI, null, null,
+                        ContentWrapperDto.builder().contentType(ContentTypes.APPLICATION_JSON)
+                                .content(ContentHandle.create(OPENAPI_CONTENT)).build(),
+                        null, Collections.emptyList(), false, false, null);
+            }
+
+            Set<SearchFilter> groupFilter = Set.of(SearchFilter.ofGroupId(prefix + "*"));
+            GroupSearchResultsDto groups = storage().searchGroups(groupFilter, OrderBy.groupId,
+                    OrderDirection.asc, 0, 0);
+            Assertions.assertEquals(2, groups.getCount());
+            Assertions.assertTrue(groups.getGroups().isEmpty());
+
+            // A non-zero offset must not change that
+            groups = storage().searchGroups(groupFilter, OrderBy.groupId, OrderDirection.asc, 1, 0);
+            Assertions.assertEquals(2, groups.getCount());
+            Assertions.assertTrue(groups.getGroups().isEmpty());
+
+            Set<SearchFilter> inGroup = Set.of(SearchFilter.ofGroupId(groupA));
+            ArtifactSearchResultsDto artifacts = storage().searchArtifacts(inGroup, OrderBy.name,
+                    OrderDirection.asc, 0, 0, false);
+            Assertions.assertEquals(3, artifacts.getCount());
+            Assertions.assertTrue(artifacts.getArtifacts().isEmpty());
+
+            VersionSearchResultsDto versions = storage().searchVersions(inGroup, OrderBy.version,
+                    OrderDirection.asc, 0, 0, false);
+            Assertions.assertEquals(3, versions.getCount());
+            Assertions.assertTrue(versions.getVersions().isEmpty());
+        } finally {
+            // testSearchGroups counts every group in the database, so leave none behind
+            storage().deleteGroup(groupA);
+            storage().deleteGroup(groupB);
+        }
+    }
+
+    @Test
+    public void testZeroLimitOnBranchesReturnsEmptyPageWithTotalCount() throws Exception {
+        String group = "testZeroLimitBranches-" + UUID.randomUUID();
+        try {
+            var ga = new GA(group, "foo");
+            String version = storage().createArtifact(group, "foo", ArtifactType.OPENAPI, null, null,
+                    ContentWrapperDto.builder().contentType(ContentTypes.APPLICATION_JSON)
+                            .content(ContentHandle.create(OPENAPI_CONTENT)).build(),
+                    null, Collections.emptyList(), false, false, null).getValue().getVersion();
+            storage().createBranch(new GAV(ga, version), new BranchId("other"), "", Collections.emptyList());
+
+            BranchSearchResultsDto branches = storage().getBranches(ga, 0, 0);
+            Assertions.assertEquals(2, branches.getCount());
+            Assertions.assertTrue(branches.getBranches().isEmpty());
+
+            VersionSearchResultsDto versions = storage().getBranchVersions(ga, BranchId.LATEST, 0, 0);
+            Assertions.assertEquals(1, versions.getCount());
+            Assertions.assertTrue(versions.getVersions().isEmpty());
+        } finally {
+            storage().deleteGroup(group);
+        }
+    }
+
+    @Test
+    public void testZeroLimitOnPeersReturnsEmptyPageWithTotalCount() {
+        String prefix = "peer-zero-limit-" + UUID.randomUUID() + "-";
+        long existing = storage().searchPeers(0, 1000).getCount();
+        try {
+            storage().createPeer(PeerDto.builder().peerId(prefix + "1").url("https://peer1.example.com")
+                    .enabled(true).build());
+            storage().createPeer(PeerDto.builder().peerId(prefix + "2").url("https://peer2.example.com")
+                    .enabled(true).build());
+
+            PeerSearchResultsDto peers = storage().searchPeers(0, 0);
+            Assertions.assertEquals(existing + 2, peers.getCount());
+            Assertions.assertTrue(peers.getPeers().isEmpty());
+        } finally {
+            storage().deletePeer(prefix + "1");
+            storage().deletePeer(prefix + "2");
+        }
+    }
+
+    /**
      * Thirty artifacts that tie on the sort key (one name, one version number), read in pages of
      * seven: every page query must order the ties the same way, so each item appears exactly once,
      * in artifact ID order for artifacts and creation order for versions.

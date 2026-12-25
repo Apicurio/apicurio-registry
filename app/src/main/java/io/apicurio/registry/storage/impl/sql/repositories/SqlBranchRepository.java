@@ -182,13 +182,9 @@ public class SqlBranchRepository {
                 idx++;
             }
 
-            if ("mssql".equals(sqlStatements.dbType())) {
-                branchesQuery.bind(idx++, offset);
-                branchesQuery.bind(idx++, limit);
-            } else {
-                branchesQuery.bind(idx++, limit);
-                branchesQuery.bind(idx++, offset);
-            }
+            int[] paging = sqlStatements.pagingParameters(offset, limit);
+            branchesQuery.bind(idx++, paging[0]);
+            branchesQuery.bind(idx++, paging[1]);
 
             List<SearchedBranchDto> branches = branchesQuery.map(SearchedBranchMapper.instance).list();
             Integer count = countQuery.mapTo(Integer.class).one();
@@ -399,13 +395,9 @@ public class SqlBranchRepository {
                 idx++;
             }
 
-            if ("mssql".equals(sqlStatements.dbType())) {
-                versionsQuery.bind(idx++, offset);
-                versionsQuery.bind(idx, limit);
-            } else {
-                versionsQuery.bind(idx++, limit);
-                versionsQuery.bind(idx, offset);
-            }
+            int[] paging = sqlStatements.pagingParameters(offset, limit);
+            versionsQuery.bind(idx++, paging[0]);
+            versionsQuery.bind(idx, paging[1]);
 
             List<SearchedVersionDto> versions = versionsQuery.map(SearchedVersionMapper.instance).list();
             Integer count = countQuery.mapTo(Integer.class).one();

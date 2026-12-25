@@ -1,14 +1,8 @@
 package io.apicurio.registry.contracts.odcs;
 
 import io.apicurio.registry.cdi.Current;
-import io.apicurio.registry.model.BranchId;
-import io.apicurio.registry.model.GA;
-import io.apicurio.registry.model.GAV;
-import io.apicurio.registry.model.VersionId;
 import io.apicurio.registry.storage.RegistryStorage;
-import io.apicurio.registry.storage.RegistryStorage.RetrievalBehavior;
 import io.apicurio.registry.storage.error.NotFoundException;
-import io.apicurio.registry.storage.error.VersionNotFoundException;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
@@ -49,7 +43,8 @@ public class OdcsTagProjector {
 
         String targetVersion;
         try {
-            targetVersion = resolveTargetVersion(matchingSchema, groupId, artifactId);
+            targetVersion = OdcsSchemaLocations.resolveVersion(storage, matchingSchema.getLocation(), groupId,
+                    artifactId);
         } catch (NotFoundException e) {
             warnings.add("Version not found for " + matchingSchema.getLocation() + ". Field tags skipped.");
             return 0;
@@ -158,46 +153,6 @@ public class OdcsTagProjector {
         return OdcsSchemaLocations.isValid(parsed)
                 && Objects.equals(groupId, parsed[0])
                 && Objects.equals(artifactId, parsed[1]);
-    }
-
-    private String resolveTargetVersion(OdcsSchema schema, String groupId, String artifactId) {
-        String versionExpression = versionExpressionOf(schema.getLocation());
-
-        if (versionExpression != null && !versionExpression.isBlank()) {
-            if (versionExpression.contains("=")) {
-                String branchName = versionExpression.split("=", 2)[1];
-                GAV gav = storage.getBranchTip(new GA(groupId, artifactId),
-                        new BranchId(branchName), RetrievalBehavior.SKIP_DISABLED_LATEST);
-                return gav.getRawVersionId();
-            }
-            if (VersionId.isValid(versionExpression)) {
-                try {
-                    storage.getArtifactVersionMetaData(groupId, artifactId,
-                            versionExpression);
-                    return versionExpression;
-                } catch (VersionNotFoundException e) {
-                    // Not a version: try it as a branch name
-                }
-            }
-            GAV gav = storage.getBranchTip(new GA(groupId, artifactId),
-                    new BranchId(versionExpression), RetrievalBehavior.SKIP_DISABLED_LATEST);
-            return gav.getRawVersionId();
-        }
-
-        // No version given: the latest version (the order of getArtifactVersions is not defined)
-        return storage.getBranchTip(new GA(groupId, artifactId), BranchId.LATEST,
-                RetrievalBehavior.SKIP_DISABLED_LATEST).getRawVersionId();
-    }
-
-    private static String versionExpressionOf(String location) {
-        String versionExpression = null;
-        if (location != null && location.contains(":")) {
-            String afterColon = location.substring(location.indexOf(':') + 1);
-            if (!afterColon.isEmpty() && !afterColon.isBlank()) {
-                versionExpression = afterColon;
-            }
-        }
-        return versionExpression;
     }
 
     private int addTags(Map<String, String> labels, String tagPrefix, String fieldPath,

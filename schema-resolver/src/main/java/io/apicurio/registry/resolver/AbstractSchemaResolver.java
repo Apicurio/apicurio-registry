@@ -96,9 +96,10 @@ public abstract class AbstractSchemaResolver<S, T> implements SchemaResolver<S, 
         schemaCache.configureGlobalIdKeyExtractor(SchemaLookupResult::getGlobalId);
         schemaCache.configureContentKeyExtractor(schema -> {
             var rawSchema = schema.getParsedSchema().getRawSchema();
-            // Results read by content hash alone carry no global ID or content ID; a serializer reusing them
-            // through the content index would write an ID of 0, so they are not indexed by content.
-            if (rawSchema != null && (schema.getGlobalId() != 0 || schema.getContentId() != 0)) {
+            // A serializer may write either globalId or contentId, so results missing either ID (such as
+            // single-ID or content-hash deserializer lookups) must not be indexed by content; reusing them
+            // would write an ID of 0.
+            if (rawSchema != null && schema.getGlobalId() != 0 && schema.getContentId() != 0) {
                 return ContentWithReferences.builder()
                         .content(IoUtil.toString(rawSchema))
                         .references(schema.getReferences())

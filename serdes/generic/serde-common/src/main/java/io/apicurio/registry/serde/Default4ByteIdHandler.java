@@ -28,32 +28,32 @@ public class Default4ByteIdHandler implements IdHandler {
 
     @Override
     public void writeId(ArtifactReference reference, OutputStream out) throws IOException {
-        long id;
-        if (idOption == IdOption.globalId) {
-            if (reference.getGlobalId() == null) {
-                throw new IllegalStateException(
-                        "Missing globalId. IdOption is globalId but there is no contentId in the ArtifactReference");
-            }
-            id = reference.getGlobalId();
-        } else {
-            id = reference.getContentId();
-        }
+        long id = resolveIdToWrite(reference, idOption);
         out.write(ByteBuffer.allocate(idSize).putInt((int) id).array());
     }
 
     @Override
     public void writeId(ArtifactReference reference, ByteBuffer buffer) {
-        long id;
-        if (idOption == IdOption.globalId) {
-            if (reference.getGlobalId() == null) {
-                throw new IllegalStateException(
-                        "Missing globalId. IdOption is globalId but there is no globalId in the ArtifactReference");
-            }
-            id = reference.getGlobalId();
-        } else {
-            id = reference.getContentId();
-        }
+        long id = resolveIdToWrite(reference, idOption);
         buffer.putInt((int) id);
+    }
+
+    static long resolveIdToWrite(ArtifactReference reference, IdOption idOption) {
+        if (idOption == IdOption.globalId) {
+            Long globalId = reference.getGlobalId();
+            if (globalId == null || globalId <= 0) {
+                throw new IllegalStateException(
+                        "Missing globalId. IdOption is globalId but there is no valid globalId in the ArtifactReference");
+            }
+            return globalId;
+        } else {
+            Long contentId = reference.getContentId();
+            if (contentId == null || contentId <= 0) {
+                throw new IllegalStateException(
+                        "Missing contentId. IdOption is contentId but there is no valid contentId in the ArtifactReference");
+            }
+            return contentId;
+        }
     }
 
     /**

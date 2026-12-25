@@ -21,31 +21,13 @@ public class Legacy8ByteIdHandler implements IdHandler {
 
     @Override
     public void writeId(ArtifactReference reference, OutputStream out) throws IOException {
-        long id;
-        if (idOption == IdOption.globalId) {
-            if (reference.getGlobalId() == null) {
-                throw new IllegalStateException(
-                        "Missing globalId. IdOption is globalId but there is no contentId in the ArtifactReference");
-            }
-            id = reference.getGlobalId();
-        } else {
-            id = reference.getContentId();
-        }
+        long id = Default4ByteIdHandler.resolveIdToWrite(reference, idOption);
         out.write(ByteBuffer.allocate(idSize).putLong(id).array());
     }
 
     @Override
     public void writeId(ArtifactReference reference, ByteBuffer buffer) {
-        long id;
-        if (idOption == IdOption.globalId) {
-            if (reference.getGlobalId() == null) {
-                throw new IllegalStateException(
-                        "Missing globalId. IdOption is globalId but there is no globalId in the ArtifactReference");
-            }
-            id = reference.getGlobalId();
-        } else {
-            id = reference.getContentId();
-        }
+        long id = Default4ByteIdHandler.resolveIdToWrite(reference, idOption);
         buffer.putLong(id);
     }
 

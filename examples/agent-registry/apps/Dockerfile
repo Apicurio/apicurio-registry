@@ -9,21 +9,21 @@
 ARG QL4J_VERSION=2.0.0.Beta4
 ARG QL4J_MCP_SERVER_VERSION=1.15.1
 
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.9-eclipse-temurin-25 AS build
 ARG QL4J_VERSION
 WORKDIR /src
 RUN git clone -q --depth 1 --branch "${QL4J_VERSION}" https://github.com/quarkiverse/quarkus-langchain4j.git .
 RUN --mount=type=cache,target=/root/.m2 \
     ./mvnw -B -q -f samples/agent-registry-workflow/pom.xml package -DskipTests -pl text-agent,orchestrator
 
-FROM maven:3.9-eclipse-temurin-21 AS build-mcp-server
+FROM maven:3.9-eclipse-temurin-25 AS build-mcp-server
 ARG QL4J_MCP_SERVER_VERSION
 WORKDIR /src
 RUN git clone -q --depth 1 --branch "${QL4J_MCP_SERVER_VERSION}" https://github.com/quarkiverse/quarkus-langchain4j.git .
 RUN --mount=type=cache,target=/root/.m2 \
     ./mvnw -B -q -f samples/agent-registry-workflow/pom.xml package -DskipTests -pl weather-server
 
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:25-jre
 WORKDIR /apps
 COPY --from=build-mcp-server /src/samples/agent-registry-workflow/weather-server/target/quarkus-app /apps/weather-server
 COPY --from=build /src/samples/agent-registry-workflow/text-agent/target/quarkus-app /apps/text-agent

@@ -1,0 +1,4 @@
+$type: group-v1
+registryIds: [test]
+groupId: beta
+description: Group from repo B

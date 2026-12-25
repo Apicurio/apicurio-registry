@@ -1,5 +1,6 @@
 package io.apicurio.registry.cli;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import io.apicurio.registry.cli.config.Config;
@@ -30,6 +31,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlMatching;
 import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
+import static io.apicurio.registry.cli.utils.Mapper.MAPPER;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @QuarkusTest
@@ -74,6 +76,28 @@ public class GitOpsCommandTest {
               "sources": {
                 "main-repo": "abc1234",
                 "staging-repo": "def5678"
+              }
+            }""";
+
+    private static final String STATUS_WITH_WARNING = """
+            {
+              "syncState": "IDLE",
+              "lastSuccessfulSync": "2026-08-31T10:15:30Z",
+              "lastSyncAttempt": "2026-08-31T10:15:30Z",
+              "groupCount": 1,
+              "artifactCount": 2,
+              "versionCount": 2,
+              "errors": [],
+              "warnings": [
+                {
+                  "detail": "3 metadata files use GitOps data format version v0.",
+                  "source": "main-repo",
+                  "count": 3,
+                  "examplePath": "groups/my-group/artifacts/my-artifact.registry.yaml"
+                }
+              ],
+              "sources": {
+                "main-repo": "abc1234"
               }
             }""";
 
@@ -124,6 +148,28 @@ public class GitOpsCommandTest {
               "artifactCount": 7,
               "versionCount": 15,
               "errors": []
+            }""";
+
+    private static final String VALIDATE_TASK_WITH_WARNING = """
+            {
+              "taskId": "task-001",
+              "type": "pull",
+              "repoId": "my-repo",
+              "ref": "main",
+              "state": "completed",
+              "result": "success",
+              "groupCount": 1,
+              "artifactCount": 2,
+              "versionCount": 2,
+              "errors": [],
+              "warnings": [
+                {
+                  "detail": "1 metadata file uses GitOps data format version v0.",
+                  "source": "my-repo",
+                  "count": 1,
+                  "examplePath": "artifact-person.registry.yaml"
+                }
+              ]
             }""";
 
     private static final String VALIDATE_TASK_FAILURE = """
@@ -263,6 +309,32 @@ public class GitOpsCommandTest {
         assertThat(output)
                 .contains("\"syncState\"")
                 .contains("IDLE");
+    }
+
+    @Test
+    void statusShowsWarningsInTable() {
+        stubStatus(STATUS_WITH_WARNING);
+
+        assertThat(cmd.execute("gitops", "status")).isZero();
+
+        assertThat(out.toString())
+                .contains("Warnings")
+                .contains("[main-repo] 3 metadata files use GitOps data format version v0.");
+    }
+
+    @Test
+    void statusShowsWarningsInJson() throws Exception {
+        stubStatus(STATUS_WITH_WARNING);
+
+        final var json = executeForJson("gitops", "status", "-o", "json");
+
+        assertThat(json.get("warnings")).isEqualTo(MAPPER.readTree("""
+                [{
+                  "detail": "3 metadata files use GitOps data format version v0.",
+                  "source": "main-repo",
+                  "count": 3,
+                  "examplePath": "groups/my-group/artifacts/my-artifact.registry.yaml"
+                }]"""));
     }
 
     @Test
@@ -479,6 +551,70 @@ public class GitOpsCommandTest {
         assertThat(output)
                 .contains("failure")
                 .contains("Schema contains breaking change");
+    }
+
+    @Test
+    void validateShowsWarningsInTable() {
+        stubValidateTask(VALIDATE_TASK_WITH_WARNING);
+
+        // A warning does not fail the validation
+        assertThat(cmd.execute("gitops", "validate", "--repo", "my-repo", "--ref", "main")).isZero();
+
+        assertThat(out.toString())
+                .contains("success")
+                .contains("Warnings")
+                .contains("[my-repo] 1 metadata file uses GitOps data format version v0.");
+    }
+
+    @Test
+    void validateShowsWarningsInJson() throws Exception {
+        stubValidateTask(VALIDATE_TASK_WITH_WARNING);
+
+        final var json = executeForJson("gitops", "validate", "--repo", "my-repo", "--ref", "main", "-o", "json");
+
+        // The warning's fields are checked in statusShowsWarningsInJson; this only checks validate includes it
+        final var warnings = json.path("warnings");
+        assertThat(warnings.size()).isEqualTo(1);
+        assertThat(warnings.get(0).get("source").asText()).isEqualTo("my-repo");
+    }
+
+    private void stubStatus(final String body) {
+        wireMock.stubFor(get(urlEqualTo(STATUS_PATH))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(body)));
+    }
+
+    /**
+     * Stubs a validation that is accepted as task-001 and then completes with the given task body.
+     */
+    private void stubValidateTask(final String completedTask) {
+        wireMock.stubFor(post(urlEqualTo(VALIDATE_PATH))
+                .willReturn(aResponse()
+                        .withStatus(202)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(VALIDATE_TASK_PENDING)));
+
+        wireMock.stubFor(get(urlMatching(VALIDATE_PATH + "/task-001"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(completedTask)));
+
+        wireMock.stubFor(delete(urlMatching(VALIDATE_PATH + "/task-001"))
+                .willReturn(aResponse().withStatus(204)));
+    }
+
+    /**
+     * Runs a command and parses its JSON output, ignoring what setUp printed.
+     */
+    private JsonNode executeForJson(final String... args) throws Exception {
+        out.getBuffer().setLength(0);
+        assertThat(cmd.execute(args))
+                .as("exit code; stderr: %s; stdout: %s", err, out)
+                .isZero();
+        return MAPPER.readTree(out.toString());
     }
 
     @Test

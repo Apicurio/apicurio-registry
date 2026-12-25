@@ -33,6 +33,7 @@ public class ProcessingState {
     @Setter
     private Instant commitTime;
     private final List<PollingError> errors = new ArrayList<>();
+    private final List<DeprecatedFormatWarning> warnings = new ArrayList<>();
 
     @Getter
     private final Map<String, PollingDataFile> pathIndex = new HashMap<>();
@@ -102,10 +103,14 @@ public class ProcessingState {
         return unmodifiableList(errors);
     }
 
+    public void recordWarning(DeprecatedFormatWarning warning) {
+        warnings.add(warning);
+    }
+
     public PollingProcessingResult getResult() {
         return isSuccessful()
-                ? PollingProcessingResult.success(groupCount, artifactCount, versionCount)
-                : PollingProcessingResult.failure(errors);
+                ? PollingProcessingResult.success(groupCount, artifactCount, versionCount, warnings)
+                : PollingProcessingResult.failure(errors, warnings);
     }
 
     public Set<PollingDataFile> fromTypeIndex(Type type) {

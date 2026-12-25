@@ -154,13 +154,11 @@ A repository may mix versions, so it can be converted file by file.
 | Migrations | [`FormatMigration`](../app/src/main/java/io/apicurio/registry/storage/impl/polling/format/FormatMigration.java), [`V0ToV1Migration`](../app/src/main/java/io/apicurio/registry/storage/impl/polling/format/V0ToV1Migration.java) | One step from a version to the next |
 | Resolution | [`DataFormat`](../app/src/main/java/io/apicurio/registry/storage/impl/polling/format/DataFormat.java) | Parses `$type`, applies the migrations, names the current types |
 | Parsing | [`Any`](../app/src/main/java/io/apicurio/registry/storage/impl/polling/model/Any.java) | Binds an upgraded file to the model class |
-| Reporting | [`AbstractPollingDataSourceManager`](../app/src/main/java/io/apicurio/registry/storage/impl/polling/AbstractPollingDataSourceManager.java) | Logs the deprecation warning once per load |
+| Reporting | [`AbstractPollingDataSourceManager`](../app/src/main/java/io/apicurio/registry/storage/impl/polling/AbstractPollingDataSourceManager.java) | Logs the deprecation warnings once per load, and records them for the sync status and the dry-run validation result |
 
 ## Limitations and open work
 
-1. The deprecation warning is in the logs only. It isn't yet in `/admin/gitops/status` or in the dry-run
-   validation result ([#11101](https://github.com/Apicurio/apicurio-registry/issues/11101)).
-2. There is no offline converter. The rename above and the export cover `v0` to `v1`
+1. There is no offline converter. The rename above and the export cover `v0` to `v1`
    ([#9946](https://github.com/Apicurio/apicurio-registry/issues/9946) proposes an offline validator,
    which could convert as well).
 

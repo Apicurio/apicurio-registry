@@ -16,10 +16,13 @@
 
 package io.apicurio.registry.storage.impl.gitops;
 
+import io.apicurio.registry.storage.impl.polling.DeprecatedFormatWarning;
+import io.apicurio.registry.storage.impl.polling.format.FormatVersion;
 import io.apicurio.registry.storage.util.GitopsTestProfile;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
 import io.restassured.RestAssured;
+import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -31,12 +34,21 @@ import static org.hamcrest.Matchers.aMapWithSize;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 @QuarkusTest
 @TestProfile(GitopsTestProfile.class)
 public class GitOpsStatusTest {
+
+    @Inject
+    GitOpsConfig gitOpsConfig;
+
+    private String repoId() {
+        return gitOpsConfig.getRepos().get(0).id();
+    }
 
     @Test
     void statusEndpointReturnsInitializingBeforeFirstLoad() {
@@ -67,6 +79,50 @@ public class GitOpsStatusTest {
                     .body("artifactCount", greaterThanOrEqualTo(1))
                     .body("versionCount", greaterThanOrEqualTo(1))
                     .body("errors", empty());
+        });
+    }
+
+    @Test
+    void statusEndpointReportsDeprecatedFormatWarningsUntilTheFilesAreConverted() throws Exception {
+        var testRepository = GitTestRepositoryManager.getTestRepository();
+        Map<String, String> previousSources = given()
+                .get("/apis/registry/v3/admin/gitops/status")
+                .then()
+                .extract()
+                .path("sources");
+
+        // One v0 file (artifact-person) and one v1 file: the load succeeds with one warning
+        testRepository.load("git/format-mixed");
+        var expected = new DeprecatedFormatWarning(repoId(), FormatVersion.V0, 1, "artifact-person.registry.yaml");
+
+        await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> {
+            given()
+                    .when()
+                    .get("/apis/registry/v3/admin/gitops/status")
+                    .then()
+                    .statusCode(200)
+                    .body("syncState", equalTo("IDLE"))
+                    .body("sources", not(equalTo(previousSources)))
+                    .body("errors", empty())
+                    .body("warnings", hasSize(1))
+                    .body("warnings[0].source", equalTo(expected.source()))
+                    .body("warnings[0].count", equalTo(expected.count()))
+                    .body("warnings[0].examplePath", equalTo(expected.examplePath()))
+                    .body("warnings[0].detail", equalTo(expected.detail()));
+        });
+
+        // A v1-only commit clears the warning
+        testRepository.load("git/smoke01");
+
+        await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> {
+            given()
+                    .when()
+                    .get("/apis/registry/v3/admin/gitops/status")
+                    .then()
+                    .statusCode(200)
+                    .body("syncState", equalTo("IDLE"))
+                    .body("artifactCount", equalTo(1))
+                    .body("warnings", empty());
         });
     }
 

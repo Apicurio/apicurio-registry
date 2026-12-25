@@ -52,6 +52,7 @@ public final class Columns {
     public static final String VERSION_COUNT = "Versions";
     public static final String SOURCES = "Sources";
     public static final String ERRORS = "Errors";
+    public static final String WARNINGS = "Warnings";
     public static final String TASK_ID = "Task ID";
     public static final String REPO_ID = "Repo ID";
     public static final String REF = "Ref";

@@ -7,6 +7,7 @@ import io.apicurio.registry.storage.dto.ArtifactVersionMetaDataDto;
 import io.apicurio.registry.storage.dto.ContentWrapperDto;
 import io.apicurio.registry.storage.error.ContentNotFoundException;
 import io.apicurio.registry.storage.error.RegistryStorageException;
+import io.apicurio.registry.storage.impl.sql.HandleFactory;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.binder.cache.CaffeineCacheMetrics;
 import jakarta.annotation.PostConstruct;
@@ -17,6 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 import static io.apicurio.common.apps.config.ConfigPropertyCategory.CATEGORY_STORAGE;
 
@@ -86,6 +88,9 @@ public class ContentCacheDecorator extends RegistryStorageDecoratorBase {
     @Inject
     MeterRegistry meterRegistry;
 
+    @Inject
+    HandleFactory handles;
+
     private Cache<Long, ContentWrapperDto> byIdCache;
     private Cache<String, ContentWrapperDto> byHashCache;
     private Cache<Long, ContentWrapperDto> contentAndTypeByIdCache;
@@ -139,21 +144,21 @@ public class ContentCacheDecorator extends RegistryStorageDecoratorBase {
         if (!enabled) {
             return delegate.getContentById(contentId);
         }
-        return byIdCache.get(contentId, id -> delegate.getContentById(id));
+        return cachedOrLoad(byIdCache, contentId, id -> delegate.getContentById(id));
     }
 
     public ContentWrapperDto getContentByHash(String contentHash) {
         if (!enabled) {
             return delegate.getContentByHash(contentHash);
         }
-        return byHashCache.get(contentHash, hash -> delegate.getContentByHash(hash));
+        return cachedOrLoad(byHashCache, contentHash, hash -> delegate.getContentByHash(hash));
     }
 
     public ContentWrapperDto getContentAndArtifactTypeById(long contentId) {
         if (!enabled || contentAndTypeByIdCache == null) {
             return delegate.getContentAndArtifactTypeById(contentId);
         }
-        return contentAndTypeByIdCache.get(contentId, id -> delegate.getContentAndArtifactTypeById(id));
+        return cachedOrLoad(contentAndTypeByIdCache, contentId, id -> delegate.getContentAndArtifactTypeById(id));
     }
 
     public void deleteArtifactVersion(String groupId, String artifactId, String version) {
@@ -172,7 +177,24 @@ public class ContentCacheDecorator extends RegistryStorageDecoratorBase {
         }
         delegate.deleteArtifactVersion(groupId, artifactId, version);
         if (contentId != null) {
-            contentAndTypeByIdCache.invalidate(contentId);
+            // Again after the commit: until then another thread can still load the entry.
+            Long deletedContentId = contentId;
+            contentAndTypeByIdCache.invalidate(deletedContentId);
+            handles.afterCommit(() -> contentAndTypeByIdCache.invalidate(deletedContentId));
         }
+    }
+
+    /**
+     * Returns the cached value, or loads it and caches it. While a transaction is open on this thread (a
+     * unit of work), the load may see content that is not committed yet, and that the unit may still roll
+     * back, so it is returned without being cached.
+     */
+    private <K> ContentWrapperDto cachedOrLoad(Cache<K, ContentWrapperDto> cache, K key,
+            Function<K, ContentWrapperDto> loader) {
+        if (handles.isInTransaction()) {
+            ContentWrapperDto cached = cache.getIfPresent(key);
+            return cached != null ? cached : loader.apply(key);
+        }
+        return cache.get(key, loader);
     }
 }

@@ -85,6 +85,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import static io.apicurio.common.apps.config.ConfigPropertyCategory.CATEGORY_STORAGE;
 import static io.apicurio.registry.metrics.MetricsConstants.STORAGE_STRUCTURED_CONTENT_INDEX_FAILURES;
@@ -503,6 +504,14 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
         return false;
     }
 
+    /**
+     * One transaction for the whole work; see {@link HandleFactory#inUnitOfWork(Supplier)}.
+     */
+    @Override
+    public <T> T inUnitOfWork(Supplier<T> work) {
+        return handles.inUnitOfWork(work);
+    }
+
     @Override
     public String storageName() {
         return "sql";
@@ -563,25 +572,26 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
         EditableArtifactMetaDataDto amd = artifactMetaData == null
             ? EditableArtifactMetaDataDto.builder().build() : artifactMetaData;
 
-        // Create the group if it doesn't exist yet.
-        ensureGroupForNewArtifact(groupId, createdOn, owner);
-
-        // Ensure the content exists. If this is a dryRun, or if the create fails, this
-        // could result in orphaned content. That's OK because we have an async process
-        // that will later delete any orphaned content.
-        long cid = -1;
-        if (versionContent != null) {
-            // Put the content in the DB and get the unique content ID back.
-            cid = ensureContentAndGetId(artifactType, versionContent, versionIsDraft);
-        }
-        final long contentId = cid;
-
         try {
+            // One transaction for the group, the content and the artifact rows, so a create that fails
+            // (or a dryRun) leaves none of them behind.
+            // A dryRun therefore holds the locks of the content row it inserts until it rolls back, like
+            // any other create. Concurrent inserts of the same content wait for it, and on MySQL the
+            // waiters can deadlock when the row they waited for is rolled back (InnoDB's duplicate-key
+            // pattern); withHandle's bounded deadlock retry re-runs the loser. See
+            // SqlConcurrentCreateTest#concurrentDryRunsAndCreatesWithSameContentAllSucceed.
             return handles.withHandle(handle -> {
                 // Always roll back the transaction if this is a dryRun
                 if (dryRun) {
                     handle.setRollback(true);
                 }
+
+                // Create the group if it doesn't exist yet.
+                ensureGroupForNewArtifactRaw(handle, groupId, createdOn, owner);
+
+                // Put the content in the DB and get the unique content ID back.
+                final long contentId = versionContent == null ? -1
+                    : ensureContentAndGetId(artifactType, versionContent, versionIsDraft);
 
                 Map<String, String> labels = amd.getLabels();
                 String labelsStr = RegistryContentUtils.serializeLabels(labels);
@@ -639,12 +649,22 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
         }
     }
 
-    private void ensureGroupForNewArtifact(String groupId, Date createdOn, String owner) {
-        if (groupId != null && !isGroupExists(groupId)) {
+    private void ensureGroupForNewArtifactRaw(Handle handle, String groupId, Date createdOn, String owner) {
+        if (groupId != null && !groupRepository.isGroupExistsRaw(handle, groupId)) {
             if (enableAutomaticGroupCreation) {
-                // Only create group metadata for non-default groups.
-                ensureGroup(GroupMetaDataDto.builder().groupId(groupId).createdOn(createdOn.getTime())
-                        .modifiedOn(createdOn.getTime()).owner(owner).modifiedBy(owner).build());
+                // Only create group metadata for non-default groups. A group created concurrently fails
+                // the insert; the savepoint keeps that from failing this transaction.
+                GroupMetaDataDto group = GroupMetaDataDto.builder().groupId(groupId)
+                        .createdOn(createdOn.getTime()).modifiedOn(createdOn.getTime()).owner(owner)
+                        .modifiedBy(owner).build();
+                try {
+                    handle.inSavepoint(h -> {
+                        createGroup(group);
+                        return null;
+                    });
+                } catch (GroupAlreadyExistsException e) {
+                    // This is OK - we're happy if the group already exists.
+                }
             } else {
                 throw new GroupNotFoundException(groupId);
             }
@@ -832,18 +852,23 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
 
         Date createdOn = new Date();
 
-        // Put the content in the DB and get the unique content ID back.
-        long contentId = ensureContentAndGetId(artifactType, content, isDraft);
-
         try {
-            // Create version and return
+            // Create version and return. The content is stored in the same transaction.
             return handles.withHandle(handle -> {
                 // Always roll back the transaction if this is a dryRun
                 if (dryRun) {
                     handle.setRollback(true);
                 }
 
+                // Lock the artifact before any other statement, as every version write does (draft
+                // publish included): a consistent lock order (artifact, then content) avoids deadlocks,
+                // and on MySQL the first plain read fixes the REPEATABLE READ snapshot, so it must come
+                // after the lock to see versions committed while this transaction waited for it.
                 lockArtifactForVersionWrite(handle, groupId, artifactId);
+
+                // Put the content in the DB and get the unique content ID back.
+                long contentId = ensureContentAndGetId(artifactType, content, isDraft);
+
                 boolean isFirstVersion = countArtifactVersionsRaw(handle, groupId, artifactId) == 0;
                 indexNewVersionBeforeGlobalIdRaw(handle, groupId, artifactId, content, isDraft);
 
@@ -869,13 +894,14 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
 
 
         Date createdOn = new Date();
-        long contentId = ensureContentAndGetId(artifactType, content, isDraft);
-
         try {
             return handles.withHandle(handle -> {
                 // Lock a stable parent row before selecting the version set. Locking only existing
                 // versions lets a waiting statement miss a concurrently inserted version on PostgreSQL.
+                // The lock is the first statement, before the content is stored: see createArtifactVersion.
                 lockArtifactForVersionWrite(handle, groupId, artifactId);
+                // The content is stored in the same transaction as the version.
+                long contentId = ensureContentAndGetId(artifactType, content, isDraft);
                 Integer currentMax = handle
                         .createQuery(sqlStatements.selectMaxVersionOrderForUpdate())
                         .bind(0, normalizeGroupId(groupId)).bind(1, artifactId).mapTo(Integer.class)
@@ -1359,13 +1385,13 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
 
         log.debug("Updating content for artifact version: {} {} @ {}", groupId, artifactId, version);
 
-        // Put the new content in the DB and get the unique content ID back.
-        long contentId = ensureContentAndGetId(artifactType, content, true);
-
-        // Update the version content and its structured-content index in a single transaction so the
-        // index can never be left pointing at a previous version's content.
+        // Store the new content, update the version content and its structured-content index, in a
+        // single transaction so the index can never be left pointing at a previous version's content.
         handles.withHandleNoException(handle -> {
+            // Lock first, then store the content: see createArtifactVersion.
             lockArtifactForVersionWrite(handle, groupId, artifactId);
+            // Put the new content in the DB and get the unique content ID back.
+            long contentId = ensureContentAndGetId(artifactType, content, true);
             versionRepository.updateArtifactVersionContentRaw(handle, groupId, artifactId, version,
                     contentId);
             // The structured-content index is artifact-scoped and reflects the artifact's latest version.
@@ -1621,14 +1647,6 @@ public abstract class AbstractSqlRegistryStorage implements RegistryStorage {
             throws RegistryStorageException {
 
         return configRepository.getStaleConfigProperties(lastRefresh);
-    }
-
-    private void ensureGroup(GroupMetaDataDto group) {
-        try {
-            createGroup(group);
-        } catch (GroupAlreadyExistsException e) {
-            // This is OK - we're happy if the group already exists.
-        }
     }
 
     /**

@@ -3,6 +3,8 @@ package io.apicurio.registry.config;
 import io.apicurio.common.apps.config.DynamicConfigPropertyDto;
 import io.apicurio.registry.storage.RegistryStorage;
 import io.apicurio.registry.storage.decorator.RegistryStorageProxyFactory;
+import io.apicurio.registry.storage.impl.sql.AbstractHandleFactory;
+import io.apicurio.registry.storage.impl.sql.MockHandleFactories;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -18,6 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -34,12 +37,14 @@ public class RegistryStorageConfigCacheTest {
 
     private RegistryStorage delegate;
     private RegistryStorageConfigCache cache;
+    private final AbstractHandleFactory handles = MockHandleFactories.create();
 
     @BeforeEach
     void setUp() {
         delegate = mock(RegistryStorage.class);
 
         cache = new RegistryStorageConfigCache();
+        cache.handles = handles;
         cache.enabled = true;
         cache.log = LoggerFactory.getLogger(RegistryStorageConfigCacheTest.class);
         cache.setDelegate(delegate);
@@ -191,5 +196,49 @@ public class RegistryStorageConfigCacheTest {
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void valueReadInsideAUnitOfWorkIsNotCached() throws Exception {
+        // Inside the unit the read can see the unit's own uncommitted change, which it may roll back.
+        when(delegate.getConfigProperty("apicurio.a")).thenReturn(
+                new DynamicConfigPropertyDto("apicurio.a", "uncommitted"),
+                new DynamicConfigPropertyDto("apicurio.a", "committed"));
+
+        assertThrows(IllegalStateException.class, () -> handles.inUnitOfWork(() -> {
+            assertEquals("uncommitted", cache.getConfigProperty("apicurio.a").getValue());
+            throw new IllegalStateException("abort the unit");
+        }));
+
+        assertEquals("committed", cache.getConfigProperty("apicurio.a").getValue());
+        assertEquals("committed", cache.getConfigProperty("apicurio.a").getValue());
+        verify(delegate, times(2)).getConfigProperty("apicurio.a");
+    }
+
+    @Test
+    void setInsideAUnitOfWorkInvalidatesAgainOnceTheUnitCommits() throws Exception {
+        // Until the unit commits, another thread still reads the previous value and may cache it.
+        when(delegate.getConfigProperty("apicurio.a")).thenReturn(
+                new DynamicConfigPropertyDto("apicurio.a", "old"),
+                new DynamicConfigPropertyDto("apicurio.a", "new"));
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            handles.inUnitOfWork(() -> {
+                cache.setConfigProperty(new DynamicConfigPropertyDto("apicurio.a", "new"));
+                try {
+                    assertEquals("old", executor.submit(() -> cache.getConfigProperty("apicurio.a"))
+                            .get(10, TimeUnit.SECONDS).getValue());
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+                return null;
+            });
+        } finally {
+            executor.shutdownNow();
+        }
+
+        assertEquals("new", cache.getConfigProperty("apicurio.a").getValue());
+        verify(delegate, times(2)).getConfigProperty("apicurio.a");
     }
 }

@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 public class DefaultSchemaResolverTest {
@@ -119,6 +120,60 @@ public class DefaultSchemaResolverTest {
         assertEquals(schemaContent,
                 new String(result2.getParsedSchema().getRawSchema(), StandardCharsets.UTF_8));
         assertEquals(1, mockAdapter.timesGetContentByHashCalled);
+    }
+
+    @Test
+    void testContentHashLookupDoesNotIndexUnsetIds() {
+        MockRegistryClientFacade mockFacade = new MockRegistryClientFacade("schema content");
+        DefaultSchemaResolver<String, String> resolver = createResolver(mockFacade);
+
+        resolver.resolveSchemaByArtifactReference(ArtifactReference.builder().contentHash("hash").build());
+
+        assertFalse(resolver.schemaCache.containsByGlobalId(0L));
+        assertFalse(resolver.schemaCache.containsByContentId(0L));
+
+        resolver.resolveSchemaByArtifactReference(ArtifactReference.builder().globalId(0L).build());
+
+        assertEquals(1, mockFacade.getGetSchemaByGlobalIdCallCount());
+    }
+
+    @Test
+    void testContentIdLookupDoesNotIndexUnsetGlobalId() {
+        MockRegistryClientFacade mockFacade = new MockRegistryClientFacade("schema content");
+        DefaultSchemaResolver<String, String> resolver = createResolver(mockFacade);
+
+        resolver.resolveSchemaByArtifactReference(ArtifactReference.builder().contentId(7L).build());
+
+        assertFalse(resolver.schemaCache.containsByGlobalId(0L));
+
+        resolver.resolveSchemaByArtifactReference(ArtifactReference.builder().globalId(0L).build());
+
+        assertEquals(1, mockFacade.getGetSchemaByGlobalIdCallCount());
+    }
+
+    @Test
+    void testContentIdZeroLookupIsNotCachedAsAnId() {
+        MockRegistryClientFacade mockFacade = new MockRegistryClientFacade("schema content");
+        DefaultSchemaResolver<String, String> resolver = createResolver(mockFacade);
+        ArtifactReference reference = ArtifactReference.builder().contentId(0L).build();
+
+        resolver.resolveSchemaByArtifactReference(reference);
+
+        assertFalse(resolver.schemaCache.containsByGlobalId(0L));
+        assertFalse(resolver.schemaCache.containsByContentId(0L));
+
+        resolver.resolveSchemaByArtifactReference(reference);
+
+        assertEquals(2L, mockFacade.getDereferenceRequests().stream()
+                .filter(request -> request.equals("contentId:false"))
+                .count());
+    }
+
+    private DefaultSchemaResolver<String, String> createResolver(MockRegistryClientFacade mockFacade) {
+        DefaultSchemaResolver<String, String> resolver = new DefaultSchemaResolver<>();
+        resolver.setClientFacade(mockFacade);
+        resolver.configure(Map.of(), new MockSchemaParser());
+        return resolver;
     }
 
 }

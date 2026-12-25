@@ -467,6 +467,8 @@ When reviewing a PR, check the compatibility impact of the affected areas:
 
 - User-facing versioning and support policy:
   `docs/modules/ROOT/pages/getting-started/assembly-versioning-support-policy.adoc`
+- Upgrading to 3.5.0:
+  `docs/modules/ROOT/pages/getting-started/assembly-upgrading-to-3-5.adoc`
 - Upgrading to 3.4.0:
   `docs/modules/ROOT/pages/getting-started/assembly-upgrading-to-3-4.adoc`
 - v2 → v3 migration guide:

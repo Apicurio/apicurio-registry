@@ -17,71 +17,47 @@
 package io.apicurio.registry.serde.tracing;
 
 import io.apicurio.registry.resolver.SchemaLookupResult;
-import io.opentelemetry.api.GlobalOpenTelemetry;
-import io.opentelemetry.api.trace.Span;
-import io.opentelemetry.api.trace.SpanKind;
-import io.opentelemetry.api.trace.StatusCode;
-import io.opentelemetry.api.trace.Tracer;
-import io.opentelemetry.api.trace.TracerProvider;
-import io.opentelemetry.context.Scope;
 
-public class SerDesTracer {
+import java.util.logging.Logger;
 
-    private static final String INSTRUMENTATION_NAME = "io.apicurio.registry.serde";
-    private static final String INSTRUMENTATION_VERSION = "3.x";
+/**
+ * Traces serialize and deserialize operations. No OpenTelemetry type appears in the signatures: the
+ * serdes declare opentelemetry-api optional, so this interface and its implementations must load and
+ * run with that jar absent (issue #11566). {@link #create()} picks the OpenTelemetry implementation
+ * only when the API is on the classpath.
+ */
+public interface SerDesTracer {
 
-    private boolean isTracingEnabled() {
-        return GlobalOpenTelemetry.getTracerProvider() != TracerProvider.noop();
-    }
-
-    public <T> T traceSerialize(String topic, SerDesOperation<T> operation) {
-        if (!isTracingEnabled()) {
-            return operation.execute(Span.getInvalid());
-        }
-        return trace("serde.serialize", topic, "serialize", operation);
-    }
-
-    public <T> T traceDeserialize(String topic, SerDesOperation<T> operation) {
-        if (!isTracingEnabled()) {
-            return operation.execute(Span.getInvalid());
-        }
-        return trace("serde.deserialize", topic, "deserialize", operation);
-    }
-
-    public <T> T traceSchemaResolve(String topic, String operationType,
-            SerDesOperation<T> operation) {
-        if (!isTracingEnabled()) {
-            return operation.execute(Span.getInvalid());
-        }
-        return trace("serde.resolve_schema", topic, operationType, operation);
-    }
-
-    private <T> T trace(String spanName, String topic, String operationType,
-            SerDesOperation<T> operation) {
-        Tracer tracer = GlobalOpenTelemetry.getTracer(INSTRUMENTATION_NAME, INSTRUMENTATION_VERSION);
-        Span span = tracer.spanBuilder(spanName)
-                .setSpanKind(SpanKind.INTERNAL)
-                .setAttribute(SerDesAttributes.TOPIC, topic)
-                .setAttribute(SerDesAttributes.OPERATION, operationType)
-                .startSpan();
-
-        try (Scope scope = span.makeCurrent()) {
-            T result = operation.execute(span);
-            span.setStatus(StatusCode.OK);
-            return result;
-        } catch (Exception e) {
-            span.setStatus(StatusCode.ERROR, e.getMessage());
-            span.recordException(e);
-            if (e instanceof RuntimeException re) {
-                throw re;
-            }
-            throw new RuntimeException(e);
-        } finally {
-            span.end();
+    static SerDesTracer create() {
+        try {
+            // The class is initialized here, inside the guard, so a GlobalOpenTelemetry whose
+            // static initializer fails also falls back to the no-op tracer.
+            Class.forName("io.opentelemetry.api.GlobalOpenTelemetry", true,
+                    SerDesTracer.class.getClassLoader());
+            return new OpenTelemetrySerDesTracer();
+        } catch (ClassNotFoundException absent) {
+            return new NoOpSerDesTracer();
+        } catch (LinkageError broken) {
+            // A logger field in an interface would be implicitly public API, so it is fetched
+            // here instead; getLogger caches, and each create() call logs once.
+            Logger.getLogger(SerDesTracer.class.getName()).warning(
+                    "opentelemetry-api is on the classpath but cannot be linked ("
+                            + broken.getClass().getSimpleName() + ": " + broken.getMessage()
+                            + "); the serdes run without tracing.");
+            return new NoOpSerDesTracer();
         }
     }
 
-    public static void setSchemaAttributes(Span span, SchemaLookupResult<?> schema, boolean cacheHit) {
+    <T> T traceSerialize(String topic, SerDesOperation<T> operation);
+
+    <T> T traceDeserialize(String topic, SerDesOperation<T> operation);
+
+    <T> T traceSchemaResolve(String topic, String operationType, SerDesOperation<T> operation);
+
+    /**
+     * Decorates the span of a traced operation with the identifiers of the schema it used.
+     */
+    static void setSchemaAttributes(SerDesSpan span, SchemaLookupResult<?> schema, boolean cacheHit) {
         if (schema == null || !span.isRecording()) {
             return;
         }
@@ -98,7 +74,7 @@ public class SerDesTracer {
     }
 
     @FunctionalInterface
-    public interface SerDesOperation<T> {
-        T execute(Span span);
+    interface SerDesOperation<T> {
+        T execute(SerDesSpan span);
     }
 }

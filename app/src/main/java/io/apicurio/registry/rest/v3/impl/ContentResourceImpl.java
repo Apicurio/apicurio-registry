@@ -7,12 +7,15 @@ import io.apicurio.registry.content.ContentHandle;
 import io.apicurio.registry.content.TypedContent;
 import io.apicurio.registry.content.refs.ExternalReference;
 import io.apicurio.registry.content.refs.ReferenceFinder;
+import io.apicurio.registry.content.refs.ReferenceFinderException;
 import io.apicurio.registry.logging.Logged;
 import io.apicurio.registry.metrics.health.liveness.ResponseErrorLivenessCheck;
 import io.apicurio.registry.metrics.health.readiness.ResponseTimeoutReadinessCheck;
 import io.apicurio.registry.rest.v3.ContentResource;
 import io.apicurio.registry.rest.v3.beans.ArtifactReference;
 import io.apicurio.registry.rest.v3.beans.VersionContent;
+import io.apicurio.registry.storage.error.InvalidArtifactTypeException;
+import io.apicurio.registry.storage.error.InvalidContentException;
 import io.apicurio.registry.storage.impl.sql.RegistryStorageContentUtils;
 import io.apicurio.registry.types.provider.ArtifactTypeUtilProvider;
 import io.apicurio.registry.types.provider.ArtifactTypeUtilProviderFactory;
@@ -24,6 +27,7 @@ import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
+import org.slf4j.Logger;
 
 import java.io.InputStream;
 import java.util.Comparator;
@@ -39,6 +43,9 @@ import java.util.stream.Collectors;
 @Interceptors({ ResponseErrorLivenessCheck.class, ResponseTimeoutReadinessCheck.class })
 @Logged
 public class ContentResourceImpl implements ContentResource {
+
+    @Inject
+    Logger log;
 
     @Inject
     ArtifactTypeUtilProviderFactory factory;
@@ -62,11 +69,21 @@ public class ContentResourceImpl implements ContentResource {
         // Auto-detect artifact type if not provided
         if (artifactType == null || artifactType.isBlank()) {
             artifactType = ArtifactTypeUtil.determineArtifactType(typedContent, null, factory);
+        } else if (!factory.getAllArtifactTypes().contains(artifactType)) {
+            throw new InvalidArtifactTypeException("Invalid or unknown artifact type: " + artifactType);
         }
 
         ArtifactTypeUtilProvider provider = factory.getArtifactTypeProvider(artifactType);
         ReferenceFinder referenceFinder = provider.getReferenceFinder();
-        Set<ExternalReference> externalRefs = referenceFinder.findExternalReferences(typedContent);
+        Set<ExternalReference> externalRefs;
+        try {
+            externalRefs = referenceFinder.findExternalReferences(typedContent);
+        } catch (ReferenceFinderException e) {
+            // Malformed content is a client error. Keep the parser's message out of the response.
+            log.debug("Unable to detect references", e);
+            throw new InvalidContentException("Unable to detect references: the content could not be parsed as "
+                    + artifactType + ".");
+        }
 
         return externalRefs.stream()
                 .map(ref -> {

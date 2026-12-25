@@ -161,6 +161,48 @@ class AdminResourceImplTest {
         }
     }
 
+    /**
+     * A ZIP entry whose name contains characters rejected by the host filesystem (for example,
+     * a NUL byte on POSIX or ':' on Windows) triggers InvalidPathException inside Path.resolve.
+     * It must surface as 400 BadRequestException (not 500), close the stream, and clean up the
+     * "apicurio-import_*" work directory.
+     */
+    @Test
+    void testImportData_RejectsInvalidPathEntryAsBadRequestAndCleansUpWorkDir(@TempDir Path workDir)
+            throws Exception {
+        ImportExportConfigProperties props = new ImportExportConfigProperties();
+        props.workDir = workDir.toString();
+        props.zipMaxEntrySize = 1024;
+        props.zipMaxTotalSize = 1024;
+        props.zipMaxEntryCount = 10;
+
+        AdminResourceImpl resource = new AdminResourceImpl();
+        resource.importExportProps = props;
+
+        CloseTrackingInputStream data = new CloseTrackingInputStream(
+                new ByteArrayInputStream(zipWithEntryName("invalid\u0000entry.json")));
+
+        BadRequestException exception = assertThrows(BadRequestException.class,
+                () -> resource.importData(null, null, false, data));
+
+        assertTrue(exception.getMessage().startsWith("Error importing data: Invalid ZIP entry:"));
+        assertTrue(data.closed, "Expected the ZipInputStream to be closed after an invalid-path import");
+        try (Stream<Path> entries = Files.list(workDir)) {
+            assertTrue(entries.findAny().isEmpty(),
+                    "Expected no leftover temp directories after an invalid-path import is rejected");
+        }
+    }
+
+    private static byte[] zipWithEntryName(String entryName) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(bytes, StandardCharsets.UTF_8)) {
+            zip.putNextEntry(new ZipEntry(entryName));
+            zip.write("{}".getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        return bytes.toByteArray();
+    }
+
     private static byte[] emptyZip() throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(bytes, StandardCharsets.UTF_8)) {

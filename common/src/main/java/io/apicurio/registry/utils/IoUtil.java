@@ -11,6 +11,7 @@ import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -83,12 +84,16 @@ public class IoUtil {
     }
 
     private static Path zipPath(ZipEntry entry, Path targetDir) throws IOException {
-        Path targetDirResolved = targetDir.resolve(entry.getName());
-        Path normalizedPath = targetDirResolved.normalize();
-        if (!normalizedPath.startsWith(targetDir)) {
-            throw new IOException("Invalid ZIP entry: " + entry.getName());
+        try {
+            Path targetDirResolved = targetDir.resolve(entry.getName());
+            Path normalizedPath = targetDirResolved.normalize();
+            if (!normalizedPath.startsWith(targetDir)) {
+                throw new IOException("Invalid ZIP entry: " + entry.getName());
+            }
+            return normalizedPath;
+        } catch (InvalidPathException e) {
+            throw new IOException("Invalid ZIP entry: " + entry.getName(), e);
         }
-        return normalizedPath;
     }
 
     private static ByteArrayOutputStream toBaos(InputStream stream) throws IOException {

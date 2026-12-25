@@ -229,7 +229,7 @@ public class SqlContractRuleRepository {
             throws RegistryStorageException {
         log.debug("Getting contract rules by tag: {}", tag);
         return handles.withHandle(handle -> {
-            String likePattern = "%\"" + tag + "\"%";
+            String likePattern = "%\"" + SqlSearchRepository.escapeLikeValue(tag, sqlStatements.dbType()) + "\"%";
             return handle.createQuery(sqlStatements.selectContractRulesByTag())
                     .bind(0, likePattern)
                     .map(rs -> {

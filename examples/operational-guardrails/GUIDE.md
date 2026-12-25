@@ -104,7 +104,7 @@ Not every path is limited: imports and edits of draft content are not, and the d
 not checked by the Confluent-compatible API
 ([#11222](https://github.com/Apicurio/apicurio-registry/issues/11222)).
 
-`apicurio.limits.config.max-requests-per-second` is not shown: it is accepted but nothing enforces it
+`apicurio.limits.config.max-requests-per-second` is not shown: it is deprecated and has no effect
 ([#11219](https://github.com/Apicurio/apicurio-registry/issues/11219)). Rate-limit in your gateway.
 
 ## Step 6: Clean up

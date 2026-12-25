@@ -28,6 +28,7 @@ public class DeprecatedPropertiesCheck {
 
     private static final String VERSION_3_1_0 = "3.1.0";
     private static final String VERSION_3_2_1 = "3.2.1";
+    private static final String VERSION_3_5_0 = "3.5.0";
     private static final String VERSION_4_0_0 = "4.0.0";
 
     public static class DeprecatedPropertyDef {
@@ -105,6 +106,9 @@ public class DeprecatedPropertiesCheck {
                         "It has no effect: the AI Catalog reports the specification version it implements."),
                 new DeprecatedPropertyDef("apicurio.ard.federation.default", null, "3.4.0", VERSION_4_0_0, false,
                         "It has no effect: ARD federation modes other than none are not implemented."),
+                new DeprecatedPropertyDef("apicurio.limits.config.max-requests-per-second", null, VERSION_3_5_0, VERSION_4_0_0, false,
+                        "It has no effect: the registry does not limit the request rate."
+                                + " Limit it in an API gateway or ingress in front of the registry."),
                 new DeprecatedPropertyDef("apicurio.a2a.agent.name", "apicurio.instance.name", "3.4.0", VERSION_4_0_0, false),
                 new DeprecatedPropertyDef("apicurio.ai-catalog.host-name", "apicurio.instance.name", "3.4.0", VERSION_4_0_0, false),
                 new DeprecatedPropertyDef("apicurio.kafkasql.ssl.truststore.password", "apicurio.kafkasql.security.ssl.truststore.password", VERSION_3_1_0, VERSION_4_0_0, false),

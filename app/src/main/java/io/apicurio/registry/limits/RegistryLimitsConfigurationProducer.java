@@ -67,9 +67,13 @@ public class RegistryLimitsConfigurationProducer {
     @Info(category = CATEGORY_LIMITS, description = "Max artifact description length", availableSince = "2.1.0.Final")
     Long defaultMaxDescriptionLength;
 
+    /**
+     * @deprecated It has no effect: the registry does not limit the request rate. It will be removed in 4.0.0.
+     */
+    @Deprecated(since = "3.5.0", forRemoval = true)
     @Inject
     @ConfigProperty(defaultValue = "-1", name = "apicurio.limits.config.max-requests-per-second")
-    @Info(category = CATEGORY_LIMITS, description = "Max artifact requests per second", availableSince = "2.2.3.Final")
+    @Info(category = CATEGORY_LIMITS, description = "Deprecated, has no effect, and will be removed in 4.0.0: limit the request rate in an API gateway or ingress instead", availableSince = "2.2.3.Final")
     Long defaultMaxRequestsPerSecond;
 
     private boolean isConfigured = true;

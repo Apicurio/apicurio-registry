@@ -1,0 +1,21 @@
+include::{mod-loc}shared/all-attributes.adoc[]
+
+[id="upgrading-to-3-5_{context}"]
+= Upgrading to {registry} 3.5
+
+:_mod-docs-content-type: ASSEMBLY
+
+[role="_abstract"]
+Review the following changes before upgrading to {registry} 3.5.
+
+[id="upgrading-to-3-5-autoscaling_{context}"]
+== Autoscaling for the app and UI
+
+If you enable autoscaling for the app or UI, the {operator} now preserves the replica count set by the HorizontalPodAutoscaler (HPA). Previously, the {operator} reset the Deployment to `minReplicas` on reconciliation.
+
+No changes to your `ApicurioRegistry3` resource are required. On upgrade, the {operator} preserves the current replica count as it transfers control to the HPA. New autoscaled Deployments start at `minReplicas`, which defaults to one.
+
+[role="_additional-resources"]
+.Additional resources
+* xref:getting-started/assembly-deploying-registry-operator.adoc#configuring-autoscaling_{context}[Autoscaling configuration]
+* link:https://github.com/Apicurio/apicurio-registry/issues/11758[Issue #11758]

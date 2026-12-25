@@ -1057,7 +1057,7 @@ spec:
 :_mod-docs-content-type: REFERENCE
 
 [role="_abstract"]
-You can configure the {operator} to manage a horizontal pod autoscaler (HPA) for the app and UI components. When autoscaling is enabled, the {operator} creates an HPA that targets the component's Deployment, and the static `replicas` field is ignored.
+You can configure the {operator} to manage a horizontal pod autoscaler (HPA) for the app and UI components. When you enable autoscaling, the {operator} preserves the current replica count of an existing Deployment or starts a new Deployment at `minReplicas`. The HPA then controls the replica count within the configured limits. If you disable autoscaling or remove the `autoscaling` block, the {operator} applies the component's static `replicas` value again, or one replica if you omit it.
 
 [source,yaml]
 ----

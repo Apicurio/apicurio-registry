@@ -74,30 +74,26 @@ public class ResourceFactory {
     public static final String RESOURCE_TYPE_NETWORK_POLICY = "networkpolicy";
     public static final String RESOURCE_TYPE_HORIZONTAL_POD_AUTOSCALER = "horizontalpodautoscaler";
 
-    public Deployment getDefaultAppDeployment(ApicurioRegistry3 primary) {
-        var autoscaling = ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getApp)
-                .map(ComponentSpec::getAutoscaling).orElse(null);
-        boolean autoscalingEnabled = ofNullable(autoscaling).map(AutoscalingSpec::getEnabled)
-                .orElse(Boolean.FALSE);
-
-        int replicas;
-        if (autoscalingEnabled) {
-            replicas = ofNullable(autoscaling).map(AutoscalingSpec::getMinReplicas).orElse(DEFAULT_REPLICAS);
-            var explicitReplicas = ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getApp)
-                    .map(AppSpec::getReplicas).orElse(null);
-            if (explicitReplicas != null) {
+    private static Integer deploymentReplicas(ApicurioRegistry3 primary, String component,
+            Optional<? extends ComponentSpec> spec) {
+        var replicas = spec.map(ComponentSpec::getReplicas);
+        if (spec.map(ComponentSpec::getAutoscaling).map(AutoscalingSpec::getEnabled).orElse(false)) {
+            if (replicas.isPresent()) {
                 StatusManager.get(primary).getConditionManager(ValidationErrorConditionManager.class)
-                        .recordError("Both spec.app.replicas and spec.app.autoscaling are configured. "
-                                + "The replicas field will be ignored when autoscaling is enabled.");
+                        .recordError("Both spec.%s.replicas and spec.%s.autoscaling are configured. "
+                                + "The replicas field will be ignored when autoscaling is enabled.", component, component);
             }
-        } else {
-            replicas = Optional.ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getApp)
-                    .map(AppSpec::getReplicas).orElse(DEFAULT_REPLICAS);
+            // DeploymentReplicaHandoff preserves the live count before the operator omits replicas.
+            return null;
         }
+        return replicas.orElse(DEFAULT_REPLICAS);
+    }
 
-        var r = initDefaultDeployment(primary, COMPONENT_APP, replicas,
-                ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getApp)
-                        .map(AppSpec::getPodTemplateSpec).orElse(null));
+    public Deployment getDefaultAppDeployment(ApicurioRegistry3 primary) {
+        var app = ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getApp);
+        var r = initDefaultDeployment(primary, COMPONENT_APP,
+                deploymentReplicas(primary, COMPONENT_APP_SPEC_FIELD_NAME, app),
+                app.map(AppSpec::getPodTemplateSpec).orElse(null));
 
         var readinessProbe = DEFAULT_READINESS_PROBE;
         var livenessProbe = DEFAULT_LIVENESS_PROBE;
@@ -106,9 +102,7 @@ public class ResourceFactory {
                 new ContainerPortBuilder().withName("management").withProtocol("TCP").withContainerPort(9000).build()
         );
 
-        Optional<TLSSpec> tlsSpec = ofNullable(primary.getSpec())
-                .map(ApicurioRegistry3Spec::getApp)
-                .map(AppSpec::getTls);
+        Optional<TLSSpec> tlsSpec = app.map(AppSpec::getTls);
 
         if (tlsSpec.isPresent()) {
             var keystore = new SecretKeyRefTool(tlsSpec.map(TLSSpec::getKeystoreSecretRef)
@@ -127,7 +121,6 @@ public class ResourceFactory {
             }
         }
 
-        // Replicas
         mergeDeploymentPodTemplateSpec(
                 COMPONENT_APP_SPEC_FIELD_NAME,
                 primary,
@@ -148,31 +141,11 @@ public class ResourceFactory {
     }
 
     public Deployment getDefaultUIDeployment(ApicurioRegistry3 primary) {
-        var uiAutoscaling = ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getUi)
-                .map(ComponentSpec::getAutoscaling).orElse(null);
-        boolean uiAutoscalingEnabled = ofNullable(uiAutoscaling).map(AutoscalingSpec::getEnabled)
-                .orElse(Boolean.FALSE);
+        var ui = ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getUi);
+        var r = initDefaultDeployment(primary, COMPONENT_UI,
+                deploymentReplicas(primary, COMPONENT_UI_SPEC_FIELD_NAME, ui),
+                ui.map(UiSpec::getPodTemplateSpec).orElse(null));
 
-        int uiReplicas;
-        if (uiAutoscalingEnabled) {
-            uiReplicas = ofNullable(uiAutoscaling).map(AutoscalingSpec::getMinReplicas)
-                    .orElse(DEFAULT_REPLICAS);
-            var explicitReplicas = ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getUi)
-                    .map(UiSpec::getReplicas).orElse(null);
-            if (explicitReplicas != null) {
-                StatusManager.get(primary).getConditionManager(ValidationErrorConditionManager.class)
-                        .recordError("Both spec.ui.replicas and spec.ui.autoscaling are configured. "
-                                + "The replicas field will be ignored when autoscaling is enabled.");
-            }
-        } else {
-            uiReplicas = Optional.ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getUi)
-                    .map(UiSpec::getReplicas).orElse(DEFAULT_REPLICAS);
-        }
-
-        var r = initDefaultDeployment(primary, COMPONENT_UI, uiReplicas,
-                ofNullable(primary.getSpec()).map(ApicurioRegistry3Spec::getUi)
-                        .map(UiSpec::getPodTemplateSpec).orElse(null));
-        // Replicas
         mergeDeploymentPodTemplateSpec(
                 COMPONENT_UI_SPEC_FIELD_NAME,
                 primary,
@@ -245,7 +218,7 @@ public class ResourceFactory {
     }
 
     private static Deployment initDefaultDeployment(ApicurioRegistry3 primary, String componentId,
-                                                    int replicas, PodTemplateSpec pts) {
+                                                    Integer replicas, PodTemplateSpec pts) {
         var r = new Deployment();
         r.setMetadata(new ObjectMeta());
         r.getMetadata().setNamespace(primary.getMetadata().getNamespace());

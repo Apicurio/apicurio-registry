@@ -17,6 +17,7 @@ import io.apicurio.registry.operator.feat.SearchIndex;
 import io.apicurio.registry.operator.feat.SqlStorage;
 import io.apicurio.registry.operator.feat.TLS;
 import io.apicurio.registry.operator.feat.security.Auth;
+import io.apicurio.registry.operator.resource.DeploymentReplicaHandoff;
 import io.apicurio.registry.operator.status.ReadyConditionManager;
 import io.apicurio.registry.operator.status.StatusManager;
 import io.apicurio.registry.operator.utils.JavaOptsAppend;
@@ -56,6 +57,16 @@ public class AppDeploymentResource extends CRUDKubernetesDependentResource<Deplo
     }
 
     @Override
+    public Deployment create(Deployment desired, ApicurioRegistry3 primary, Context<ApicurioRegistry3> context) {
+        if (desired.getSpec().getReplicas() != null) {
+            return super.create(desired, primary, context);
+        }
+        var initial = DeploymentReplicaHandoff.initialDeployment(desired, primary.getSpec().getApp());
+        var created = super.create(initial, primary, context);
+        return update(created, desired, primary, context);
+    }
+
+    @Override
     public Deployment update(Deployment actual, Deployment desired, ApicurioRegistry3 primary,
             Context<ApicurioRegistry3> context) {
         // When switching to Recreate, the live Deployment may still have a rollingUpdate field
@@ -75,6 +86,7 @@ public class AppDeploymentResource extends CRUDKubernetesDependentResource<Deplo
             log.info("Cleared rollingUpdate from Deployment {} before switching to Recreate strategy",
                     actual.getMetadata().getName());
         }
+        DeploymentReplicaHandoff.beforeUpdate(actual, desired, context);
         return super.update(actual, desired, primary, context);
     }
 

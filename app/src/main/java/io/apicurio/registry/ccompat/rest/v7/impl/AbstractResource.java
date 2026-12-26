@@ -230,6 +230,9 @@ public abstract class AbstractResource {
             List<SchemaReference> schemaReferences, String schemaType, boolean normalize) {
         try {
             final String type = schemaType == null ? ArtifactType.AVRO : schemaType;
+            if (!factory.getAllArtifactTypes().contains(type)) {
+                throw new UnprocessableEntityException("Given schema is not from type: " + type);
+            }
             final String contentType = type.equals(ArtifactType.PROTOBUF) ? ContentTypes.APPLICATION_PROTOBUF
                 : ContentTypes.APPLICATION_JSON;
             TypedContent typedSchemaContent = TypedContent.create(ContentHandle.create(schema), contentType);

@@ -44,6 +44,7 @@ import io.apicurio.registry.storage.impl.sql.RegistryStorageContentUtils;
 import io.apicurio.registry.cdi.Current;
 import io.apicurio.registry.extensions.AgentSearchHandler;
 import io.apicurio.registry.types.VersionState;
+import io.apicurio.registry.types.provider.ArtifactTypeUtilProviderFactory;
 import io.apicurio.registry.utils.StringUtil;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Instance;
@@ -102,6 +103,9 @@ public class SearchResourceImpl implements SearchResource {
 
     @Inject
     Instance<AgentSearchHandler> agentSearch;
+
+    @Inject
+    ArtifactTypeUtilProviderFactory factory;
 
     private static SearchFilter parseLabelFilter(String prop) {
         int delimiterIndex = prop.lastIndexOf(":");
@@ -263,6 +267,11 @@ public class SearchResourceImpl implements SearchResource {
         String ct = getContentType();
         TypedContent typedContent = TypedContent.create(content, ct);
 
+        if (canonical && artifactType != null
+                && !factory.getAllArtifactTypes().contains(artifactType)) {
+            throw new BadRequestException("Unknown artifact type: " + artifactType);
+        }
+
         Set<SearchFilter> filters = new HashSet<SearchFilter>();
         if (canonical && artifactType != null) {
             String canonicalHash = contentUtils.getCanonicalContentHash(typedContent, artifactType, null,
@@ -410,6 +419,11 @@ public class SearchResourceImpl implements SearchResource {
         }
         String ct = getContentType();
         TypedContent typedContent = TypedContent.create(content, ct);
+
+        if (canonical && artifactType != null
+                && !factory.getAllArtifactTypes().contains(artifactType)) {
+            throw new BadRequestException("Unknown artifact type: " + artifactType);
+        }
 
         if (canonical && artifactType != null) {
             String canonicalHash = contentUtils.getCanonicalContentHash(typedContent, artifactType, null,

@@ -6,8 +6,7 @@ import org.junit.jupiter.api.Test;
 import static io.restassured.RestAssured.given;
 
 @QuarkusTest
-public class CanonicalSearchArtifactTypeTest {
-
+class CanonicalSearchArtifactTypeTest {
     private static final String[] PATHS = {
             "/apis/registry/v3/search/artifacts",
             "/apis/registry/v3/search/versions",
@@ -18,7 +17,7 @@ public class CanonicalSearchArtifactTypeTest {
             "{\"type\":\"record\",\"name\":\"R\",\"fields\":[{\"name\":\"x\",\"type\":\"int\"}]}";
 
     @Test
-    public void rejectsInvalidArtifactType() {
+    void rejectsInvalidArtifactType() {
         for (String path : PATHS) {
             for (String type : new String[] { "INVALID_TYPE", "avro", "" }) {
                 search(path, type, 400);
@@ -27,7 +26,7 @@ public class CanonicalSearchArtifactTypeTest {
     }
 
     @Test
-    public void acceptsValidArtifactType() {
+    void acceptsValidArtifactType() {
         for (String path : PATHS) {
             search(path, "AVRO", 200);
         }

@@ -137,6 +137,13 @@ public class SearchResourceImpl implements SearchResource {
         return V2ApiUtil.dtoToSearchResults(results);
     }
 
+    private void validateArtifactType(Boolean canonical, String artifactType) {
+        if (Boolean.TRUE.equals(canonical) && artifactType != null
+                && !factory.getAllArtifactTypes().contains(artifactType)) {
+            throw new BadRequestException("Unknown artifact type: " + artifactType);
+        }
+    }
+
     /**
      * @see io.apicurio.registry.rest.v2.SearchResource#searchArtifactsByContent(Boolean, String, BigInteger,
      *      BigInteger, SortOrder, SortBy, InputStream)
@@ -173,10 +180,7 @@ public class SearchResourceImpl implements SearchResource {
         }
         TypedContent typedContent = TypedContent.create(content, contentType);
 
-        if (canonical && artifactType != null
-                && !factory.getAllArtifactTypes().contains(artifactType)) {
-            throw new BadRequestException("Unknown artifact type: " + artifactType);
-        }
+        validateArtifactType(canonical, artifactType);
 
         Set<SearchFilter> filters = new HashSet<SearchFilter>();
         if (canonical && artifactType != null) {

@@ -107,6 +107,13 @@ public class SearchResourceImpl implements SearchResource {
     @Inject
     ArtifactTypeUtilProviderFactory factory;
 
+    private void validateArtifactType(Boolean canonical, String artifactType) {
+        if (Boolean.TRUE.equals(canonical) && artifactType != null
+                && !factory.getAllArtifactTypes().contains(artifactType)) {
+            throw new BadRequestException("Unknown artifact type: " + artifactType);
+        }
+    }
+
     private static SearchFilter parseLabelFilter(String prop) {
         int delimiterIndex = prop.lastIndexOf(":");
         if (delimiterIndex == 0) {
@@ -267,10 +274,7 @@ public class SearchResourceImpl implements SearchResource {
         String ct = getContentType();
         TypedContent typedContent = TypedContent.create(content, ct);
 
-        if (canonical && artifactType != null
-                && !factory.getAllArtifactTypes().contains(artifactType)) {
-            throw new BadRequestException("Unknown artifact type: " + artifactType);
-        }
+        validateArtifactType(canonical, artifactType);
 
         Set<SearchFilter> filters = new HashSet<SearchFilter>();
         if (canonical && artifactType != null) {
@@ -420,10 +424,7 @@ public class SearchResourceImpl implements SearchResource {
         String ct = getContentType();
         TypedContent typedContent = TypedContent.create(content, ct);
 
-        if (canonical && artifactType != null
-                && !factory.getAllArtifactTypes().contains(artifactType)) {
-            throw new BadRequestException("Unknown artifact type: " + artifactType);
-        }
+        validateArtifactType(canonical, artifactType);
 
         if (canonical && artifactType != null) {
             String canonicalHash = contentUtils.getCanonicalContentHash(typedContent, artifactType, null,

@@ -178,6 +178,26 @@ class GitRepo {
     }
 
     RevCommit resolveHead() throws IOException {
+        if (repoConfig.commit() != null) {
+            ObjectId commitId = repository.resolve(repoConfig.commit());
+            if (commitId == null) {
+                throw new IOException("[" + repoConfig.id() + "] Pinned commit '" + repoConfig.commit()
+                        + "' could not be resolved in repository.");
+            }
+            try (RevWalk revWalk = new RevWalk(repository)) {
+                return revWalk.parseCommit(commitId);
+            }
+        }
+        if (repoConfig.tag() != null) {
+            ObjectId tagId = repository.resolve("refs/tags/" + repoConfig.tag());
+            if (tagId == null) {
+                throw new IOException("[" + repoConfig.id() + "] Pinned tag '" + repoConfig.tag()
+                        + "' could not be resolved in repository.");
+            }
+            try (RevWalk revWalk = new RevWalk(repository)) {
+                return revWalk.parseCommit(tagId);
+            }
+        }
         String branch = repoConfig.branch();
         ObjectId headId = repository.resolve("refs/heads/" + branch);
         if (headId == null) {

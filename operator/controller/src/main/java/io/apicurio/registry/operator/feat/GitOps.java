@@ -135,6 +135,12 @@ public class GitOps {
             if (!isBlank(repo.getBranch())) {
                 addEnvVar(env, prefix + APICURIO_GITOPS_REPOS_BRANCH_SUFFIX, repo.getBranch());
             }
+            if (!isBlank(repo.getTag())) {
+                addEnvVar(env, prefix + APICURIO_GITOPS_REPOS_TAG_SUFFIX, repo.getTag());
+            }
+            if (!isBlank(repo.getCommit())) {
+                addEnvVar(env, prefix + APICURIO_GITOPS_REPOS_COMMIT_SUFFIX, repo.getCommit());
+            }
         }
     }
 
@@ -276,6 +282,18 @@ public class GitOps {
                 sidecarEnv.add(new EnvVarBuilder()
                         .withName(prefix + APICURIO_GITOPS_REPOS_BRANCH_SUFFIX)
                         .withValue(repo.getBranch()).build());
+            }
+
+            if (!isBlank(repo.getTag())) {
+                sidecarEnv.add(new EnvVarBuilder()
+                        .withName(prefix + APICURIO_GITOPS_REPOS_TAG_SUFFIX)
+                        .withValue(repo.getTag()).build());
+            }
+
+            if (!isBlank(repo.getCommit())) {
+                sidecarEnv.add(new EnvVarBuilder()
+                        .withName(prefix + APICURIO_GITOPS_REPOS_COMMIT_SUFFIX)
+                        .withValue(repo.getCommit()).build());
             }
         }
         return sidecarEnv;

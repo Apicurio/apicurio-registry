@@ -46,6 +46,20 @@ public class GitOpsConfig extends AbstractPollingStorageConfig {
             use the indexed apicurio.gitops.repos.N.branch properties instead.""", availableSince = "3.2.0")
     Optional<String> repoBranch;
 
+    @ConfigProperty(name = "apicurio.gitops.repo.tag")
+    @Info(category = CATEGORY_GITOPS, description = """
+            Tag to pin in the repository. Mutually exclusive with branch and commit. \
+            This is a shorthand for single-repo setups. For multiple repositories, \
+            use the indexed apicurio.gitops.repos.N.tag properties instead.""", availableSince = "3.5.0")
+    Optional<String> repoTag;
+
+    @ConfigProperty(name = "apicurio.gitops.repo.commit")
+    @Info(category = CATEGORY_GITOPS, description = """
+            Exact commit SHA (40-character hex) to pin in the repository. Mutually exclusive with branch and tag. \
+            This is a shorthand for single-repo setups. For multiple repositories, \
+            use the indexed apicurio.gitops.repos.N.commit properties instead.""", availableSince = "3.5.0")
+    Optional<String> repoCommit;
+
     @ConfigProperty(name = "apicurio.gitops.validate.enabled", defaultValue = "true")
     @Info(category = CATEGORY_GITOPS, description = """
             Enable the dry-run validation endpoints and the sidecar validation watch loop. \
@@ -140,11 +154,12 @@ public class GitOpsConfig extends AbstractPollingStorageConfig {
 
     private List<GitRepoConfig> buildRepoList() {
         var indexed = readIndexedRepos();
-        boolean hasShorthand = repoDir.isPresent() || repoBranch.isPresent();
+        boolean hasShorthand = repoDir.isPresent() || repoBranch.isPresent()
+                || repoTag.isPresent() || repoCommit.isPresent();
 
         if (!indexed.isEmpty() && hasShorthand) {
             throw new ConfigurationException(
-                    "Cannot use both single-repo shorthand (apicurio.gitops.repo.dir/branch) "
+                    "Cannot use both single-repo shorthand (apicurio.gitops.repo.dir/branch/tag/commit) "
                     + "and multi-repo indexed (apicurio.gitops.repos.N.*) configuration. "
                     + "Use one or the other.");
         }
@@ -154,10 +169,12 @@ public class GitOpsConfig extends AbstractPollingStorageConfig {
             result = indexed;
         } else {
             // Single-repo shorthand (with defaults)
-            result = List.of(new GitRepoConfig(
+            result = List.of(createRepoConfig(
                     repoDir.orElse("default"),
                     repoDir.orElse("default"),
-                    repoBranch.orElse("main")));
+                    repoBranch,
+                    repoTag,
+                    repoCommit));
         }
         validateRepoList(result);
         return Collections.unmodifiableList(result);
@@ -186,29 +203,51 @@ public class GitOpsConfig extends AbstractPollingStorageConfig {
                 }
                 break;
             }
-            String branch = config.getOptionalValue("apicurio.gitops.repos." + i + ".branch", String.class)
-                    .orElse("main");
+            Optional<String> branch = config.getOptionalValue("apicurio.gitops.repos." + i + ".branch", String.class);
+            Optional<String> tag = config.getOptionalValue("apicurio.gitops.repos." + i + ".tag", String.class);
+            Optional<String> commit = config.getOptionalValue("apicurio.gitops.repos." + i + ".commit", String.class);
             String id = config.getOptionalValue("apicurio.gitops.repos." + i + ".id", String.class)
                     .orElse(dir.orElseThrow());
-            result.add(new GitRepoConfig(id, dir.orElseThrow(), branch));
+            result.add(createRepoConfig(id, dir.orElseThrow(), branch, tag, commit));
         }
 
         return result;
     }
 
+    private static GitRepoConfig createRepoConfig(String id, String dir, Optional<String> branch,
+            Optional<String> tag, Optional<String> commit) {
+        int setCount = (branch.isPresent() ? 1 : 0) + (tag.isPresent() ? 1 : 0) + (commit.isPresent() ? 1 : 0);
+        if (setCount > 1) {
+            throw new ConfigurationException("GitOps repository '" + id
+                    + "' specifies more than one of 'branch', 'tag', and 'commit'. Only one may be configured.");
+        }
+        if (commit.isPresent()) {
+            String sha = commit.get().trim();
+            if (!sha.matches("^[0-9a-fA-F]{40}$")) {
+                throw new ConfigurationException("GitOps repository '" + id
+                        + "' has invalid commit SHA '" + sha + "'. Expected a 40-character hex SHA.");
+            }
+            return new GitRepoConfig(id, dir, null, null, sha);
+        }
+        if (tag.isPresent()) {
+            return new GitRepoConfig(id, dir, null, tag.get().trim(), null);
+        }
+        return new GitRepoConfig(id, dir, branch.orElse("main"), null, null);
+    }
+
     static void validateRepoList(List<GitRepoConfig> repoList) {
         Set<String> ids = new HashSet<>();
-        Set<String> dirBranches = new HashSet<>();
+        Set<String> dirRefs = new HashSet<>();
         for (GitRepoConfig repo : repoList) {
             if (!ids.add(repo.id())) {
                 throw new ConfigurationException("Duplicate GitOps repository ID: '" + repo.id()
                         + "'. Each repository must have a unique ID.");
             }
-            String dirBranch = repo.dir() + ":" + repo.branch();
-            if (!dirBranches.add(dirBranch)) {
+            String dirRef = repo.dir() + ":" + repo.refKey();
+            if (!dirRefs.add(dirRef)) {
                 throw new ConfigurationException("Duplicate GitOps repository: dir='" + repo.dir()
-                        + "', branch='" + repo.branch()
-                        + "'. The same directory and branch combination cannot be configured twice.");
+                        + "', ref='" + repo.refKey()
+                        + "'. The same directory and ref combination cannot be configured twice.");
             }
         }
     }

@@ -21,7 +21,7 @@ import static lombok.AccessLevel.PRIVATE;
 
 @JsonDeserialize(using = None.class)
 @JsonInclude(NON_NULL)
-@JsonPropertyOrder({ "url", "branch", "dir" })
+@JsonPropertyOrder({ "url", "branch", "tag", "commit", "dir" })
 @NoArgsConstructor
 @AllArgsConstructor(access = PRIVATE)
 @SuperBuilder(toBuilder = true)
@@ -40,9 +40,23 @@ public class GitOpsRepoSpec {
 
     @JsonProperty("branch")
     @JsonPropertyDescription("""
-            Branch to track in the remote Git repository. Defaults to `main`.""")
+            Branch to track in the remote Git repository. Defaults to `main` \
+            when neither `tag` nor `commit` is specified. Mutually exclusive with `tag` and `commit`.""")
     @JsonSetter(nulls = SKIP)
     private String branch;
+
+    @JsonProperty("tag")
+    @JsonPropertyDescription("""
+            Tag to pin in the remote Git repository. Mutually exclusive with `branch` and `commit`.""")
+    @JsonSetter(nulls = SKIP)
+    private String tag;
+
+    @JsonProperty("commit")
+    @JsonPropertyDescription("""
+            Exact commit SHA (40-character hex) to pin in the remote Git repository. \
+            Mutually exclusive with `branch` and `tag`.""")
+    @JsonSetter(nulls = SKIP)
+    private String commit;
 
     @JsonProperty("dir")
     @JsonPropertyDescription("""

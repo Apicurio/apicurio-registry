@@ -63,4 +63,21 @@ class GitOpsConfigTest {
         assertThrows(ConfigurationException.class,
                 () -> GitOpsConfig.validateRepoList(repos));
     }
+
+    @Test
+    public void testPinnedTagAndCommitDistinctInSameDir() {
+        var repos = List.of(
+                new GitRepoConfig("id1", "samedir", null, "v1.0.0", null),
+                new GitRepoConfig("id2", "samedir", null, null, "0123456789abcdef0123456789abcdef01234567"));
+        GitOpsConfig.validateRepoList(repos);
+    }
+
+    @Test
+    public void testDuplicateDirAndTagRejected() {
+        var repos = List.of(
+                new GitRepoConfig("id1", "samedir", null, "v1.0.0", null),
+                new GitRepoConfig("id2", "samedir", null, "v1.0.0", null));
+        assertThrows(ConfigurationException.class,
+                () -> GitOpsConfig.validateRepoList(repos));
+    }
 }

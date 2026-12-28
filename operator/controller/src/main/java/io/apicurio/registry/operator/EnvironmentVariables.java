@@ -106,6 +106,8 @@ public class EnvironmentVariables {
     public static final String APICURIO_GITOPS_REPOS_PREFIX = "APICURIO_GITOPS_REPOS_";
     public static final String APICURIO_GITOPS_REPOS_URL_SUFFIX = "_URL";
     public static final String APICURIO_GITOPS_REPOS_BRANCH_SUFFIX = "_BRANCH";
+    public static final String APICURIO_GITOPS_REPOS_TAG_SUFFIX = "_TAG";
+    public static final String APICURIO_GITOPS_REPOS_COMMIT_SUFFIX = "_COMMIT";
     public static final String APICURIO_GITOPS_REPOS_DIR_SUFFIX = "_DIR";
     public static final String APICURIO_GITOPS_VALIDATE_HMAC_KEY = "APICURIO_GITOPS_VALIDATE_HMAC_KEY";
 

@@ -297,6 +297,54 @@ describe("axios OIDC token refresh", () => {
         expect(requestReauthenticationMock).toHaveBeenCalledTimes(1);
     });
 
+    it("retries through the AXIOS instance instead of the default axios", async () => {
+        const auth = oidcAuth(
+            vi.fn()
+                .mockResolvedValueOnce("expired-token")
+                .mockResolvedValueOnce("fresh-token"),
+            vi.fn().mockResolvedValue(undefined)
+        );
+
+        const { adapter, requests } = createAdapter([401, 200]);
+        const options = await createAuthOptions(auth);
+        // httpGet dispatches through the local AXIOS instance. If the retry
+        // went through the default axios instance, this spy would fire and
+        // the AXIOS instance interceptors would be skipped on the retry.
+        const defaultRequest = vi.spyOn(axios, "request");
+        let result: any;
+        try {
+            result = await httpGet<any>("/api/test", { ...options, adapter });
+        } finally {
+            const called = defaultRequest.mock.calls.length;
+            defaultRequest.mockRestore();
+            expect(called).toBe(0);
+        }
+        expect(result).toEqual({ message: "ok" });
+        expect(adapter).toHaveBeenCalledTimes(2);
+        expect(authorization(requests[1])).toBe("Bearer fresh-token");
+    });
+
+    it("shares one token refresh across concurrent 401 responses", async () => {
+        const auth = oidcAuth(
+            vi.fn(async () => "fresh-token"),
+            vi.fn(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            })
+        );
+
+        const { adapter, requests } = createAdapter([401, 401, 200, 200]);
+        const options = await createAuthOptions(auth);
+        const results = await Promise.all([
+            httpGet<any>("/api/test-a", { ...options, adapter }),
+            httpGet<any>("/api/test-b", { ...options, adapter })
+        ]);
+
+        expect(auth.refresh).toHaveBeenCalledTimes(1);
+        expect(adapter).toHaveBeenCalledTimes(4);
+        expect(results).toEqual([{ message: "ok" }, { message: "ok" }]);
+        expect(requests).toHaveLength(4);
+    });
+
     it("refreshes and retries on the default axios instance used by data contracts", async () => {
         const auth = oidcAuth(
             vi.fn()

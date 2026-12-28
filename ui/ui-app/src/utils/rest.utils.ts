@@ -1,4 +1,4 @@
-import axios, { AxiosHeaders, AxiosRequestConfig, InternalAxiosRequestConfig } from "axios";
+import axios, { AxiosHeaders, AxiosInstance, AxiosRequestConfig, InternalAxiosRequestConfig } from "axios";
 import { ContentTypes } from "@models/ContentTypes.ts";
 import { AuthService } from "@apitomy/common-ui-components";
 import { Buffer } from "buffer";
@@ -234,49 +234,53 @@ async function requestAxiosReauthentication(auth: AuthService): Promise<void> {
 /**
  * Refresh the OIDC token on a 401 and replay the request once with the new token.
  * Requests without an OIDC auth service, and a second 401 after the retry, are
- * rejected unchanged so callers still handle those errors as before.
+ * rejected unchanged so callers still handle those errors as before. The retry
+ * goes through the instance that made the original request, so that instance's
+ * defaults and interceptors stay in effect on the replay.
  */
-async function retryOn401(error: any): Promise<any> {
-    const config: InternalAxiosRequestConfig | undefined = error?.config;
-    const auth = config?.authService;
-    if (error?.response?.status !== 401 || !config || !auth || !auth.isOidcAuthEnabled()) {
-        return Promise.reject(error);
-    }
+function retryOn401With(instance: AxiosInstance) {
+    return async (error: any): Promise<any> => {
+        const config: InternalAxiosRequestConfig | undefined = error?.config;
+        const auth = config?.authService;
+        if (error?.response?.status !== 401 || !config || !auth || !auth.isOidcAuthEnabled()) {
+            return Promise.reject(error);
+        }
 
-    if (config.authRetried) {
-        console.warn("[rest.utils] Request is still unauthorized after token refresh");
-        await requestAxiosReauthentication(auth);
-        return Promise.reject(error);
-    }
+        if (config.authRetried) {
+            console.warn("[rest.utils] Request is still unauthorized after token refresh");
+            await requestAxiosReauthentication(auth);
+            return Promise.reject(error);
+        }
 
-    try {
-        await refreshAxiosTokens(auth);
-    } catch (e) {
-        console.error("[rest.utils] Token refresh failed", e);
-        await requestAxiosReauthentication(auth);
-        return Promise.reject(error);
-    }
+        try {
+            await refreshAxiosTokens(auth);
+        } catch (e) {
+            console.error("[rest.utils] Token refresh failed", e);
+            await requestAxiosReauthentication(auth);
+            return Promise.reject(error);
+        }
 
-    const token = await auth.getToken();
-    if (!token) {
-        console.error("[rest.utils] No token after refresh");
-        await requestAxiosReauthentication(auth);
-        return Promise.reject(error);
-    }
+        const token = await auth.getToken();
+        if (!token) {
+            console.error("[rest.utils] No token after refresh");
+            await requestAxiosReauthentication(auth);
+            return Promise.reject(error);
+        }
 
-    const retryConfig: AxiosRequestConfig = {
-        ...config,
-        authRetried: true,
-        headers: new AxiosHeaders(config.headers).set(AUTH_HEADER_KEY, `${BEARER_TOKEN_KEY} ${token}`)
+        const retryConfig: AxiosRequestConfig = {
+            ...config,
+            authRetried: true,
+            headers: new AxiosHeaders(config.headers).set(AUTH_HEADER_KEY, `${BEARER_TOKEN_KEY} ${token}`)
+        };
+        console.debug("[rest.utils] Retrying request after token refresh");
+        return instance.request(retryConfig);
     };
-    console.debug("[rest.utils] Retrying request after token refresh");
-    return axios.request(retryConfig);
 }
 
 // Data contracts and prompt rendering call the default axios instance directly,
 // while the admin import goes through the local instance below.
-axios.interceptors.response.use(undefined, retryOn401);
-AXIOS.interceptors.response.use(undefined, retryOn401);
+axios.interceptors.response.use(undefined, retryOn401With(axios));
+AXIOS.interceptors.response.use(undefined, retryOn401With(AXIOS));
 
 function createAxiosConfig(method: string, url: string, options: any, data?: any): AxiosRequestConfig {
     if (typeof data === "string") {

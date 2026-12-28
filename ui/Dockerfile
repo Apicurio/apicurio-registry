@@ -2,9 +2,9 @@
 # nginx is installed, instead of the full ubi10/nginx-126 image (+ node.js). The start-up
 # configuration scripts run in pure bash, and unused systemd/dbus/expat/util-linux RPMs pulled
 # in only by nginx's install-time scriptlets are erased.
-FROM registry.access.redhat.com/ubi10/ubi-micro@sha256:ac15ee06158c6e68d17dafba8725ffd865d06fa7f809e3ff62d87342d16709c5 AS micro
+FROM registry.access.redhat.com/ubi10/ubi-micro@sha256:1521ee33ad17174d49e378027232eaf0ca114288e4db3a1d9e6a1a73febfd805 AS micro
 
-FROM registry.access.redhat.com/ubi10/ubi@sha256:ded6adfa7b51d83bb97f5584dca763f72f4a9c3aa2fb3a210f17c3195159ad07 AS builder
+FROM registry.access.redhat.com/ubi10/ubi@sha256:9eb2c13b59afb3323196fce465fdb9a5c36234f6de3cf3c687798f16fe995184 AS builder
 COPY --from=micro / /mnt/rootfs
 RUN dnf install -y --installroot /mnt/rootfs --releasever 10 \
         --setopt install_weak_deps=false --setopt tsflags=nodocs --nodocs \

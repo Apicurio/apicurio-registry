@@ -412,6 +412,127 @@ public class WellKnownArdTest extends AbstractResourceTestBase {
                 .statusCode(400);
     }
 
+    private static String skillContent(String name, String tools) {
+        return """
+                ---
+                name: %s
+                description: Extract text from PDF files.
+                license: Apache-2.0
+                allowed-tools: %s
+                ---
+                # PDF processing
+
+                Use this skill when handling PDF files.
+                """.formatted(name, tools);
+    }
+
+    @Test
+    public void testArdSearchFindsSkillByTypeAndTags() throws Exception {
+        String groupId = TestUtils.generateGroupId();
+        String unique = TestUtils.generateArtifactId().replace("-", "");
+        String skillId = "ard-skill-" + unique;
+
+        createSkill(groupId, skillId, skillContent(skillId, "Read Write"));
+
+        givenAtRoot()
+                .when()
+                .contentType(ContentType.JSON)
+                .body("{\"query\": {\"text\": \"" + unique + "\", \"filter\": "
+                        + "{\"type\": [\"application/agent-skills+md\"]}}}")
+                .post("/.well-known/ard/search")
+                .then()
+                .statusCode(200)
+                .body("results", hasSize(1))
+                .body("results[0].type", equalTo("application/agent-skills+md"))
+                // allowed-tools are permissions of the skill, not agent capabilities.
+                .body("results[0].capabilities", hasSize(0))
+                .body("results[0].tags", containsInAnyOrder("allowed-tool=Read", "allowed-tool=Write",
+                        "skill.license=Apache-2.0"))
+                .body("results[0].identifier", containsString(":" + groupId + ":" + skillId));
+
+        // A capabilities filter does not match a skill: its capabilities are empty.
+        givenAtRoot()
+                .when()
+                .contentType(ContentType.JSON)
+                .body("{\"query\": {\"text\": \"" + unique + "\", \"filter\": "
+                        + "{\"capabilities\": [\"Write\"]}}}")
+                .post("/.well-known/ard/search")
+                .then()
+                .statusCode(200)
+                .body("results", hasSize(0));
+
+        // Each allowed tool is its own tag.
+        givenAtRoot()
+                .when()
+                .contentType(ContentType.JSON)
+                .body("{\"query\": {\"text\": \"" + unique + "\", \"filter\": "
+                        + "{\"tags\": [\"allowed-tool=Write\"]}}}")
+                .post("/.well-known/ard/search")
+                .then()
+                .statusCode(200)
+                .body("results", hasSize(1))
+                .body("results[0].identifier", containsString(":" + groupId + ":" + skillId));
+
+        // The license from SKILL.md is an entry tag, so it is filterable like a label.
+        givenAtRoot()
+                .when()
+                .contentType(ContentType.JSON)
+                .body("{\"query\": {\"text\": \"" + unique + "\", \"filter\": "
+                        + "{\"tags\": [\"skill.license=Apache-2.0\"]}}}")
+                .post("/.well-known/ard/search")
+                .then()
+                .statusCode(200)
+                .body("results", hasSize(1))
+                .body("results[0].identifier", containsString(":" + groupId + ":" + skillId));
+    }
+
+    @Test
+    public void testArdListAndExploreIncludeSkills() throws Exception {
+        String groupId = TestUtils.generateGroupId();
+        String unique = TestUtils.generateArtifactId().replace("-", "");
+        String skillId = "ard-skill-list-" + unique;
+
+        createSkill(groupId, skillId, skillContent(skillId, "Read"));
+
+        givenAtRoot()
+                .when()
+                .contentType(ContentType.JSON)
+                .queryParam("filter", "type=application/agent-skills+md")
+                .get("/.well-known/ard/agents")
+                .then()
+                .statusCode(200)
+                .body("items.type", everyItem(equalTo("application/agent-skills+md")))
+                .body("items.identifier", hasItem(containsString(":" + groupId + ":" + skillId)));
+
+        // Scope the facets to this test's skill, so another test's SKILL entry cannot satisfy it.
+        givenAtRoot()
+                .when()
+                .contentType(ContentType.JSON)
+                .body("{\"query\": {\"text\": \"" + unique + "\"}, "
+                        + "\"resultType\": {\"facets\": [{\"field\": \"type\"}]}}")
+                .post("/.well-known/ard/explore")
+                .then()
+                .statusCode(200)
+                .body("facets.type.buckets", hasSize(1))
+                .body("facets.type.buckets[0].value", equalTo("application/agent-skills+md"))
+                .body("facets.type.buckets[0].count", equalTo(1));
+    }
+
+    private void createSkill(String groupId, String artifactId, String content) {
+        CreateArtifact createArtifact = new CreateArtifact();
+        createArtifact.setArtifactId(artifactId);
+        createArtifact.setArtifactType(ArtifactType.SKILL);
+
+        CreateVersion createVersion = new CreateVersion();
+        VersionContent versionContent = new VersionContent();
+        versionContent.setContent(content);
+        versionContent.setContentType(ContentTypes.TEXT_MARKDOWN);
+        createVersion.setContent(versionContent);
+        createArtifact.setFirstVersion(createVersion);
+
+        clientV3.groups().byGroupId(groupId).artifacts().post(createArtifact);
+    }
+
     private void createAgentCard(String groupId, String artifactId, String content) {
         createAgentCard(groupId, artifactId, content, Map.of());
     }

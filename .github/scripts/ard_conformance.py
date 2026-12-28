@@ -60,7 +60,8 @@ def seed(base_url, seed_dir):
         body = {
             "artifactId": artifact["artifactId"],
             "artifactType": artifact["artifactType"],
-            "firstVersion": {"content": {"content": content, "contentType": "application/json"}},
+            "firstVersion": {"content": {"content": content,
+                                         "contentType": artifact.get("contentType", "application/json")}},
         }
         try:
             request("POST", url, body)

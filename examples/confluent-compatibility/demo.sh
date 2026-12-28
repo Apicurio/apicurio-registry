@@ -59,9 +59,15 @@ consume() { # tool topic url: the first record, with its schema ID
     --property schema.registry.url="$3" --property print.schema.ids=true --property schema.id.separator=' id=' | tail -1
 }
 wire_id() { # topic: the schema ID in the first record's header (magic byte 0, then 4 bytes)
+  # The record is read in full first: piping the consumer into `head` can close the pipe early
+  # and, under pipefail, fail the script.
+  local file
+  file=$(mktemp)
   docker compose exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 --topic "$1" \
-    --from-beginning --max-messages 1 --timeout-ms 30000 2> /dev/null | head -c 5 | od -An -tu1 |
+    --from-beginning --max-messages 1 --timeout-ms 30000 2> /dev/null > "$file" || true
+  head -c 5 "$file" | od -An -tu1 |
     awk 'NF == 5 {print "magic=" $1 " id=" ($2 * 16777216 + $3 * 65536 + $4 * 256 + $5)}'
+  rm -f "$file"
 }
 
 trap '[ -n "${KEEP:-}" ] || docker compose down -v > /dev/null 2>&1 || true' EXIT

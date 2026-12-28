@@ -9,6 +9,10 @@ import java.util.Optional;
 
 /**
  * Resolves request-derived values (external base URL, publisher domain) for discovery responses.
+ * <p>
+ * Forwarded headers must not be read here, because any client can send them. When
+ * {@code quarkus.http.proxy.proxy-address-forwarding} is enabled, Quarkus applies the headers of trusted
+ * proxies to the scheme, host and port of the request, and otherwise ignores them.
  */
 @ApplicationScoped
 public class WellKnownRequestSupport {
@@ -34,11 +38,6 @@ public class WellKnownRequestSupport {
             return configured.get();
         }
 
-        String forwardedHost = request.getHeader("X-Forwarded-Host");
-        if (!StringUtil.isEmpty(forwardedHost)) {
-            return forwardedHost;
-        }
-
         String host = request.getServerName();
         int port = request.getServerPort();
         return port > 0 ? host + ":" + port : host;
@@ -48,18 +47,6 @@ public class WellKnownRequestSupport {
         String scheme = request.getScheme();
         String host = request.getServerName();
         int port = request.getServerPort();
-
-        // Check for X-Forwarded headers (common in load balancers/proxies)
-        String forwardedProto = request.getHeader("X-Forwarded-Proto");
-        String forwardedHost = request.getHeader("X-Forwarded-Host");
-
-        if (!StringUtil.isEmpty(forwardedProto)) {
-            scheme = forwardedProto;
-        }
-        if (!StringUtil.isEmpty(forwardedHost)) {
-            host = forwardedHost;
-            port = -1; // Assume standard port when using forwarded host
-        }
 
         StringBuilder url = new StringBuilder();
         url.append(scheme).append("://").append(host);

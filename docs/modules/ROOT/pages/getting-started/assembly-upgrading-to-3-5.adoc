@@ -1,0 +1,37 @@
+include::{mod-loc}shared/all-attributes.adoc[]
+
+[id="upgrading-to-3-5_{context}"]
+= Upgrading to {registry} 3.5
+
+:_mod-docs-content-type: ASSEMBLY
+
+[role="_abstract"]
+Some changes in {registry} 3.5 can affect your configuration or clients.
+Review this page before you upgrade, together with the release notes.
+
+For the general upgrade procedure, backups, and rollbacks, see the versioning and support policy in Additional resources.
+
+[role="_additional-resources"]
+.Additional resources
+* xref:getting-started/assembly-versioning-support-policy.adoc[]
+
+
+// ref-upgrading-to-3-5-experimental
+[id="upgrading-to-3-5-experimental_{context}"]
+== Changes to experimental features in {registry} 3.5
+
+:_mod-docs-content-type: REFERENCE
+
+[role="_abstract"]
+Experimental features can change between minor versions.
+The following change affects deployments that enabled one in an earlier version.
+
+Forwarded headers in agent discovery responses::
+The AI Catalog, ARD, and Agent Card discovery endpoints no longer read the `X-Forwarded-Host` and `X-Forwarded-Proto` headers when proxy address forwarding is off, which is the default (link:https://github.com/Apicurio/apicurio-registry/issues/10823[#10823]).
+Before 3.5, any client could set the host in the links and `urn:air:` identifiers of the response with these headers.
++
+If {registry} runs behind a reverse proxy that changes the scheme, host, or port of requests, set `quarkus.http.proxy.proxy-address-forwarding=true`, `quarkus.http.proxy.enable-forwarded-host=true`, and `quarkus.http.proxy.trusted-proxies` to the addresses of your proxies.
+Otherwise the links use the address on which {registry} receives the request.
++
+When `apicurio.ai-catalog.publisher-domain` is not set, the publisher in the `urn:air:` identifiers now always includes the port, for example `registry.example.com:443`.
+Set the property to keep the identifiers that your clients already use.

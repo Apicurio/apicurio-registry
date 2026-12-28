@@ -104,6 +104,28 @@ public class WellKnownAiCatalogTest extends AbstractResourceTestBase {
             }
             """;
 
+    /**
+     * Address forwarding is off by default, so a client cannot choose the publisher or the links of the
+     * catalog with forwarded headers. {@link WellKnownForwardedHeadersTest} covers it being on.
+     */
+    @Test
+    public void testForwardedHeadersAreIgnoredByDefault() {
+        String authority = serverRootUrl.substring("http://".length());
+
+        givenAtRoot()
+                .when()
+                .header("X-Forwarded-Host", "attacker.example")
+                .header("X-Forwarded-Proto", "https")
+                .get("/.well-known/ai-catalog.json")
+                .then()
+                .statusCode(200)
+                .body("host.identifier", equalTo(authority))
+                .body("entries.find { it.type == 'application/ai-registry+json' }.identifier",
+                        startsWith("urn:air:" + authority + ":"))
+                .body("entries.find { it.type == 'application/ai-registry+json' }.url",
+                        equalTo(serverRootUrl + "/.well-known/ard/search"));
+    }
+
     @Test
     public void testGetAiCatalog() throws Exception {
         String groupId = TestUtils.generateGroupId();

@@ -110,6 +110,22 @@ class JdkAdapterTimeoutTest {
                 "Expected timeout after ~500 ms but took " + elapsedMs + " ms");
     }
 
+    @Test
+    void testTimedOutRequestIsRetried() {
+        RequestAdapter adapter = createAdapter(RegistryClientOptions.create()
+                .registryUrl(serverUrl())
+                .httpAdapter(HttpAdapterType.JDK)
+                .requestTimeout(5000, 500)
+                .retry(true, 2, 1, 2.0, 1));
+
+        Exception ex = assertTimeoutPreemptively(Duration.ofSeconds(10), () -> assertThrows(Exception.class,
+                () -> adapter.sendPrimitive(requestInfo(), null, String.class)));
+
+        assertTrue(hasCause(ex, HttpTimeoutException.class),
+                "Expected an HttpTimeoutException in the cause chain but got: " + ex);
+        assertEquals(3, accepted.size(), "Expected the initial request and 2 retries");
+    }
+
     private String serverUrl() {
         return "http://127.0.0.1:" + server.getLocalPort();
     }

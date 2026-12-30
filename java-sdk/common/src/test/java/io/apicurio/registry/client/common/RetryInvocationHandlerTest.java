@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.lang.reflect.Method;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
@@ -216,6 +217,30 @@ class RetryInvocationHandlerTest {
 
         assertEquals(2, callCount.get(),
                 "Should have retried once after wrapped SocketTimeoutException");
+    }
+
+    /**
+     * Wrapped HttpTimeoutException, thrown by the JDK adapter when a request times out,
+     * should be retried.
+     */
+    @Test
+    void testWrappedHttpTimeoutExceptionIsRetried() throws Throwable {
+        AtomicInteger callCount = new AtomicInteger(0);
+        RequestAdapter adapter = throwingAdapter(() -> {
+            if (callCount.incrementAndGet() <= 1) {
+                throw new RuntimeException(new HttpTimeoutException("request timed out"));
+            }
+            return "success";
+        });
+
+        var handler = new RegistryClientRequestAdapterFactory.RetryInvocationHandler(
+                adapter, MAX_RETRIES, NO_DELAY, BACKOFF, NO_MAX_DELAY);
+
+        Method method = RequestAdapter.class.getMethod("getBaseUrl");
+        handler.invoke(null, method, null);
+
+        assertEquals(2, callCount.get(),
+                "Should have retried once after wrapped HttpTimeoutException");
     }
 
     /**

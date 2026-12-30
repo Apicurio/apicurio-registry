@@ -71,6 +71,8 @@ public class RegistryClientFacadeFactory {
 
         configureAuthentication(clientOptions, config);
 
+        configureRequestTimeout(clientOptions, config);
+
         // Defaults for CLIENT_RETRY_* must match RegistryClientOptions#retry()
         // (3 / 250ms / 2.0 / 10000ms); pinned by RegistryClientOptionsRetryDefaultsTest.
         if (config.getClientRetryEnabled()) {
@@ -111,6 +113,28 @@ public class RegistryClientFacadeFactory {
             return RegistryClientOptions.create(baseUrl, vertx).httpAdapter(HttpAdapterType.VERTX);
         } else {
             return RegistryClientOptions.create(baseUrl, vertx);
+        }
+    }
+
+    private static void configureRequestTimeout(RegistryClientOptions clientOptions, SchemaResolverConfig config) {
+        long connectTimeoutMs = config.getHttpConnectTimeoutMs();
+        long readTimeoutMs = config.getHttpReadTimeoutMs();
+        if (connectTimeoutMs > 0 && readTimeoutMs > 0) {
+            clientOptions.requestTimeout(connectTimeoutMs, readTimeoutMs);
+        } else if (logger.isLoggable(Level.WARNING)) {
+            String zeroProperties;
+            if (connectTimeoutMs > 0) {
+                zeroProperties = SchemaResolverConfig.HTTP_READ_TIMEOUT_MS;
+            } else if (readTimeoutMs > 0) {
+                zeroProperties = SchemaResolverConfig.HTTP_CONNECT_TIMEOUT_MS;
+            } else {
+                zeroProperties = SchemaResolverConfig.HTTP_CONNECT_TIMEOUT_MS + " and "
+                        + SchemaResolverConfig.HTTP_READ_TIMEOUT_MS;
+            }
+            logger.log(Level.WARNING,
+                    "Registry HTTP client connect and read timeouts are both disabled because {0} is set "
+                            + "to 0: a lost response will block the calling thread indefinitely. url={1}",
+                    new Object[]{zeroProperties, sanitizeRegistryUrl(config.getRegistryUrl())});
         }
     }
 

@@ -23,13 +23,21 @@ import io.apicurio.registry.resolver.config.SchemaResolverConfig;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.logging.SimpleFormatter;
 
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
@@ -138,6 +146,106 @@ class RegistryClientFacadeFactoryTest {
         Assertions.assertEquals(100L, options.getRetryDelayMs());
         Assertions.assertEquals(1.75, options.getBackoffMultiplier());
         Assertions.assertEquals(5000L, options.getMaxRetryDelayMs());
+    }
+
+    @Test
+    void testBuildClientOptionsRequestTimeoutDefaults() {
+        Map<String, Object> originals = new HashMap<>();
+        originals.put(SchemaResolverConfig.REGISTRY_URL, "http://localhost:8080/apis/registry/v3");
+
+        SchemaResolverConfig config = new SchemaResolverConfig(originals);
+        RegistryClientOptions options = RegistryClientFacadeFactory.buildClientOptions(config, null);
+
+        Assertions.assertEquals(60000L, options.getConnectTimeoutMs());
+        Assertions.assertEquals(60000L, options.getReadIdleTimeoutMs());
+    }
+
+    @Test
+    void testBuildClientOptionsRequestTimeoutCustomValues() {
+        Map<String, Object> originals = new HashMap<>();
+        originals.put(SchemaResolverConfig.REGISTRY_URL, "http://localhost:8080/apis/registry/v3");
+        originals.put(SchemaResolverConfig.HTTP_CONNECT_TIMEOUT_MS, "5000");
+        originals.put(SchemaResolverConfig.HTTP_READ_TIMEOUT_MS, 15000L);
+
+        SchemaResolverConfig config = new SchemaResolverConfig(originals);
+        RegistryClientOptions options = RegistryClientFacadeFactory.buildClientOptions(config, null);
+
+        Assertions.assertEquals(5000L, options.getConnectTimeoutMs());
+        Assertions.assertEquals(15000L, options.getReadIdleTimeoutMs());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {SchemaResolverConfig.HTTP_CONNECT_TIMEOUT_MS, SchemaResolverConfig.HTTP_READ_TIMEOUT_MS})
+    void testBuildClientOptionsRequestTimeoutDisabledByZero(String property) {
+        Map<String, Object> originals = new HashMap<>();
+        originals.put(SchemaResolverConfig.REGISTRY_URL, "http://localhost:8080/apis/registry/v3");
+        originals.put(property, 0L);
+
+        SchemaResolverConfig config = new SchemaResolverConfig(originals);
+        RegistryClientOptions options = RegistryClientFacadeFactory.buildClientOptions(config, null);
+
+        // -1 is RegistryClientOptions' "not configured" value: each adapter keeps its own default.
+        Assertions.assertEquals(-1L, options.getConnectTimeoutMs());
+        Assertions.assertEquals(-1L, options.getReadIdleTimeoutMs());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "0, 60000, " + SchemaResolverConfig.HTTP_CONNECT_TIMEOUT_MS,
+            "60000, 0, " + SchemaResolverConfig.HTTP_READ_TIMEOUT_MS,
+            "0, 0, " + SchemaResolverConfig.HTTP_CONNECT_TIMEOUT_MS + " and "
+                    + SchemaResolverConfig.HTTP_READ_TIMEOUT_MS
+    })
+    void testRequestTimeoutDisabledWarningNamesZeroProperty(long connectTimeoutMs, long readTimeoutMs,
+            String expected) {
+        Map<String, Object> originals = new HashMap<>();
+        originals.put(SchemaResolverConfig.REGISTRY_URL, "http://localhost:8080/apis/registry/v3");
+        originals.put(SchemaResolverConfig.HTTP_CONNECT_TIMEOUT_MS, connectTimeoutMs);
+        originals.put(SchemaResolverConfig.HTTP_READ_TIMEOUT_MS, readTimeoutMs);
+
+        List<String> warnings = new CopyOnWriteArrayList<>();
+        Handler handler = new Handler() {
+            @Override
+            public void publish(LogRecord logRecord) {
+                if (logRecord.getLevel() == Level.WARNING) {
+                    warnings.add(new SimpleFormatter().formatMessage(logRecord));
+                }
+            }
+
+            @Override
+            public void flush() {
+                // nothing buffered
+            }
+
+            @Override
+            public void close() {
+                // nothing to close
+            }
+        };
+        Logger logger = Logger.getLogger(RegistryClientFacadeFactory.class.getSimpleName());
+        logger.addHandler(handler);
+        try {
+            RegistryClientFacadeFactory.buildClientOptions(new SchemaResolverConfig(originals), null);
+        } finally {
+            logger.removeHandler(handler);
+        }
+
+        Assertions.assertTrue(warnings.stream().anyMatch(w -> w.contains("because " + expected + " is set to 0")),
+                "Unexpected warnings: " + warnings);
+    }
+
+    @Test
+    void testBuildClientOptionsRequestTimeoutRejectsNegative() {
+        Map<String, Object> originals = new HashMap<>();
+        originals.put(SchemaResolverConfig.REGISTRY_URL, "http://localhost:8080/apis/registry/v3");
+        originals.put(SchemaResolverConfig.HTTP_READ_TIMEOUT_MS, -1L);
+
+        SchemaResolverConfig config = new SchemaResolverConfig(originals);
+
+        IllegalArgumentException ex = Assertions.assertThrows(IllegalArgumentException.class,
+                () -> RegistryClientFacadeFactory.buildClientOptions(config, null));
+        Assertions.assertTrue(ex.getMessage().contains(SchemaResolverConfig.HTTP_READ_TIMEOUT_MS),
+                ex.getMessage());
     }
 
     @Test

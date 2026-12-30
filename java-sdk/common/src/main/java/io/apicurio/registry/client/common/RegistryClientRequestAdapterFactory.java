@@ -258,6 +258,10 @@ public class RegistryClientRequestAdapterFactory {
                 if (current instanceof java.net.SocketTimeoutException) {
                     return true;
                 }
+                // JDK adapter: connect timeout (HttpConnectTimeoutException) or request timeout
+                if (current instanceof java.net.http.HttpTimeoutException) {
+                    return true;
+                }
                 if (current instanceof java.io.IOException && current.getMessage() != null
                         && current.getMessage().contains("Connection reset")) {
                     return true;

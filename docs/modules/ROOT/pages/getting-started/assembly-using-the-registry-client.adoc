@@ -183,7 +183,7 @@ RegistryClientOptions options = RegistryClientOptions
 RegistryClient client = RegistryClientFactory.create(options);
 ----
 
-The client retries transient network failures only, such as refused or reset connections, socket timeouts, and closed connections. HTTP error responses from the registry are not retried. The delay grows by the backoff multiplier after each attempt, up to the maximum delay. When all attempts fail, the client throws the original exception.
+The client retries transient network failures only, such as refused or reset connections, connect and request timeouts, and closed connections. HTTP error responses from the registry are not retried. The delay grows by the backoff multiplier after each attempt, up to the maximum delay. When all attempts fail, the client throws the original exception.
 
 **HTTP proxy configuration**
 

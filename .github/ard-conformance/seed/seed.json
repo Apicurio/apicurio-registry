@@ -30,6 +30,13 @@
       "artifactType": "MCP_TOOL",
       "file": "catalog-lookup-tool.json",
       "name": "Catalog Lookup"
+    },
+    {
+      "artifactId": "pdf-processing",
+      "artifactType": "SKILL",
+      "file": "pdf-processing.md",
+      "name": "pdf-processing",
+      "contentType": "text/markdown"
     }
   ]
 }

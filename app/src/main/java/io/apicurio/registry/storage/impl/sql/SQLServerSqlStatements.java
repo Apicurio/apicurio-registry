@@ -115,6 +115,18 @@ public class SQLServerSqlStatements extends CommonSqlStatements {
         return "DELETE FROM content WHERE NOT EXISTS (SELECT 1 FROM versions v WHERE v.contentId = content.contentId)";
     }
 
+    /**
+     * outbox.id is VARCHAR, but the driver sends string parameters as NVARCHAR. Compared with an NVARCHAR
+     * parameter under a SQL collation (the default, SQL_Latin1_General_CP1_CI_AS), the column is converted,
+     * so the DELETE scans the whole outbox, taking U locks, and waits
+     * for every outbox row other open transactions have written. Two creates that each write two events
+     * then deadlock. Casting the parameter keeps the DELETE a seek on the primary key.
+     */
+    @Override
+    public String deleteOutboxEvent() {
+        return "DELETE FROM outbox WHERE id = CAST(? AS VARCHAR(128))";
+    }
+
     @Override
     public String selectArtifactVersionStateForUpdate() {
         return "SELECT v.state FROM versions v WITH (UPDLOCK, ROWLOCK)"

@@ -17,8 +17,8 @@ import java.util.Map;
 public interface SourceMarker {
 
     /**
-     * Returns per-source identifiers as a map of source ID to a short identifier
-     * string (e.g., abbreviated commit SHA, resource version). These values are
+     * Returns per-source identifiers as a map of source ID to an identifier
+     * string (e.g., full commit SHA, resource version). These values are
      * for display only — they appear in the status API's {@code sources} field
      * and are never parsed back into domain objects.
      * <p>

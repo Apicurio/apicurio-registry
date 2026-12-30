@@ -28,7 +28,7 @@ class GitOpsMarker implements SourceMarker {
     public Map<String, String> toSources() {
         var result = new LinkedHashMap<String, String>();
         commits.forEach((id, commit) ->
-                result.put(id, commit != null ? commit.name().substring(0, 7) : null));
+                result.put(id, commit != null ? commit.name() : null));
         return result;
     }
 

@@ -93,7 +93,11 @@ public class AvroReferenceFinder implements ReferenceFinder {
                                                   String namespace) {
         // Records can define their own namespace, which becomes the enclosing namespace
         // for nested types according to Avro specification
-        String recordNamespace = extractNamespace(schema);
+        // A dotted name is a full name: its namespace is the part before the last dot, and any
+        // namespace attribute is ignored
+        String recordName = schema.get("name").asText();
+        int lastDot = recordName.lastIndexOf('.');
+        String recordNamespace = lastDot > 0 ? recordName.substring(0, lastDot) : extractNamespace(schema);
         String effectiveNamespace = recordNamespace != null ? recordNamespace : namespace;
         JsonNode fieldsNode = schema.get("fields");
         if (fieldsNode != null && fieldsNode.isArray()) {
@@ -102,7 +106,7 @@ public class AvroReferenceFinder implements ReferenceFinder {
                 findExternalTypesIn(fieldNode, internalTypes, externalTypes, effectiveNamespace);
             });
         }
-        String qualifiedType = qualifyTypeName(schema.get("name").asText(), effectiveNamespace);
+        String qualifiedType = qualifyTypeName(recordName, effectiveNamespace);
         internalTypes.add(qualifiedType);
         externalTypes.remove(qualifiedType);
     }

@@ -33,6 +33,7 @@ import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @QuarkusTest
 @TestProfile(GitopsTestProfile.class)
@@ -123,6 +124,8 @@ public class GitOpsStatusTest {
                 .then()
                 .extract()
                 .path("sources");
+        initialSources.values().forEach(sha -> assertTrue(sha.matches("[0-9a-f]{40}"),
+                "Expected full commit SHA but got: " + sha));
 
         testRepository.load("git/smoke02");
         given().post("/apis/registry/v3/admin/gitops/sync");

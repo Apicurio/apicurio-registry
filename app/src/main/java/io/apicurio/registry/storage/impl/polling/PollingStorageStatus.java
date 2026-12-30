@@ -69,7 +69,7 @@ public class PollingStorageStatus {
      *  empty if last load was successful. */
     private final List<PollingError> errors;
 
-    /** Per-source identifiers (source ID -> short marker string, e.g., abbreviated commit SHA). */
+    /** Per-source identifiers (source ID -> marker string, e.g., full commit SHA). */
     private final Map<String, String> sources;
 
     /**

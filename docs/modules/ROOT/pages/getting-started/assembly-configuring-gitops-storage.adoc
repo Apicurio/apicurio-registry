@@ -838,7 +838,7 @@ The status response contains the following fields:
 | Structured errors from the last failed load and the last failed poll. Each load error has a `detail` message and, where available, a `source` repository identifier and a `context` file path. A poll error has only a `detail` message that starts with `Poll failed:`. Load errors stay listed through later successful polls until a load succeeds.
 
 | `sources`
-| Map of repository identifiers to the abbreviated commit currently loaded from each repository.
+| Map of repository identifiers to the full commit SHA currently loaded from each repository.
 |===
 
 If a load fails because of a data error, for example malformed metadata, a missing content file, or a rule violation, the registry does not retry the same commit. Push a new commit that fixes the problem to trigger a fresh load. The registry reports a transient error, such as a failed poll of the data source, as `ERROR` in the status with an `errors` entry, and retries on the next poll.
@@ -1016,7 +1016,7 @@ Use the GitOps status endpoint to check which commit each repository is serving:
 $ curl http://localhost:8080/apis/registry/v3/admin/gitops/status
 ----
 
-The `sources` field in the response maps each repository identifier to the abbreviated commit that the replica has loaded. When you query different replicas (for example, by targeting individual pod IPs), the commit values can differ during the convergence window.
+The `sources` field in the response maps each repository identifier to the full commit SHA that the replica has loaded. When you query different replicas (for example, by targeting individual pod IPs), the commit values can differ during the convergence window.
 
 To verify that all replicas have loaded a specific commit, compare the `sources` values against the expected target commit. Equal values alone do not confirm convergence: all replicas initially report the previous commit, and a failed load retains the old commit in the status. Also check the `syncState` field for errors. Only when every replica reports the expected commit with no errors has the convergence window closed.
 

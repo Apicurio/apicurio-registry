@@ -18,6 +18,10 @@ export type FilterInputProps = {
     onAddCriteria: (criteria: ChipFilterCriteria) => void;
 };
 
+const isSelectFilter = (filterType: EnhancedFilterType): boolean => {
+    return filterType.type === "select" && (filterType.options?.length ?? 0) > 0;
+};
+
 /**
  * A filter input component that extends @apitomy/common-ui-components ChipFilterInput.
  *
@@ -33,7 +37,15 @@ export const FilterInput: FunctionComponent<FilterInputProps> = (props: FilterIn
         setSelectedFilterType(props.filterTypes[0]);
     }, [props.filterTypes]);
 
-    const isSelect = selectedFilterType.type === "select" && (selectedFilterType.options?.length ?? 0) > 0;
+    const isSelect = isSelectFilter(selectedFilterType);
+
+    const onFilterTypeSelect = (filterType: EnhancedFilterType): void => {
+        setSelectedFilterType(filterType);
+        // A dropdown does not show the typed text, so don't keep it as the filter value.
+        if (isSelectFilter(filterType)) {
+            setFilterValue("");
+        }
+    };
 
     const onSubmit = (event?: React.FormEvent<HTMLFormElement>): void => {
         event?.preventDefault();
@@ -64,7 +76,7 @@ export const FilterInput: FunctionComponent<FilterInputProps> = (props: FilterIn
                         items={props.filterTypes}
                         testId="chip-filter-select"
                         toggleClassname="chip-filter-toggle"
-                        onSelect={(item) => setSelectedFilterType(item)}
+                        onSelect={onFilterTypeSelect}
                         appendTo="document"
                         itemToTestId={(item: EnhancedFilterType) => item.testId}
                         itemToString={(item: EnhancedFilterType) => item.label}

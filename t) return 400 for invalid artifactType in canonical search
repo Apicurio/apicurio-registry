@@ -1,0 +1,114 @@
+[1mdiff --git a/app/src/main/java/io/apicurio/registry/rest/v2/impl/SearchResourceImpl.java b/app/src/main/java/io/apicurio/registry/rest/v2/impl/SearchResourceImpl.java[m
+[1mindex 3011b9a8d..fcaa39f28 100644[m
+[1m--- a/app/src/main/java/io/apicurio/registry/rest/v2/impl/SearchResourceImpl.java[m
+[1m+++ b/app/src/main/java/io/apicurio/registry/rest/v2/impl/SearchResourceImpl.java[m
+[36m@@ -173,6 +173,11 @@[m [mpublic class SearchResourceImpl implements SearchResource {[m
+         }[m
+         TypedContent typedContent = TypedContent.create(content, contentType);[m
+ [m
+[32m+[m[32m        if (canonical && artifactType != null[m
+[32m+[m[32m                && !factory.getAllArtifactTypes().contains(artifactType)) {[m
+[32m+[m[32m            throw new BadRequestException("Unknown artifact type: " + artifactType);[m
+[32m+[m[32m        }[m
+[32m+[m
+         Set<SearchFilter> filters = new HashSet<SearchFilter>();[m
+         if (canonical && artifactType != null) {[m
+             String canonicalHash = sha256Hash(canonicalizeContent(artifactType, typedContent).getContent());[m
+[1mdiff --git a/app/src/main/java/io/apicurio/registry/rest/v3/impl/SearchResourceImpl.java b/app/src/main/java/io/apicurio/registry/rest/v3/impl/SearchResourceImpl.java[m
+[1mindex d71017595..f562be820 100644[m
+[1m--- a/app/src/main/java/io/apicurio/registry/rest/v3/impl/SearchResourceImpl.java[m
+[1m+++ b/app/src/main/java/io/apicurio/registry/rest/v3/impl/SearchResourceImpl.java[m
+[36m@@ -44,6 +44,7 @@[m [mimport io.apicurio.registry.storage.impl.sql.RegistryStorageContentUtils;[m
+ import io.apicurio.registry.cdi.Current;[m
+ import io.apicurio.registry.extensions.AgentSearchHandler;[m
+ import io.apicurio.registry.types.VersionState;[m
+[32m+[m[32mimport io.apicurio.registry.types.provider.ArtifactTypeUtilProviderFactory;[m
+ import io.apicurio.registry.utils.StringUtil;[m
+ import jakarta.enterprise.context.ApplicationScoped;[m
+ import jakarta.enterprise.inject.Instance;[m
+[36m@@ -103,6 +104,9 @@[m [mpublic class SearchResourceImpl implements SearchResource {[m
+     @Inject[m
+     Instance<AgentSearchHandler> agentSearch;[m
+ [m
+[32m+[m[32m    @Inject[m
+[32m+[m[32m    ArtifactTypeUtilProviderFactory factory;[m
+[32m+[m
+     private static SearchFilter parseLabelFilter(String prop) {[m
+         int delimiterIndex = prop.lastIndexOf(":");[m
+         if (delimiterIndex == 0) {[m
+[36m@@ -263,6 +267,11 @@[m [mpublic class SearchResourceImpl implements SearchResource {[m
+         String ct = getContentType();[m
+         TypedContent typedContent = TypedContent.create(content, ct);[m
+ [m
+[32m+[m[32m        if (canonical && artifactType != null[m
+[32m+[m[32m                && !factory.getAllArtifactTypes().contains(artifactType)) {[m
+[32m+[m[32m            throw new BadRequestException("Unknown artifact type: " + artifactType);[m
+[32m+[m[32m        }[m
+[32m+[m
+         Set<SearchFilter> filters = new HashSet<SearchFilter>();[m
+         if (canonical && artifactType != null) {[m
+             String canonicalHash = contentUtils.getCanonicalContentHash(typedContent, artifactType, null,[m
+[36m@@ -411,6 +420,11 @@[m [mpublic class SearchResourceImpl implements SearchResource {[m
+         String ct = getContentType();[m
+         TypedContent typedContent = TypedContent.create(content, ct);[m
+ [m
+[32m+[m[32m        if (canonical && artifactType != null[m
+[32m+[m[32m                && !factory.getAllArtifactTypes().contains(artifactType)) {[m
+[32m+[m[32m            throw new BadRequestException("Unknown artifact type: " + artifactType);[m
+[32m+[m[32m        }[m
+[32m+[m
+         if (canonical && artifactType != null) {[m
+             String canonicalHash = contentUtils.getCanonicalContentHash(typedContent, artifactType, null,[m
+                     null);[m
+[1mdiff --git a/app/src/test/java/io/apicurio/registry/noprofile/CanonicalSearchArtifactTypeTest.java b/app/src/test/java/io/apicurio/registry/noprofile/CanonicalSearchArtifactTypeTest.java[m
+[1mindex 26a3b4aaa..b63062665 100644[m
+[1m--- a/app/src/test/java/io/apicurio/registry/noprofile/CanonicalSearchArtifactTypeTest.java[m
+[1m+++ b/app/src/test/java/io/apicurio/registry/noprofile/CanonicalSearchArtifactTypeTest.java[m
+[36m@@ -1,4 +1,47 @@[m
+ package io.apicurio.registry.noprofile;[m
+ [m
+[32m+[m[32mimport io.quarkus.test.junit.QuarkusTest;[m
+[32m+[m[32mimport org.junit.jupiter.api.Test;[m
+[32m+[m
+[32m+[m[32mimport static io.restassured.RestAssured.given;[m
+[32m+[m
+[32m+[m[32m@QuarkusTest[m
+ public class CanonicalSearchArtifactTypeTest {[m
+[32m+[m
+[32m+[m[32m    private static final String[] PATHS = {[m
+[32m+[m[32m            "/apis/registry/v3/search/artifacts",[m
+[32m+[m[32m            "/apis/registry/v3/search/versions",[m
+[32m+[m[32m            "/apis/registry/v2/search/artifacts"[m
+[32m+[m[32m    };[m
+[32m+[m
+[32m+[m[32m    private static final String SCHEMA =[m
+[32m+[m[32m            "{\"type\":\"record\",\"name\":\"R\",\"fields\":[{\"name\":\"x\",\"type\":\"int\"}]}";[m
+[32m+[m
+[32m+[m[32m    @Test[m
+[32m+[m[32m    public void rejectsInvalidArtifactType() {[m
+[32m+[m[32m        for (String path : PATHS) {[m
+[32m+[m[32m            for (String type : new String[] { "INVALID_TYPE", "avro", "" }) {[m
+[32m+[m[32m                search(path, type, 400);[m
+[32m+[m[32m            }[m
+[32m+[m[32m        }[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    @Test[m
+[32m+[m[32m    public void acceptsValidArtifactType() {[m
+[32m+[m[32m        for (String path : PATHS) {[m
+[32m+[m[32m            search(path, "AVRO", 200);[m
+[32m+[m[32m        }[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    private void search(String path, String type, int expectedStatus) {[m
+[32m+[m[32m        given()[m
+[32m+[m[32m                .contentType("application/json")[m
+[32m+[m[32m                .queryParam("canonical", true)[m
+[32m+[m[32m                .queryParam("artifactType", type)[m
+[32m+[m[32m                .body(SCHEMA)[m
+[32m+[m[32m                .when()[m
+[32m+[m[32m                .post(path)[m
+[32m+[m[32m                .then()[m
+[32m+[m[32m                .statusCode(expectedStatus);[m
+[32m+[m[32m    }[m
+ }[m

@@ -596,4 +596,67 @@ public class XsdCompatibilityCheckerTest {
         Assertions.assertTrue(result.isCompatible(),
             "Changing an attribute from optional to required should remain forward compatible");
     }
+
+    private static String schema(String body) {
+        return "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\">" + body + "</xs:schema>";
+    }
+
+    private static String inlineOrder(String fields) {
+        return schema("<xs:element name=\"order\"><xs:complexType><xs:sequence>" + fields
+                + "</xs:sequence></xs:complexType></xs:element>");
+    }
+
+    private static String twoTypes(String firstIdType) {
+        return schema("<xs:complexType name=\"A\"><xs:sequence><xs:element name=\"id\" type=\"" + firstIdType
+                + "\"/></xs:sequence></xs:complexType><xs:complexType name=\"B\"><xs:sequence>"
+                + "<xs:element name=\"id\" type=\"xs:string\"/></xs:sequence></xs:complexType>");
+    }
+
+    private static String inlineCode(String base, String facets) {
+        return inlineOrder("<xs:element name=\"code\"><xs:simpleType><xs:restriction base=\"" + base + "\">"
+                + facets + "</xs:restriction></xs:simpleType></xs:element>");
+    }
+
+    private boolean isBackwardCompatible(String existing, String proposed) {
+        return new XsdCompatibilityChecker().testCompatibility(CompatibilityLevel.BACKWARD,
+                Collections.singletonList(toTypedContent(existing)), toTypedContent(proposed),
+                Collections.emptyMap()).isCompatible();
+    }
+
+    private static final String ID = "<xs:element name=\"id\" type=\"xs:string\"/>";
+    private static final String NOTE = "<xs:element name=\"note\" type=\"xs:string\"/>";
+
+    @Test
+    void testInlineType_BreakingChanges() {
+        Assertions.assertFalse(isBackwardCompatible(inlineOrder(ID + NOTE), inlineOrder(ID)));
+        Assertions.assertFalse(isBackwardCompatible(inlineOrder(ID), inlineOrder(ID + NOTE)));
+        Assertions.assertFalse(isBackwardCompatible(inlineOrder(ID),
+                inlineOrder("<xs:element name=\"id\" type=\"xs:int\"/>")));
+        Assertions.assertFalse(isBackwardCompatible(inlineCode("xs:string", ""), inlineCode("xs:int", "")));
+    }
+
+    @Test
+    void testInlineType_CompatibleChanges() {
+        Assertions.assertTrue(isBackwardCompatible(inlineOrder(ID + NOTE), inlineOrder(ID + NOTE)));
+        // Required children of a new optional element cannot break old documents
+        Assertions.assertTrue(isBackwardCompatible(inlineOrder(ID), inlineOrder(ID
+                + "<xs:element name=\"extra\" minOccurs=\"0\"><xs:complexType><xs:sequence>" + NOTE
+                + "</xs:sequence></xs:complexType></xs:element>")));
+    }
+
+    @Test
+    void testSameFieldNameInDifferentTypes() {
+        Assertions.assertFalse(isBackwardCompatible(twoTypes("xs:string"), twoTypes("xs:int")));
+    }
+
+    @Test
+    void testAddedLimits() {
+        String plain = inlineCode("xs:string", "");
+        Assertions.assertFalse(isBackwardCompatible(plain,
+                inlineCode("xs:string", "<xs:maxLength value=\"3\"/>")));
+        Assertions.assertFalse(isBackwardCompatible(plain,
+                inlineCode("xs:string", "<xs:enumeration value=\"A\"/>")));
+        Assertions.assertTrue(isBackwardCompatible(
+                inlineCode("xs:string", "<xs:maxLength value=\"3\"/>"), plain));
+    }
 }

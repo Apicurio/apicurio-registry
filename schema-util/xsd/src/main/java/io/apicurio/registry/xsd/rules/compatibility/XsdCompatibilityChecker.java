@@ -32,6 +32,8 @@ public class XsdCompatibilityChecker extends AbstractCompatibilityChecker<Simple
 
     private static final String XSD_NS = "http://www.w3.org/2001/XMLSchema";
     private static final String ATTRIBUTE_LABEL = "Attribute '";
+    private static final Set<String> CONTENT_CONTAINERS = Set.of("sequence", "choice", "all",
+            "complexContent", "simpleContent", "extension", "restriction");
 
     @Override
     protected Set<SimpleCompatibilityDifference> isBackwardsCompatibleWith(String existing, String proposed,
@@ -69,14 +71,14 @@ public class XsdCompatibilityChecker extends AbstractCompatibilityChecker<Simple
             Set<SimpleCompatibilityDifference> incompatibilities) {
         // Check that all existing required elements are still present in proposed
         for (XsdElement existingElement : existing.getElements()) {
-            XsdElement proposedElement = proposed.getElement(existingElement.getName());
+            XsdElement proposedElement = proposed.getElement(existingElement.getPath());
             
             if (proposedElement == null) {
                 // Element was removed - this is backward incompatible even if optional
                 // because old data may have this element
                 incompatibilities.add(new SimpleCompatibilityDifference(
                     ELEMENT_PREFIX + existingElement.getName() + WAS_REMOVED,
-                    "/element[" + existingElement.getName() + "]"
+                    existingElement.getPath()
                 ));
             } else {
                 // Element exists in both schemas, check for incompatible changes
@@ -86,11 +88,12 @@ public class XsdCompatibilityChecker extends AbstractCompatibilityChecker<Simple
         
         // Check for new required elements in proposed (backward incompatible)
         for (XsdElement proposedElement : proposed.getElements()) {
-            XsdElement existingElement = existing.getElement(proposedElement.getName());
-            if (existingElement == null && proposedElement.isRequired()) {
+            XsdElement existingElement = existing.getElement(proposedElement.getPath());
+            if (existingElement == null && proposedElement.isRequired()
+                    && existing.hasScope(proposedElement.getScope())) {
                 incompatibilities.add(new SimpleCompatibilityDifference(
                     "New required element '" + proposedElement.getName() + "' was added",
-                    "/element[" + proposedElement.getName() + "]"
+                    proposedElement.getPath()
                 ));
             }
         }
@@ -98,7 +101,7 @@ public class XsdCompatibilityChecker extends AbstractCompatibilityChecker<Simple
 
     private void checkElementChanges(XsdElement existing, XsdElement proposed,
             Set<SimpleCompatibilityDifference> incompatibilities) {
-        String elementPath = "/element[" + existing.getName() + "]";
+        String elementPath = existing.getPath();
         
         // Check if minOccurs increased (making it more restrictive)
         if (proposed.getMinOccurs() > existing.getMinOccurs()) {
@@ -149,14 +152,14 @@ public class XsdCompatibilityChecker extends AbstractCompatibilityChecker<Simple
     private void checkAttributesBackwardCompatibility(XsdSchema existing, XsdSchema proposed,
             Set<SimpleCompatibilityDifference> incompatibilities) {
         for (XsdAttribute existingAttr : existing.getAttributes()) {
-            XsdAttribute proposedAttr = proposed.getAttribute(existingAttr.getName());
+            XsdAttribute proposedAttr = proposed.getAttribute(existingAttr.getPath());
             
             if (proposedAttr == null) {
                 // Attribute was removed - backward incompatible even if optional
                 // because old data may have this attribute
                 incompatibilities.add(new SimpleCompatibilityDifference(
                     ATTRIBUTE_LABEL + existingAttr.getName() + WAS_REMOVED,
-                    "/attribute[" + existingAttr.getName() + "]"
+                    existingAttr.getPath()
                 ));
             } else {
                 checkAttributeChanges(existingAttr, proposedAttr, incompatibilities);
@@ -165,11 +168,12 @@ public class XsdCompatibilityChecker extends AbstractCompatibilityChecker<Simple
         
         // Check for new required attributes in proposed (backward incompatible)
         for (XsdAttribute proposedAttr : proposed.getAttributes()) {
-            XsdAttribute existingAttr = existing.getAttribute(proposedAttr.getName());
-            if (existingAttr == null && proposedAttr.isRequired()) {
+            XsdAttribute existingAttr = existing.getAttribute(proposedAttr.getPath());
+            if (existingAttr == null && proposedAttr.isRequired()
+                    && existing.hasScope(proposedAttr.getScope())) {
                 incompatibilities.add(new SimpleCompatibilityDifference(
                     "New required attribute '" + proposedAttr.getName() + "' was added",
-                    "/attribute[" + proposedAttr.getName() + "]"
+                    proposedAttr.getPath()
                 ));
             }
         }
@@ -177,7 +181,7 @@ public class XsdCompatibilityChecker extends AbstractCompatibilityChecker<Simple
 
     private void checkAttributeChanges(XsdAttribute existing, XsdAttribute proposed,
             Set<SimpleCompatibilityDifference> incompatibilities) {
-        String attrPath = "/attribute[" + existing.getName() + "]";
+        String attrPath = existing.getPath();
         
         // Check if optional became required (making it more restrictive)
         if (!existing.isRequired() && proposed.isRequired()) {
@@ -205,12 +209,12 @@ public class XsdCompatibilityChecker extends AbstractCompatibilityChecker<Simple
     private void checkTypesBackwardCompatibility(XsdSchema existing, XsdSchema proposed,
             Set<SimpleCompatibilityDifference> incompatibilities) {
         for (XsdType existingType : existing.getTypes()) {
-            XsdType proposedType = proposed.getType(existingType.getName());
+            XsdType proposedType = proposed.getType(existingType.getPath());
             
             if (proposedType == null) {
                 incompatibilities.add(new SimpleCompatibilityDifference(
-                    TYPE_PREFIX + existingType.getName() + WAS_REMOVED,
-                    "/type[" + existingType.getName() + "]"
+                    TYPE_PREFIX + existingType.getDisplayName() + WAS_REMOVED,
+                    existingType.getPath()
                 ));
             } else {
                 checkTypeChanges(existingType, proposedType, incompatibilities);
@@ -220,18 +224,58 @@ public class XsdCompatibilityChecker extends AbstractCompatibilityChecker<Simple
 
     private void checkTypeChanges(XsdType existing, XsdType proposed,
             Set<SimpleCompatibilityDifference> incompatibilities) {
-        String typePath = "/type[" + existing.getName() + "]";
-        
-        // Check restriction changes
-        if (existing.getRestriction() != null && proposed.getRestriction() != null) {
-            checkRestrictionChanges(existing.getName(), existing.getRestriction(),
+        String typePath = existing.getPath();
+        String typeName = existing.getDisplayName();
+
+        if (!Objects.equals(existing.getBase(), proposed.getBase())
+                && (existing.getBase() != null || proposed.getRestriction() != null)) {
+            incompatibilities.add(new SimpleCompatibilityDifference(
+                TYPE_PREFIX + typeName + "' base type changed from " + existing.getBase() + " to "
+                + proposed.getBase(), typePath));
+        }
+
+        // Check restriction changes, including limits that did not exist before
+        if (proposed.getRestriction() != null) {
+            XsdRestriction existingRestriction = existing.getRestriction() != null
+                    ? existing.getRestriction() : new XsdRestriction();
+            checkAddedLimits(typeName, existingRestriction, proposed.getRestriction(),
+                incompatibilities, typePath);
+            checkRestrictionChanges(typeName, existingRestriction,
                 proposed.getRestriction(), incompatibilities, typePath);
         }
-        
+
         // Check enumeration changes
-        if (!existing.getEnumerationValues().isEmpty() || !proposed.getEnumerationValues().isEmpty()) {
-            checkEnumerationChanges(existing.getName(), existing.getEnumerationValues(),
+        if (existing.getEnumerationValues().isEmpty() && !proposed.getEnumerationValues().isEmpty()) {
+            incompatibilities.add(new SimpleCompatibilityDifference(
+                TYPE_PREFIX + typeName + "' enumeration was added", typePath));
+        } else if (!existing.getEnumerationValues().isEmpty()) {
+            checkEnumerationChanges(typeName, existing.getEnumerationValues(),
                 proposed.getEnumerationValues(), incompatibilities, typePath);
+        }
+    }
+
+    private void checkAddedLimits(String typeName, XsdRestriction existing, XsdRestriction proposed,
+            Set<SimpleCompatibilityDifference> incompatibilities, String context) {
+        List<String> added = new ArrayList<>();
+        if (existing.getMinInclusive() == null && proposed.getMinInclusive() != null) {
+            added.add("minInclusive");
+        }
+        if (existing.getMaxInclusive() == null && proposed.getMaxInclusive() != null) {
+            added.add("maxInclusive");
+        }
+        if (existing.getMinLength() == null && proposed.getMinLength() != null
+                && proposed.getMinLength() > 0) {
+            added.add("minLength");
+        }
+        if (existing.getMaxLength() == null && proposed.getMaxLength() != null) {
+            added.add("maxLength");
+        }
+        if (existing.getPattern() == null && proposed.getPattern() != null) {
+            added.add("pattern");
+        }
+        for (String facet : added) {
+            incompatibilities.add(new SimpleCompatibilityDifference(
+                TYPE_PREFIX + typeName + "' " + facet + " limit was added", context));
         }
     }
 
@@ -325,6 +369,21 @@ public class XsdCompatibilityChecker extends AbstractCompatibilityChecker<Simple
         }
     }
 
+    private static boolean isTypeDefinition(Element element) {
+        return "simpleType".equals(element.getLocalName()) || "complexType".equals(element.getLocalName());
+    }
+
+    private static List<Element> childElements(Element parent) {
+        List<Element> result = new ArrayList<>();
+        NodeList children = parent.getChildNodes();
+        for (int i = 0; i < children.getLength(); i++) {
+            if (children.item(i) instanceof Element child) {
+                result.add(child);
+            }
+        }
+        return result;
+    }
+
     /**
      * Internal representation of an XSD schema
      */
@@ -340,128 +399,126 @@ public class XsdCompatibilityChecker extends AbstractCompatibilityChecker<Simple
         }
 
         private void parseSchema() {
-            Element root = document.getDocumentElement();
-            NodeList children = root.getChildNodes();
-            
-            for (int i = 0; i < children.getLength(); i++) {
-                Node child = children.item(i);
-                if (child.getNodeType() != Node.ELEMENT_NODE) {
-                    continue;
-                }
-                
-                Element element = (Element) child;
-                String localName = element.getLocalName();
-                
+            for (Element child : childElements(document.getDocumentElement())) {
+                String localName = child.getLocalName();
+
                 if ("element".equals(localName)) {
-                    XsdElement xsdElement = parseElement(element);
-                    if (xsdElement.getName() != null) {
-                        elements.put(xsdElement.getName(), xsdElement);
-                    }
+                    addElement(child, "");
                 } else if ("attribute".equals(localName)) {
-                    XsdAttribute xsdAttribute = parseAttribute(element);
-                    if (xsdAttribute.getName() != null) {
-                        attributes.put(xsdAttribute.getName(), xsdAttribute);
-                    }
-                } else if ("simpleType".equals(localName) || "complexType".equals(localName)) {
-                    XsdType xsdType = parseType(element);
-                    if (xsdType.getName() != null) {
-                        types.put(xsdType.getName(), xsdType);
-                    }
-                    // Also parse elements and attributes from within the complexType
-                    parseComplexTypeContent(element);
-                }
-            }
-        }
-        
-        private void parseComplexTypeContent(Element complexTypeElement) {
-            // Parse elements from sequence, choice, or all
-            NodeList sequences = complexTypeElement.getElementsByTagNameNS(XSD_NS, "sequence");
-            for (int i = 0; i < sequences.getLength(); i++) {
-                Element sequence = (Element) sequences.item(i);
-                parseElementsFromContainer(sequence);
-            }
-            
-            NodeList choices = complexTypeElement.getElementsByTagNameNS(XSD_NS, "choice");
-            for (int i = 0; i < choices.getLength(); i++) {
-                Element choice = (Element) choices.item(i);
-                parseElementsFromContainer(choice);
-            }
-            
-            NodeList alls = complexTypeElement.getElementsByTagNameNS(XSD_NS, "all");
-            for (int i = 0; i < alls.getLength(); i++) {
-                Element all = (Element) alls.item(i);
-                parseElementsFromContainer(all);
-            }
-            
-            // Parse attributes
-            NodeList attrs = complexTypeElement.getElementsByTagNameNS(XSD_NS, "attribute");
-            for (int i = 0; i < attrs.getLength(); i++) {
-                Element attrElement = (Element) attrs.item(i);
-                XsdAttribute xsdAttribute = parseAttribute(attrElement);
-                if (xsdAttribute.getName() != null) {
-                    attributes.put(xsdAttribute.getName(), xsdAttribute);
-                }
-            }
-        }
-        
-        private void parseElementsFromContainer(Element container) {
-            NodeList children = container.getChildNodes();
-            for (int i = 0; i < children.getLength(); i++) {
-                Node child = children.item(i);
-                if (child.getNodeType() != Node.ELEMENT_NODE) {
-                    continue;
-                }
-                Element element = (Element) child;
-                if ("element".equals(element.getLocalName())) {
-                    XsdElement xsdElement = parseElement(element);
-                    if (xsdElement.getName() != null) {
-                        elements.put(xsdElement.getName(), xsdElement);
-                    }
+                    addAttribute(child, "");
+                } else if (isTypeDefinition(child) && child.hasAttribute("name")) {
+                    addType(child, "/type[" + child.getAttribute("name") + "]");
                 }
             }
         }
 
-        private XsdElement parseElement(Element element) {
+        /*
+         * Declarations are keyed by their position (scope) in the schema, so that equally named
+         * declarations in different types do not overwrite each other.
+         */
+        private void addElement(Element element, String scope) {
+            if (!element.hasAttribute("name")) {
+                return;
+            }
+            String path = scope + "/element[" + element.getAttribute("name") + "]";
+            elements.put(path, parseElement(element, scope, path));
+            for (Element child : childElements(element)) {
+                if (isTypeDefinition(child)) {
+                    addType(child, path);
+                }
+            }
+        }
+
+        private void addAttribute(Element element, String scope) {
+            if (!element.hasAttribute("name")) {
+                return;
+            }
+            String path = scope + "/attribute[" + element.getAttribute("name") + "]";
+            attributes.put(path, parseAttribute(element, path));
+            for (Element child : childElements(element)) {
+                if ("simpleType".equals(child.getLocalName())) {
+                    addType(child, path);
+                }
+            }
+        }
+
+        private void addType(Element element, String path) {
+            types.put(path, parseType(element, path));
+            parseTypeContent(element, path);
+        }
+
+        private void parseTypeContent(Element container, String scope) {
+            for (Element child : childElements(container)) {
+                String localName = child.getLocalName();
+
+                if ("element".equals(localName)) {
+                    addElement(child, scope);
+                } else if ("attribute".equals(localName)) {
+                    addAttribute(child, scope);
+                } else if (CONTENT_CONTAINERS.contains(localName)) {
+                    parseTypeContent(child, scope);
+                }
+            }
+        }
+
+        private XsdElement parseElement(Element element, String scope, String path) {
             String name = element.getAttribute("name");
             String type = element.getAttribute("type");
             int minOccurs = parseOccurs(element.getAttribute("minOccurs"), 1);
             int maxOccurs = parseOccurs(element.getAttribute("maxOccurs"), 1);
             boolean nillable = "true".equals(element.getAttribute("nillable"));
             
-            return new XsdElement(name, type, minOccurs, maxOccurs, nillable);
+            return new XsdElement(name, scope, path, type, minOccurs, maxOccurs, nillable);
         }
 
-        private XsdAttribute parseAttribute(Element element) {
+        private XsdAttribute parseAttribute(Element element, String path) {
             String name = element.getAttribute("name");
             String type = element.getAttribute("type");
             String use = element.getAttribute("use");
             boolean required = "required".equals(use);
             
-            return new XsdAttribute(name, type, required);
+            return new XsdAttribute(name, path.substring(0, path.lastIndexOf("/attribute[")), path, type, required);
         }
 
-        private XsdType parseType(Element element) {
-            String name = element.getAttribute("name");
-            XsdType type = new XsdType(name);
-            
-            // Parse restrictions
-            NodeList restrictions = element.getElementsByTagNameNS(XSD_NS, "restriction");
-            if (restrictions.getLength() > 0) {
-                Element restriction = (Element) restrictions.item(0);
-                type.setRestriction(parseRestriction(restriction));
-            }
-            
-            // Parse enumerations
-            NodeList enumerations = element.getElementsByTagNameNS(XSD_NS, "enumeration");
-            for (int i = 0; i < enumerations.getLength(); i++) {
-                Element enumElement = (Element) enumerations.item(i);
-                String value = enumElement.getAttribute("value");
-                if (value != null && !value.isEmpty()) {
-                    type.addEnumerationValue(value);
+        private XsdType parseType(Element element, String path) {
+            XsdType type = new XsdType(element.getAttribute("name"), path);
+
+            // Only look at this type's own derivation, not at those of nested inline types
+            Element owner = element;
+            for (Element child : childElements(element)) {
+                if ("simpleContent".equals(child.getLocalName())
+                        || "complexContent".equals(child.getLocalName())) {
+                    owner = child;
                 }
             }
-            
+            for (Element derivation : childElements(owner)) {
+                String localName = derivation.getLocalName();
+                if ("restriction".equals(localName) || "extension".equals(localName)) {
+                    type.setBase(derivation.getAttribute("base"));
+                }
+                if ("restriction".equals(localName)) {
+                    type.setRestriction(parseRestriction(derivation));
+                    addEnumerationValues(derivation, type);
+                }
+            }
+            if ("simpleType".equals(element.getLocalName())) {
+                addEnumerationValues(element, type);
+            }
+
             return type;
+        }
+
+        private void addEnumerationValues(Element container, XsdType type) {
+            NodeList enumerations = "restriction".equals(container.getLocalName())
+                    ? container.getChildNodes()
+                    : container.getElementsByTagNameNS(XSD_NS, "enumeration");
+            for (int i = 0; i < enumerations.getLength(); i++) {
+                Node node = enumerations.item(i);
+                if (node instanceof Element && "enumeration".equals(node.getLocalName())) {
+                    // An empty string is a legal enumeration value
+                    type.addEnumerationValue(((Element) node).getAttribute("value"));
+                }
+            }
         }
 
         private XsdRestriction parseRestriction(Element restriction) {
@@ -518,24 +575,29 @@ public class XsdCompatibilityChecker extends AbstractCompatibilityChecker<Simple
             return elements.values();
         }
 
-        public XsdElement getElement(String name) {
-            return elements.get(name);
+        /* True if the containing declaration exists, i.e. old documents can contain it. */
+        public boolean hasScope(String scope) {
+            return scope.isEmpty() || types.containsKey(scope) || elements.containsKey(scope);
+        }
+
+        public XsdElement getElement(String path) {
+            return elements.get(path);
         }
 
         public Collection<XsdAttribute> getAttributes() {
             return attributes.values();
         }
 
-        public XsdAttribute getAttribute(String name) {
-            return attributes.get(name);
+        public XsdAttribute getAttribute(String path) {
+            return attributes.get(path);
         }
 
         public Collection<XsdType> getTypes() {
             return types.values();
         }
 
-        public XsdType getType(String name) {
-            return types.get(name);
+        public XsdType getType(String path) {
+            return types.get(path);
         }
     }
 
@@ -546,8 +608,13 @@ public class XsdCompatibilityChecker extends AbstractCompatibilityChecker<Simple
         private final int maxOccurs;
         private final boolean nillable;
 
-        public XsdElement(String name, String type, int minOccurs, int maxOccurs, boolean nillable) {
+        private final String scope;
+        private final String path;
+
+        public XsdElement(String name, String scope, String path, String type, int minOccurs, int maxOccurs, boolean nillable) {
             this.name = name;
+            this.scope = scope;
+            this.path = path;
             this.type = type;
             this.minOccurs = minOccurs;
             this.maxOccurs = maxOccurs;
@@ -556,6 +623,14 @@ public class XsdCompatibilityChecker extends AbstractCompatibilityChecker<Simple
 
         public String getName() {
             return name;
+        }
+
+        public String getScope() {
+            return scope;
+        }
+
+        public String getPath() {
+            return path;
         }
 
         public String getType() {
@@ -584,14 +659,27 @@ public class XsdCompatibilityChecker extends AbstractCompatibilityChecker<Simple
         private final String type;
         private final boolean required;
 
-        public XsdAttribute(String name, String type, boolean required) {
+        private final String scope;
+        private final String path;
+
+        public XsdAttribute(String name, String scope, String path, String type, boolean required) {
             this.name = name;
+            this.scope = scope;
+            this.path = path;
             this.type = type;
             this.required = required;
         }
 
         public String getName() {
             return name;
+        }
+
+        public String getScope() {
+            return scope;
+        }
+
+        public String getPath() {
+            return path;
         }
 
         public String getType() {
@@ -608,8 +696,29 @@ public class XsdCompatibilityChecker extends AbstractCompatibilityChecker<Simple
         private XsdRestriction restriction;
         private final Set<String> enumerationValues = new HashSet<>();
 
-        public XsdType(String name) {
+        private final String path;
+        private String base;
+
+        public XsdType(String name, String path) {
             this.name = name;
+            this.path = path;
+        }
+
+        public String getPath() {
+            return path;
+        }
+
+        /* Inline types have no name, so they are identified by their position. */
+        public String getDisplayName() {
+            return name.isEmpty() ? path : name;
+        }
+
+        public String getBase() {
+            return base;
+        }
+
+        public void setBase(String base) {
+            this.base = base;
         }
 
         public String getName() {

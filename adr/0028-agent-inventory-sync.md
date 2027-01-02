@@ -48,10 +48,11 @@ artifacts it did not create, and must keep agent code out of core (ADR-0014, Dec
    and, for `MISSING`, the external ID maps back to the artifact's own ID; anything else with the same
    ID is `NOT_MANAGED` and left alone. The labels identify origin and grant nothing.
 5. **Reconciliation against the latest version.** Per item: `CREATED`; `UNCHANGED` when the latest
-   version's content equals the item; `UPDATED` (new version) when it differs, or when a `DEPRECATED`
-   latest version is listed again (it is set back to `ENABLED`); `REJECTED` with rule causes, nothing
-   stored. A latest version someone set to `DISABLED` is reported `UNCHANGED` and gets no new version
-   and no tool import.
+   version's canonical content (`RegistryStorageContentUtils`) equals the item; `UPDATED` (new version)
+   when it differs, or when a `DEPRECATED` latest version is listed again (it is set back to `ENABLED`);
+   `REJECTED` with rule causes, nothing stored; `FAILED` with an `error` message when a non-fatal write
+   or update fails (the remaining items continue to sync). A latest version someone set to `DISABLED`
+   is reported `UNCHANGED` and gets no new version and no tool import.
 6. **No deletes; missing means deprecated.** Managed artifacts of the same source and scope that the
    listing no longer contains are reported `MISSING`, and an `ENABLED` latest version becomes
    `DEPRECATED`. An `AgentCard` without a fetched card counts as listed: nothing is written, and it is
@@ -123,13 +124,11 @@ add outside the registry.
 
 1. Experimental; the endpoint may change incompatibly. Graduation is tracked in
    [#10294](https://github.com/Apicurio/apicurio-registry/issues/10294).
-2. Only the listing is atomic. Items are written one by one, so a sync that fails part-way (for
-   example when one create conflicts with a concurrent write) leaves the earlier items written; the next sync reconciles them ([#11351](https://github.com/Apicurio/apicurio-registry/issues/11351)).
-3. Content is compared as exact strings with the latest version, so a source that re-serializes an
-   unchanged item differently produces a new version ([#11351](https://github.com/Apicurio/apicurio-registry/issues/11351)).
-4. No built-in schedule, metrics or sync-specific logs; observability is the audit log and the
+2. Only the listing is atomic. Items are written one by one, so a failing item is isolated as
+   `FAILED` while earlier and later items continue; the next sync reconciles the failed item.
+3. No built-in schedule, metrics or sync-specific logs; observability is the audit log and the
    per-item report ([ADR-0021](0021-observability.md) covers the general signals).
-5. The operator does not yet configure the sync or its RBAC
+4. The operator does not yet configure the sync or its RBAC
    ([#10295](https://github.com/Apicurio/apicurio-registry/issues/10295)). Runtime identity of the
    synced agents is not recorded ([#11332](https://github.com/Apicurio/apicurio-registry/issues/11332)).
 

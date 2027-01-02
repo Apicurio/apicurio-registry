@@ -3,7 +3,7 @@
 
 package models
 
-// The outcome of a sync for one item.* `CREATED` - a new artifact was created* `UPDATED` - a new version was added to the artifact* `UNCHANGED` - the latest version already matches, or it is `DISABLED` and is left as it is* `REJECTED` - a rule rejected the item; nothing was stored* `MISSING` - the source no longer lists the item; the latest version was marked `DEPRECATED`* `NOT_MANAGED` - an artifact with this ID exists and was not created by this sync; it was not changed
+// The outcome of a sync for one item.* `CREATED` - a new artifact was created* `UPDATED` - a new version was added to the artifact* `UNCHANGED` - the latest version already matches, or it is `DISABLED` and is left as it is* `REJECTED` - a rule rejected the item; nothing was stored* `FAILED` - writing the item failed; nothing was stored for it* `MISSING` - the source no longer lists the item; the latest version was marked `DEPRECATED`* `NOT_MANAGED` - an artifact with this ID exists and was not created by this sync; it was not changed
 type AgentInventorySyncStatus int
 
 const (
@@ -11,12 +11,13 @@ const (
 	UPDATED_AGENTINVENTORYSYNCSTATUS
 	UNCHANGED_AGENTINVENTORYSYNCSTATUS
 	REJECTED_AGENTINVENTORYSYNCSTATUS
+	FAILED_AGENTINVENTORYSYNCSTATUS
 	MISSING_AGENTINVENTORYSYNCSTATUS
 	NOT_MANAGED_AGENTINVENTORYSYNCSTATUS
 )
 
 func (i AgentInventorySyncStatus) String() string {
-	return []string{"CREATED", "UPDATED", "UNCHANGED", "REJECTED", "MISSING", "NOT_MANAGED"}[i]
+	return []string{"CREATED", "UPDATED", "UNCHANGED", "REJECTED", "FAILED", "MISSING", "NOT_MANAGED"}[i]
 }
 
 func ParseAgentInventorySyncStatus(v string) (any, error) {
@@ -30,6 +31,8 @@ func ParseAgentInventorySyncStatus(v string) (any, error) {
 		result = UNCHANGED_AGENTINVENTORYSYNCSTATUS
 	case "REJECTED":
 		result = REJECTED_AGENTINVENTORYSYNCSTATUS
+	case "FAILED":
+		result = FAILED_AGENTINVENTORYSYNCSTATUS
 	case "MISSING":
 		result = MISSING_AGENTINVENTORYSYNCSTATUS
 	case "NOT_MANAGED":

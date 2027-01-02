@@ -89,12 +89,12 @@ public class IdempotentSqlImportTest extends AbstractResourceTestBase {
                 .build();
         storage.importGroupRule(groupRule);
         assertThrows(RuleAlreadyExistsException.class, () -> storage.importGroupRule(groupRule));
-        assertThrows(GroupNotFoundException.class, () -> storage.importGroupRule(
-                GroupRuleEntity.builder()
-                        .groupId("missing-group-11801")
-                        .type(RuleType.VALIDITY)
-                        .configuration("FULL")
-                        .build()));
+        GroupRuleEntity missingGroupRule = GroupRuleEntity.builder()
+                .groupId("missing-group-11801")
+                .type(RuleType.VALIDITY)
+                .configuration("FULL")
+                .build();
+        assertThrows(GroupNotFoundException.class, () -> storage.importGroupRule(missingGroupRule));
 
         // 3. Artifact rule re-import & missing artifact
         ArtifactRuleEntity artifactRule = ArtifactRuleEntity.builder()
@@ -105,13 +105,13 @@ public class IdempotentSqlImportTest extends AbstractResourceTestBase {
                 .build();
         storage.importArtifactRule(artifactRule);
         assertThrows(RuleAlreadyExistsException.class, () -> storage.importArtifactRule(artifactRule));
-        assertThrows(ArtifactNotFoundException.class, () -> storage.importArtifactRule(
-                ArtifactRuleEntity.builder()
-                        .groupId(GROUP_ID)
-                        .artifactId("missing-artifact-11801")
-                        .type(RuleType.COMPATIBILITY)
-                        .configuration("BACKWARD")
-                        .build()));
+        ArtifactRuleEntity missingArtifactRule = ArtifactRuleEntity.builder()
+                .groupId(GROUP_ID)
+                .artifactId("missing-artifact-11801")
+                .type(RuleType.COMPATIBILITY)
+                .configuration("BACKWARD")
+                .build();
+        assertThrows(ArtifactNotFoundException.class, () -> storage.importArtifactRule(missingArtifactRule));
 
         // 4. Comment re-import & missing version
         CommentEntity comment = CommentEntity.builder()
@@ -123,14 +123,15 @@ public class IdempotentSqlImportTest extends AbstractResourceTestBase {
                 .build();
         storage.importComment(comment);
         assertThrows(CommentAlreadyExistsException.class, () -> storage.importComment(comment));
-        assertThrows(VersionNotFoundException.class, () -> storage.importComment(
-                CommentEntity.builder()
-                        .commentId("comment-missing-version")
-                        .globalId(999999999L)
-                        .owner("tester")
-                        .createdOn(System.currentTimeMillis())
-                        .value("orphan comment")
-                        .build()));
+        long missingCommentCreatedOn = System.currentTimeMillis();
+        CommentEntity missingComment = CommentEntity.builder()
+                .commentId("comment-missing-version")
+                .globalId(999999999L)
+                .owner("tester")
+                .createdOn(missingCommentCreatedOn)
+                .value("orphan comment")
+                .build();
+        assertThrows(VersionNotFoundException.class, () -> storage.importComment(missingComment));
 
         // 5. Contract rule re-import (artifact-scoped, version-scoped, and missing version)
         ContractRuleEntity artifactContractRule = ContractRuleEntity.builder()
@@ -167,20 +168,20 @@ public class IdempotentSqlImportTest extends AbstractResourceTestBase {
         assertThrows(ContractRuleAlreadyExistsException.class,
                 () -> storage.importContractRule(versionContractRule));
 
-        assertThrows(VersionNotFoundException.class, () -> storage.importContractRule(
-                ContractRuleEntity.builder()
-                        .groupId(GROUP_ID)
-                        .artifactId(ARTIFACT_ID)
-                        .globalId(999999999L)
-                        .ruleCategory("DOMAIN")
-                        .orderIndex(0)
-                        .ruleName("orphan-rule-11801")
-                        .kind("CONDITION")
-                        .ruleType("CEL")
-                        .mode("WRITE")
-                        .expr("true")
-                        .disabled(false)
-                        .build()));
+        ContractRuleEntity missingContractRule = ContractRuleEntity.builder()
+                .groupId(GROUP_ID)
+                .artifactId(ARTIFACT_ID)
+                .globalId(999999999L)
+                .ruleCategory("DOMAIN")
+                .orderIndex(0)
+                .ruleName("orphan-rule-11801")
+                .kind("CONDITION")
+                .ruleType("CEL")
+                .mode("WRITE")
+                .expr("true")
+                .disabled(false)
+                .build();
+        assertThrows(VersionNotFoundException.class, () -> storage.importContractRule(missingContractRule));
 
         // Verify none of the mapped exceptions tripped persistence liveness
         HealthCheckResponse finalHealth = livenessCheck.call();

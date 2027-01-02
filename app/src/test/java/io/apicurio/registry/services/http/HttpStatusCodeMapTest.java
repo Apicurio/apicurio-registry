@@ -3,13 +3,17 @@ package io.apicurio.registry.services.http;
 import io.apicurio.registry.rest.RestConfig;
 import io.apicurio.registry.storage.error.AlreadyExistsException;
 import io.apicurio.registry.storage.error.ArtifactAlreadyExistsException;
+import io.apicurio.registry.storage.error.CommentAlreadyExistsException;
 import io.apicurio.registry.storage.error.ContentAlreadyExistsException;
+import io.apicurio.registry.storage.error.ContractRuleAlreadyExistsException;
+import io.apicurio.registry.storage.error.RuleAlreadyExistsException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static java.net.HttpURLConnection.HTTP_CONFLICT;
 import static java.net.HttpURLConnection.HTTP_INTERNAL_ERROR;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
 public class HttpStatusCodeMapTest {
@@ -26,6 +30,18 @@ public class HttpStatusCodeMapTest {
     @Test
     void contentAlreadyExistsExceptionMapsToConflict() {
         assertEquals(HTTP_CONFLICT, httpStatusCodeMap.getCode(ContentAlreadyExistsException.class));
+    }
+
+    @Test
+    void importAlreadyExistsExceptionsMapToConflictAndAreIgnoredForLiveness() {
+        assertEquals(HTTP_CONFLICT, httpStatusCodeMap.getCode(RuleAlreadyExistsException.class));
+        assertTrue(httpStatusCodeMap.isIgnored(RuleAlreadyExistsException.class));
+
+        assertEquals(HTTP_CONFLICT, httpStatusCodeMap.getCode(CommentAlreadyExistsException.class));
+        assertTrue(httpStatusCodeMap.isIgnored(CommentAlreadyExistsException.class));
+
+        assertEquals(HTTP_CONFLICT, httpStatusCodeMap.getCode(ContractRuleAlreadyExistsException.class));
+        assertTrue(httpStatusCodeMap.isIgnored(ContractRuleAlreadyExistsException.class));
     }
 
     @Test

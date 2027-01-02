@@ -11,6 +11,7 @@ import io.apicurio.registry.storage.RegistryStorage.RetrievalBehavior;
 import io.apicurio.registry.storage.dto.*;
 import io.apicurio.registry.storage.error.ArtifactAlreadyExistsException;
 import io.apicurio.registry.storage.error.ArtifactNotFoundException;
+import io.apicurio.registry.storage.error.BranchAlreadyExistsException;
 import io.apicurio.registry.storage.error.InvalidPeerException;
 import io.apicurio.registry.storage.error.PeerAlreadyExistsException;
 import io.apicurio.registry.storage.error.PeerNotFoundException;
@@ -21,7 +22,9 @@ import io.apicurio.registry.types.ArtifactType;
 import io.apicurio.registry.types.ContentTypes;
 import io.apicurio.registry.types.RuleType;
 import io.apicurio.registry.types.VersionState;
+import io.apicurio.registry.utils.impexp.Entity;
 import io.apicurio.registry.utils.impexp.EntityType;
+import io.apicurio.registry.utils.impexp.v3.BranchEntity;
 import io.apicurio.registry.utils.impexp.v3.GroupEntity;
 import io.apicurio.registry.utils.tests.TestUtils;
 import jakarta.inject.Inject;
@@ -30,8 +33,10 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -1905,5 +1910,38 @@ public abstract class AbstractRegistryStorageTest extends AbstractResourceTestBa
         }
     }
 
+    @Test
+    public void testImportDuplicateBranch() throws Exception {
+        var store = storage();
+        for (String groupId : Arrays.asList(null, GROUP_ID)) {
+            String artifactId = "import-branch-" + TestUtils.generateArtifactId();
+            GA ga = new GA(groupId, artifactId);
+            BranchEntity missingBranch = BranchEntity.builder().groupId(groupId)
+                    .artifactId("missing-" + artifactId).branchId("latest").systemDefined(true).createdOn(1L)
+                    .modifiedOn(1L).build();
+            Assertions.assertThrows(ArtifactNotFoundException.class, () -> store.importBranch(missingBranch));
+            ArtifactVersionMetaDataDto created = store.createArtifact(groupId, artifactId,
+                    ArtifactType.OPENAPI, null, "1", ContentWrapperDto.builder().contentType(
+                            ContentTypes.APPLICATION_JSON).content(ContentHandle.create(OPENAPI_CONTENT)).build(),
+                    null, Collections.emptyList(), false, false, null).getValue();
+            try {
+                BranchEntity dupLatest = BranchEntity.builder().groupId(groupId).artifactId(artifactId)
+                        .branchId("latest").systemDefined(true).createdOn(created.getCreatedOn())
+                        .modifiedOn(created.getModifiedOn()).versions(List.of("1")).build();
+                Assertions.assertThrows(BranchAlreadyExistsException.class, () -> store.importBranch(dupLatest));
+                BranchId custom = new BranchId("custom");
+                store.createBranch(new GAV(ga, "1"), custom, "custom branch", List.of("1"));
+                BranchEntity dupCustom = BranchEntity.builder().groupId(groupId).artifactId(artifactId)
+                        .branchId("custom").description("other").createdOn(1L).modifiedOn(1L).build();
+                Assertions.assertThrows(BranchAlreadyExistsException.class, () -> store.importBranch(dupCustom));
+                Assertions.assertEquals("custom branch", store.getBranchMetaData(ga, custom).getDescription());
+                Iterator<Entity> it = List.<Entity>of(dupLatest, dupCustom).iterator();
+                store.importData(() -> it.hasNext() ? it.next() : null, true, true);
+                Assertions.assertEquals(1, store.getBranchVersions(ga, custom, 0, 10).getCount());
+            } finally {
+                store.deleteArtifact(groupId, artifactId);
+            }
+        }
+    }
 }
 

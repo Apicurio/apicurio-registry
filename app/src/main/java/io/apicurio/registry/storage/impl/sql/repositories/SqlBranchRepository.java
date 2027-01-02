@@ -571,6 +571,13 @@ public class SqlBranchRepository {
 
     // ==================== IMPORT OPERATIONS ====================
 
+    /** Returns true when the branch row already exists in SQL storage. */
+    public boolean isBranchExistsRaw(Handle handle, GA ga, BranchId branchId) {
+        return handle.createQuery(sqlStatements.selectBranch()).bind(0, ga.getRawGroupId())
+                .bind(1, ga.getRawArtifactId()).bind(2, branchId.getRawBranchId())
+                .map(BranchMetaDataDtoMapper.instance).findOne().isPresent();
+    }
+
     /**
      * Import a branch entity (used for data import/migration).
      */
@@ -582,8 +589,12 @@ public class SqlBranchRepository {
             if (!artifactRepository.isArtifactExistsRaw(handle, entity.groupId, entity.artifactId)) {
                 throw new ArtifactNotFoundException(ga.getRawGroupIdWithDefaultString(), ga.getRawArtifactId());
             }
+            if (isBranchExistsRaw(handle, ga, branchId)) {
+                throw new BranchAlreadyExistsException(ga.getRawGroupIdWithDefaultString(),
+                        ga.getRawArtifactId(), branchId.getRawBranchId());
+            }
 
-            handle.createUpdate(sqlStatements.importBranch())
+            var insert = handle.createUpdate(sqlStatements.importBranch())
                     .bind(0, ga.getRawGroupId())
                     .bind(1, ga.getRawArtifactId())
                     .bind(2, branchId.getRawBranchId())
@@ -592,8 +603,16 @@ public class SqlBranchRepository {
                     .bind(5, entity.owner)
                     .bind(6, new Date(entity.createdOn))
                     .bind(7, entity.modifiedBy)
-                    .bind(8, new Date(entity.modifiedOn))
-                    .execute();
+                    .bind(8, new Date(entity.modifiedOn));
+            try {
+                insert.execute();
+            } catch (Exception ex) {
+                if (sqlStatements.isPrimaryKeyViolation(ex)) {
+                    throw new BranchAlreadyExistsException(ga.getRawGroupIdWithDefaultString(),
+                            ga.getRawArtifactId(), branchId.getRawBranchId());
+                }
+                throw ex;
+            }
 
             // Append each of the versions onto the branch
             if (entity.versions != null) {

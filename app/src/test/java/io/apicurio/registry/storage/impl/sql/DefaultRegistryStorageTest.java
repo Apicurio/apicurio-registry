@@ -5,9 +5,15 @@ import io.apicurio.registry.content.TypedContent;
 import io.apicurio.registry.noprofile.storage.AbstractRegistryStorageTest;
 import io.apicurio.registry.storage.RegistryStorage;
 import io.apicurio.registry.cdi.Current;
+import io.apicurio.registry.model.BranchId;
+import io.apicurio.registry.model.GA;
 import io.apicurio.registry.storage.dto.ArtifactVersionMetaDataDto;
 import io.apicurio.registry.storage.dto.ContentWrapperDto;
+import io.apicurio.registry.storage.error.BranchAlreadyExistsException;
+import io.apicurio.registry.storage.impl.sql.jdb.Handle;
 import io.apicurio.registry.storage.impl.sql.jdb.RuntimeSqlException;
+import io.apicurio.registry.storage.impl.sql.repositories.SqlArtifactRepository;
+import io.apicurio.registry.storage.impl.sql.repositories.SqlBranchRepository;
 import io.apicurio.registry.storage.impl.sql.repositories.SqlSequenceRepository;
 import io.apicurio.registry.storage.impl.sql.upgrader.DuplicateVersionOrderUpgrader;
 import io.apicurio.registry.types.ArtifactType;
@@ -15,6 +21,7 @@ import io.apicurio.registry.types.ContentTypes;
 import io.apicurio.registry.types.VersionState;
 import io.apicurio.registry.utils.impexp.v3.ArtifactEntity;
 import io.apicurio.registry.utils.impexp.v3.ArtifactVersionEntity;
+import io.apicurio.registry.utils.impexp.v3.BranchEntity;
 import io.apicurio.registry.utils.tests.TestUtils;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
@@ -499,5 +506,23 @@ public class DefaultRegistryStorageTest extends AbstractRegistryStorageTest {
         assertGreater(lastGlobalId, sequences.nextGlobalId());
         assertGreater(lastContentId, sequences.nextContentId());
         assertGreater(lastCommentId, sequences.nextCommentId());
+    }
+
+    @Test
+    public void testImportBranchPrimaryKeyRaceFallbackWithRealDialect() {
+        String groupId = TestUtils.generateGroupId();
+        String artifactId = TestUtils.generateArtifactId();
+        ArtifactVersionMetaDataDto first = createFirstVersion(groupId, artifactId);
+        var logger = LoggerFactory.getLogger(DefaultRegistryStorageTest.class);
+        var artifacts = new SqlArtifactRepository(handles, sqlStatements, logger, null, null, null, null);
+        var racingBranches = new SqlBranchRepository(handles, sqlStatements, logger, null, artifacts, null, null) {
+            @Override
+            public boolean isBranchExistsRaw(Handle handle, GA ga, BranchId branchId) {
+                return false;
+            }
+        };
+        BranchEntity dup = BranchEntity.builder().groupId(groupId).artifactId(artifactId).branchId("latest")
+                .systemDefined(true).createdOn(first.getCreatedOn()).modifiedOn(first.getModifiedOn()).build();
+        Assertions.assertThrows(BranchAlreadyExistsException.class, () -> racingBranches.importBranch(dup));
     }
 }

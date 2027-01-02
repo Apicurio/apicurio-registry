@@ -13,6 +13,7 @@ import io.apicurio.registry.storage.error.RuleNotFoundException;
 import io.apicurio.registry.storage.impl.sql.HandleFactory;
 import io.apicurio.registry.storage.impl.sql.SqlOutboxEvent;
 import io.apicurio.registry.storage.impl.sql.SqlStatements;
+import io.apicurio.registry.storage.impl.sql.jdb.Handle;
 import io.apicurio.registry.storage.impl.sql.jdb.RowMapper;
 import io.apicurio.registry.storage.impl.sql.mappers.RuleConfigurationDtoMapper;
 import io.apicurio.registry.types.RuleType;
@@ -499,49 +500,107 @@ public class SqlRuleRepository {
      * Import a group rule entity (used for data import/migration).
      */
     public void importGroupRule(GroupRuleEntity entity) {
-        handles.withHandleNoException(handle -> {
-            if (groupRepository.isGroupExistsRaw(handle, entity.groupId)) {
+        try {
+            handles.withHandleNoException(handle -> {
+                if (!groupRepository.isGroupExistsRaw(handle, entity.groupId)) {
+                    throw new GroupNotFoundException(entity.groupId);
+                }
+                if (isGroupRuleExistsRaw(handle, entity.groupId, entity.type)) {
+                    throw new RuleAlreadyExistsException(entity.type);
+                }
                 handle.createUpdate(sqlStatements.importGroupRule())
                         .bind(0, normalizeGroupId(entity.groupId))
                         .bind(1, entity.type.name())
                         .bind(2, entity.configuration)
                         .execute();
-            } else {
-                throw new GroupNotFoundException(entity.groupId);
+                return null;
+            });
+        } catch (Exception ex) {
+            if (sqlStatements.isPrimaryKeyViolation(ex)) {
+                throw new RuleAlreadyExistsException(entity.type);
             }
-            return null;
-        });
+            if (sqlStatements.isForeignKeyViolation(ex)) {
+                throw new GroupNotFoundException(entity.groupId, ex);
+            }
+            throw ex;
+        }
     }
 
     /**
      * Import an artifact rule entity (used for data import/migration).
      */
     public void importArtifactRule(ArtifactRuleEntity entity) {
-        handles.withHandleNoException(handle -> {
-            if (artifactRepository.isArtifactExistsRaw(handle, entity.groupId, entity.artifactId)) {
+        try {
+            handles.withHandleNoException(handle -> {
+                if (!artifactRepository.isArtifactExistsRaw(handle, entity.groupId, entity.artifactId)) {
+                    throw new ArtifactNotFoundException(entity.groupId, entity.artifactId);
+                }
+                if (isArtifactRuleExistsRaw(handle, entity.groupId, entity.artifactId, entity.type)) {
+                    throw new RuleAlreadyExistsException(entity.type);
+                }
                 handle.createUpdate(sqlStatements.importArtifactRule())
                         .bind(0, normalizeGroupId(entity.groupId))
                         .bind(1, entity.artifactId)
                         .bind(2, entity.type.name())
                         .bind(3, entity.configuration)
                         .execute();
-            } else {
-                throw new ArtifactNotFoundException(entity.groupId, entity.artifactId);
+                return null;
+            });
+        } catch (Exception ex) {
+            if (sqlStatements.isPrimaryKeyViolation(ex)) {
+                throw new RuleAlreadyExistsException(entity.type);
             }
-            return null;
-        });
+            if (sqlStatements.isForeignKeyViolation(ex)) {
+                throw new ArtifactNotFoundException(entity.groupId, entity.artifactId, ex);
+            }
+            throw ex;
+        }
     }
 
     /**
      * Import a global rule entity (used for data import/migration).
      */
     public void importGlobalRule(GlobalRuleEntity entity) {
-        handles.withHandleNoException(handle -> {
-            handle.createUpdate(sqlStatements.importGlobalRule())
-                    .bind(0, entity.ruleType.name())
-                    .bind(1, entity.configuration)
-                    .execute();
-            return null;
-        });
+        try {
+            handles.withHandleNoException(handle -> {
+                if (isGlobalRuleExistsRaw(handle, entity.ruleType)) {
+                    throw new RuleAlreadyExistsException(entity.ruleType);
+                }
+                handle.createUpdate(sqlStatements.importGlobalRule())
+                        .bind(0, entity.ruleType.name())
+                        .bind(1, entity.configuration)
+                        .execute();
+                return null;
+            });
+        } catch (Exception ex) {
+            if (sqlStatements.isPrimaryKeyViolation(ex)) {
+                throw new RuleAlreadyExistsException(entity.ruleType);
+            }
+            throw ex;
+        }
+    }
+
+    private boolean isGroupRuleExistsRaw(Handle handle, String groupId, RuleType rule) {
+        return handle.createQuery(sqlStatements.selectGroupRuleCountByType())
+                .bind(0, normalizeGroupId(groupId))
+                .bind(1, rule.name())
+                .mapTo(Integer.class)
+                .one() > 0;
+    }
+
+    private boolean isArtifactRuleExistsRaw(Handle handle, String groupId, String artifactId, RuleType rule) {
+        return handle.createQuery(sqlStatements.selectArtifactRuleCountByType())
+                .bind(0, normalizeGroupId(groupId))
+                .bind(1, artifactId)
+                .bind(2, rule.name())
+                .mapTo(Integer.class)
+                .one() > 0;
+    }
+
+    private boolean isGlobalRuleExistsRaw(Handle handle, RuleType rule) {
+        return handle.createQuery(sqlStatements.selectGlobalRuleCountByType())
+                .bind(0, rule.name())
+                .mapTo(Integer.class)
+                .one() > 0;
     }
 }

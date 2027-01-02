@@ -701,6 +701,11 @@ public abstract class CommonSqlStatements implements SqlStatements {
         return "SELECT COUNT(r.type) FROM global_rules r WHERE r.type = ?";
     }
 
+    @Override
+    public String selectGroupRuleCountByType() {
+        return "SELECT COUNT(r.type) FROM group_rules r WHERE r.groupId = ? AND r.type = ?";
+    }
+
     /**
      * @see io.apicurio.registry.storage.impl.sql.SqlStatements#selectContentCountByHash()
      */
@@ -1338,6 +1343,11 @@ public abstract class CommonSqlStatements implements SqlStatements {
     }
 
     @Override
+    public String selectCommentExists() {
+        return "SELECT COUNT(commentId) FROM version_comments WHERE commentId = ?";
+    }
+
+    @Override
     public String selectVersionComments() {
         return "SELECT c.* " + "FROM version_comments c JOIN versions v ON v.globalId = c.globalId "
                 + "WHERE v.groupId = ? AND v.artifactId = ? AND v.version = ? ORDER BY c.createdOn DESC";
@@ -1701,6 +1711,20 @@ public abstract class CommonSqlStatements implements SqlStatements {
     @Override
     public String importContractRule() {
         return "INSERT INTO contract_rules (groupId, artifactId, globalId, ruleCategory, orderIndex, ruleName, kind, ruleType, mode, expr, params, tags, onSuccess, onFailure, disabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    }
+
+    @Override
+    public String selectContractRuleExistsWithNullGlobalId() {
+        return "SELECT COUNT(ruleId) FROM contract_rules "
+                + "WHERE groupId = ? AND artifactId = ? AND globalId IS NULL "
+                + "AND ruleCategory = ? AND ruleName = ?";
+    }
+
+    @Override
+    public String selectContractRuleExistsByGlobalId() {
+        return "SELECT COUNT(ruleId) FROM contract_rules "
+                + "WHERE groupId = ? AND artifactId = ? AND globalId = ? "
+                + "AND ruleCategory = ? AND ruleName = ?";
     }
 
     @Override

@@ -457,6 +457,8 @@ public interface SqlStatements {
      */
     public String selectGlobalRuleCountByType();
 
+    public String selectGroupRuleCountByType();
+
     /**
      * A statement to select the bytes of a content row by contentId.
      */
@@ -727,6 +729,8 @@ public interface SqlStatements {
 
     public String insertVersionComment();
 
+    public String selectCommentExists();
+
     public String selectVersionComments();
 
     public String deleteVersionComment();
@@ -895,6 +899,10 @@ public interface SqlStatements {
     String exportContractRulesByGroupId();
 
     String importContractRule();
+
+    String selectContractRuleExistsWithNullGlobalId();
+
+    String selectContractRuleExistsByGlobalId();
 
     String selectContractRulesByTag();
 

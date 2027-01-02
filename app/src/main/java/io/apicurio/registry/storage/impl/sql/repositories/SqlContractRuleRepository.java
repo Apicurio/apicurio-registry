@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.apicurio.registry.storage.dto.ContractRuleDto;
 import io.apicurio.registry.storage.dto.ContractRuleSetDto;
 import io.apicurio.registry.storage.dto.ContractRuleWithCoordinatesDto;
+import io.apicurio.registry.storage.error.ContractRuleAlreadyExistsException;
 import io.apicurio.registry.storage.error.RegistryStorageException;
 import io.apicurio.registry.storage.error.VersionNotFoundException;
 import io.apicurio.registry.storage.impl.sql.HandleFactory;
@@ -250,25 +251,63 @@ public class SqlContractRuleRepository {
 
     @SuppressWarnings("resource")
     public void importContractRule(ContractRuleEntity entity) {
-        handles.withHandleNoException(handle -> {
-            handle.createUpdate(sqlStatements.importContractRule())
+        try {
+            handles.withHandleNoException(handle -> {
+                if (entity.globalId != null
+                        && !versionRepository.isGlobalIdExistsRaw(handle, entity.globalId)) {
+                    throw new VersionNotFoundException(entity.globalId);
+                }
+                if (isContractRuleExistsRaw(handle, entity)) {
+                    throw new ContractRuleAlreadyExistsException(entity.ruleName);
+                }
+                handle.createUpdate(sqlStatements.importContractRule())
+                        .bind(0, normalizeGroupId(entity.groupId))
+                        .bind(1, entity.artifactId)
+                        .bind(2, entity.globalId)
+                        .bind(3, entity.ruleCategory)
+                        .bind(4, entity.orderIndex)
+                        .bind(5, entity.ruleName)
+                        .bind(6, entity.kind)
+                        .bind(7, entity.ruleType)
+                        .bind(8, entity.mode)
+                        .bind(9, entity.expr)
+                        .bind(10, entity.params)
+                        .bind(11, entity.tags)
+                        .bind(12, entity.onSuccess)
+                        .bind(13, entity.onFailure)
+                        .bind(14, entity.disabled)
+                        .execute();
+                return null;
+            });
+        } catch (Exception ex) {
+            if (sqlStatements.isPrimaryKeyViolation(ex)) {
+                throw new ContractRuleAlreadyExistsException(entity.ruleName);
+            }
+            if (entity.globalId != null && sqlStatements.isForeignKeyViolation(ex)) {
+                throw new VersionNotFoundException(entity.globalId);
+            }
+            throw ex;
+        }
+    }
+
+    private boolean isContractRuleExistsRaw(io.apicurio.registry.storage.impl.sql.jdb.Handle handle,
+            ContractRuleEntity entity) {
+        if (entity.globalId == null) {
+            return handle.createQuery(sqlStatements.selectContractRuleExistsWithNullGlobalId())
                     .bind(0, normalizeGroupId(entity.groupId))
                     .bind(1, entity.artifactId)
-                    .bind(2, entity.globalId)
-                    .bind(3, entity.ruleCategory)
-                    .bind(4, entity.orderIndex)
-                    .bind(5, entity.ruleName)
-                    .bind(6, entity.kind)
-                    .bind(7, entity.ruleType)
-                    .bind(8, entity.mode)
-                    .bind(9, entity.expr)
-                    .bind(10, entity.params)
-                    .bind(11, entity.tags)
-                    .bind(12, entity.onSuccess)
-                    .bind(13, entity.onFailure)
-                    .bind(14, entity.disabled)
-                    .execute();
-            return null;
-        });
+                    .bind(2, entity.ruleCategory)
+                    .bind(3, entity.ruleName)
+                    .mapTo(Integer.class)
+                    .one() > 0;
+        }
+        return handle.createQuery(sqlStatements.selectContractRuleExistsByGlobalId())
+                .bind(0, normalizeGroupId(entity.groupId))
+                .bind(1, entity.artifactId)
+                .bind(2, entity.globalId)
+                .bind(3, entity.ruleCategory)
+                .bind(4, entity.ruleName)
+                .mapTo(Integer.class)
+                .one() > 0;
     }
 }

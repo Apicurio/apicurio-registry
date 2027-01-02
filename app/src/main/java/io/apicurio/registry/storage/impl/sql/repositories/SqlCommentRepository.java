@@ -3,11 +3,13 @@ package io.apicurio.registry.storage.impl.sql.repositories;
 import io.apicurio.registry.storage.dto.ArtifactVersionMetaDataDto;
 import io.apicurio.registry.storage.dto.CommentDto;
 import io.apicurio.registry.storage.error.ArtifactNotFoundException;
+import io.apicurio.registry.storage.error.CommentAlreadyExistsException;
 import io.apicurio.registry.storage.error.CommentNotFoundException;
 import io.apicurio.registry.storage.error.RegistryStorageException;
 import io.apicurio.registry.storage.error.VersionNotFoundException;
 import io.apicurio.registry.storage.impl.sql.HandleFactory;
 import io.apicurio.registry.storage.impl.sql.SqlStatements;
+import io.apicurio.registry.storage.impl.sql.jdb.Handle;
 import io.apicurio.registry.storage.impl.sql.mappers.ArtifactVersionMetaDataDtoMapper;
 import io.apicurio.registry.storage.impl.sql.mappers.CommentDtoMapper;
 import io.apicurio.registry.utils.impexp.v3.CommentEntity;
@@ -177,15 +179,38 @@ public class SqlCommentRepository {
      * Import a comment entity (used for data import/migration).
      */
     public void importCommentRaw(CommentEntity entity) {
-        handles.withHandle(handle -> {
-            handle.createUpdate(sqlStatements.insertVersionComment())
-                    .bind(0, entity.commentId)
-                    .bind(1, entity.globalId)
-                    .bind(2, entity.owner)
-                    .bind(3, new Date(entity.createdOn))
-                    .bind(4, entity.value)
-                    .execute();
-            return null;
-        });
+        try {
+            handles.withHandleNoException(handle -> {
+                if (!versionRepository.isGlobalIdExistsRaw(handle, entity.globalId)) {
+                    throw new VersionNotFoundException(entity.globalId);
+                }
+                if (isCommentExistsRaw(handle, entity.commentId)) {
+                    throw new CommentAlreadyExistsException(entity.commentId);
+                }
+                handle.createUpdate(sqlStatements.insertVersionComment())
+                        .bind(0, entity.commentId)
+                        .bind(1, entity.globalId)
+                        .bind(2, entity.owner)
+                        .bind(3, new Date(entity.createdOn))
+                        .bind(4, entity.value)
+                        .execute();
+                return null;
+            });
+        } catch (Exception ex) {
+            if (sqlStatements.isPrimaryKeyViolation(ex)) {
+                throw new CommentAlreadyExistsException(entity.commentId);
+            }
+            if (sqlStatements.isForeignKeyViolation(ex)) {
+                throw new VersionNotFoundException(entity.globalId);
+            }
+            throw ex;
+        }
+    }
+
+    private boolean isCommentExistsRaw(Handle handle, String commentId) {
+        return handle.createQuery(sqlStatements.selectCommentExists())
+                .bind(0, commentId)
+                .mapTo(Integer.class)
+                .one() > 0;
     }
 }
